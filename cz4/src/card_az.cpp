@@ -51,10 +51,8 @@ void net_input(const State &s, int team, NetInput &in) {
 		}
 		const int f = ftile(q.pos, team);
 		add(in, OFF_PIECE + (rel * NPOS + sl) * NF, f);
-		if (q.stance > 0)
-			add(in, OFF_STANCE + (rel * 4 + std::min(3, q.stance - 1)) * NF, f);   // 존 힘 1·2·3·4+ (11-27 묶음 14)
-		if (q.scut > 0)
-			add(in, OFF_SCUT + rel * NF, f);
+		if (q.tai && s.ball_owner != q.uid)
+			add(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, q.stance - 1))) * NF, f);   // 태세 수치 0~1·2·3·4+ (존·스크린)
 		if (s.ball_owner == q.uid)
 			add(in, OFF_BALL + rel * NF, f);
 		if (marked(s, q))
@@ -65,10 +63,15 @@ void net_input(const State &s, int team, NetInput &in) {
 		add(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, f);   // 남은 체력 0·1·2+·가득 (조커 판정 — 11-27 묶음 9 · 골대 안 키퍼는 칸 없음)
 		if (s.gk[q.team] == q.uid)
 			add(in, OFF_GK + rel * NF, f);   // 골대 안이면 f < 0 — 입력 없음 (d[22]·d[23])
-		if (q.tai) {   // 태세 중 (존·버티기) · 남은 지속 1·2·3+ (월 — 11-27 묶음 14)
+		if (q.tai)   // 태세 중 (존·버티기·스크린)
 			add(in, OFF_TAI + rel * NF, f);
-			add(in, OFF_SLEFT + (rel * 3 + std::max(0, std::min(2, q.stance_left - 1))) * NF, f);
-		}
+		if (q.aut)
+			add(in, OFF_AUT + rel * NF, f);
+		for (int b = 0; b < 2; b++)
+			if (q.eused >> b & 1)
+				add(in, OFF_EUSED + (rel * 2 + b) * NF, f);
+		if (q.eng && rel == 0)
+			add(in, OFF_EPEND + (q.eng - 1) * NF, f);
 	}
 	if (s.phase == PLAY && s.turn_team >= 0)   // 두는 팀: 이번 차례에 행동한 선수 칸
 		for (const Player &q : s.players)
@@ -80,7 +83,7 @@ void net_input(const State &s, int team, NetInput &in) {
 			if ((q.team == team ? 0 : 1) != r)
 				continue;
 			V2 z[4];
-			const int nz = zone_tiles(q, z);
+			const int nz = zone_tiles(s, q, z);
 			for (int k = 0; k < nz; k++) {
 				const int t = flip_tile(z[k], team);
 				if (!on[t])
@@ -174,6 +177,8 @@ int action_index(const State &s, const Action &a) {
 		}
 		case A_KEEP:   // 키퍼 롱킥: 받는 아군(me) 발밑
 			return mine ? OFF_KEEP + me : -1;
+		case A_ENGINE:   // 엔진 값 고르기 (dest.x 1·2)
+			return mine && (a.dest.x == 1 || a.dest.x == 2) ? OFF_ENGA + (a.dest.x - 1) * PER_TEAM + me : -1;
 		default:
 			return -1;
 	}
@@ -200,7 +205,7 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_GK, 2 }, { OFF_STAM, 8 }, { OFF_SLEFT, 6 }, { OFF_SCUT, 2 } };
+		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_GK, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 }, { OFF_EPEND, 2 } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -1001,9 +1006,9 @@ static inline unsigned long long xs(unsigned long long &r) {
 
 void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
-	// 커리어와 같은 꼴: 직업 12 · 성장 5단계(grow_steps) · 선수단 6명(core/career.gd SQUAD) 중 선발 5명 무작위 · 골키퍼 = 선발 아무나 (11-27)
-	constexpr int JOBS_N = 12;
-	static const int POOL[JOBS_N] = { CANNON, MAESTRO, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, PLAYMAKER, JOKER, BOOSTER };
+	// 커리어와 같은 꼴: 직업 14 · 성장 5단계(grow_steps) · 선수단 6명(core/career.gd SQUAD) 중 선발 5명 무작위 · 골키퍼 = 선발 아무나
+	constexpr int JOBS_N = 14;
+	static const int POOL[JOBS_N] = { CANNON, MAESTRO, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, PLAYMAKER, JOKER, BOOSTER, TOWER, ENGINE };
 	constexpr int SQ = PER_TEAM + 1;
 	int pos[SQ], bonus[SQ][GROW_K] = {};
 	int used = 0;
@@ -1025,10 +1030,9 @@ void random_lineup(State &s, int team, unsigned long long r) {
 			used |= 1 << k;
 			pos[i] = POOL[k];
 		}
-		// 성장 단계 (11-26 묶음 8): 신입생 0~2 (①② · 체력 세부는 ① 까지) · 전직 선수 = 전직 단계(3 · 조커·부스터 2) ~ + level · 에이스 = 5 (만랩)
+		// 성장 단계 (12-03 묶음 15): 유망주 0~3 (①④⑤) · 전직 선수 = 전직 단계 2 ~ + level · 에이스 = 5 (만랩)
 		const int det = family_of(pos[i]) >= 0 ? family_of(pos[i]) : int(next() % STAT_N);
-		const int need = pos[i] == PROSPECT ? 0 : det == ST_STAM ? 2 : 3;
-		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % (det == ST_STAM ? 2 : 3)) : 0) : i == ace ? 5 : std::min(5, need + int(next() % (level + 1)));
+		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 4) : 0) : i == ace ? 5 : std::min(5, 2 + int(next() % (level + 1)));
 		int extra[3], ne = 0, cand[4], nc = 0;
 		for (int k = 0; k < STAT_N; k++)
 			if (group_of(k) != group_of(det))

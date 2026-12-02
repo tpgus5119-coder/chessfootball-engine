@@ -13,7 +13,7 @@ namespace az {
 // ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 9 = 규칙 묶음 6 (11-25 직업 12 · 성장 여섯 · 체력 칸 — 자가학습 처음부터, 옛 망 이식 없음) ----------
 // 칸 번호: 선수·공·존이 놓이는 입력과 수는 박스(골대 포함) 밖 NF = 80칸만 쓴다 (field_tile) · 배치는 자기 진영 박스 밖 NPL = 40칸 (place_tile)
 // 골대 안 키퍼는 칸 입력이 없다 — 숫자 입력 d[22]·d[23](골대 안)과 키퍼 표시(OFF_GK, 골대 밖일 때 그 칸)로 본다
-constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
+constexpr int NPOS = POOL_N + 1;                       // 직업 14 + 신입생 칸
 constexpr int NF = NT - 2 * 2 * (GOAL_N + 2);           // 80 — 박스 2×4 둘 밖
 constexpr int NPL = (W / 2) * H - 2 * (GOAL_N + 2);     // 40 — 자기 진영(x 0~5) 박스 밖
 constexpr int OFF_PIECE = 0;                           // (rel·NPOS + slot)·NF + 칸
@@ -28,12 +28,13 @@ constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·
 constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 이번 차례에 행동한 두는 팀 선수: me·NF + 칸
 constexpr int OFF_GK = OFF_ACTED + PER_TEAM * NF;      // 골대 밖에 나온 골키퍼: rel·NF + 칸
 constexpr int OFF_STAM = OFF_GK + 2 * NF;             // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸 (11-25)
-constexpr int OFF_SLEFT = OFF_STAM + 2 * 4 * NF;       // 태세 남은 지속(stance_left): (rel·3 + 1·2·3+)·NF + 칸 (월 — 11-27 묶음 14)
-constexpr int OFF_SCUT = OFF_SLEFT + 2 * 3 * NF;       // 이번 차례 도착 스크린에 깎인 존(scut > 0): rel·NF + 칸 (차례 끝에 돌아옴)
-constexpr int SPARSE = OFF_SCUT + 2 * NF;
-static_assert(NF == 80 && NPL == 40 && SPARSE == 6370, "입력 칸 수 (판 9 · 11-27 묶음 14 태세 힘 넷 · 지속 · 스크린) — tools/az/train.py CF_MODE=card 와 같게");
+constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존 · 타워 버티기): rel·NF + 칸 (12-03 묶음 15)
+constexpr int OFF_EUSED = OFF_AUT + 2 * NF;            // 엔진이 이번 차례에 쓴 값: (rel·2 + 값−1)·NF + 칸
+constexpr int OFF_EPEND = OFF_EUSED + 2 * 2 * NF;      // 엔진이 고른 다음 행동 값(두는 팀): (값−1)·NF + 칸
+constexpr int SPARSE = OFF_EPEND + 2 * NF;
+static_assert(NF == 80 && NPL == 40 && SPARSE == 6698, "입력 칸 수 (판 11 · 12-03 묶음 15 직업 14 · 상시 태세 · 엔진) — tools/az/train.py CF_MODE=card 와 같게");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 11-26 묶음 7 버티기 씀 칸 뺌)
-constexpr int MAX_ACTIVE = 128;   // 판 9 — 체력·성장 칸이 늘어 96 → 128
+constexpr int MAX_ACTIVE = 160;   // 판 11 — 상시 태세·엔진 칸이 늘어 128 → 160 (넘치면 거울이 어긋남)
 
 struct NetInput {
 	uint16_t idx[MAX_ACTIVE];
@@ -54,8 +55,9 @@ constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태�
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_KEEP = OFF_PLACE + (POOL_N + 1) * NPL;      // 가상 키퍼 롱킥: 받는 me (칸 = 그 선수 발밑이라 따로 없음)
 constexpr int OFF_GKIN = OFF_KEEP + PER_TEAM;                 // 골키퍼가 골대로 돌아감
-constexpr int NA = OFF_GKIN + 1;
-static_assert(NREL == 112 && NA == 2216, "수 칸 수 (판 10 상대 좌표) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+constexpr int OFF_ENGA = OFF_GKIN + 1;                        // 엔진 값 고르기: (값−1)·PER_TEAM + me (12-03 묶음 15)
+constexpr int NA = OFF_ENGA + 2 * PER_TEAM;
+static_assert(NREL == 112 && NA == 2306, "수 칸 수 (판 11 — 직업 14 · 엔진) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → 7 − y) — 학습 증강 (train.py) · 시험 ----------
@@ -137,7 +139,7 @@ struct Rec {
 	uint32_t game;   // 판 번호 · 맨 위 비트 = 위아래 거울이 정확하지 않은 국면 (mirror_exact 거짓 — 증강에서 뺀다)
 };
 static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
-static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 20 && sizeof(Rec) == 572, "기록 크기는 train.py(CF_MODE=card)와 같아야 한다");
+static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 20 && sizeof(Rec) == 636, "기록 크기는 train.py(CF_MODE=card)와 같아야 한다");
 
 // 컵 경기처럼: 선수단 6명(유망주 0~6 · 나머지 서로 다른 직업 · 성장 5단계) 중 선발 5명 무작위 · 골키퍼 = 선발 아무나
 void random_lineup(State &s, int team, unsigned long long r);

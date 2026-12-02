@@ -226,9 +226,11 @@ Dictionary CardNative::get_state() const {
 		q["pos"] = Vector2i(p.pos.x, p.pos.y);
 		q["placed_order"] = p.placed_order;
 		q["stance"] = p.stance;
-		q["stance_left"] = p.stance_left;
+		q["aut"] = p.aut;   // 1 = 상시 태세 (월 존 · 타워 버티기)
+		q["eng"] = p.eng;   // 엔진 다음 행동 값 0·1·2
+		q["eused"] = p.eused;
 		cf::V2 z[4];
-		const int nz = ck::zone_tiles(p, z);
+		const int nz = ck::zone_tiles(s, p, z);
 		Array za;
 		for (int k = 0; k < nz; k++)
 			za.push_back(Vector2i(z[k].x, z[k].y));
@@ -458,9 +460,9 @@ void CardNative::dev_set(int uid, int x, int y, int stance) {
 	if (s.players[uid].placed_order < 0)
 		s.players[uid].placed_order = uid;
 	s.players[uid].stance = stance;
-	s.players[uid].stance_left = stance > 0 ? 1 : 0;
-	s.players[uid].acted = 0;   // 앞 국면의 「행동함」·「강하게」도
-	s.players[uid].tai = 0;
+	s.players[uid].acted = 0;   // 앞 국면의 「행동함」도
+	s.players[uid].tai = stance > 0 ? 1 : 0;   // 태세 수치를 주면 태세 중 (12-03 — 존 = 태세 중인 공 없는 팀 선수)
+	s.players[uid].aut = 0;
 }
 
 void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
