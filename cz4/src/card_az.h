@@ -10,7 +10,7 @@ namespace cf {
 namespace card {
 namespace az {
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12 = 12-04 킥 합침 (직업 12 · 성장 여섯 칸 = 스탯 다섯 + 2차 — 자가학습 처음부터, 옛 망 이식 없음) ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 13 = 12-04 엔진 무조건(엔진 값 칸·수 없앰) · 판 12 = 12-04 킥 합침 (직업 12 · 성장 여섯 칸 = 스탯 다섯 + 2차 — 자가학습 처음부터, 옛 망 이식 없음) ----------
 // 칸 번호: 선수·공·존이 놓이는 입력과 수는 박스(골대 포함) 밖 NF = 80칸만 쓴다 (field_tile) · 배치는 자기 진영 박스 밖 NPL = 40칸 (place_tile)
 // 골대 안 키퍼는 칸 입력이 없다 — 숫자 입력 d[22]·d[23](골대 안)과 키퍼 표시(OFF_GK, 골대 밖일 때 그 칸)로 본다
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
@@ -30,9 +30,8 @@ constexpr int OFF_GK = OFF_ACTED + PER_TEAM * NF;      // 골대 밖에 나온 �
 constexpr int OFF_STAM = OFF_GK + 2 * NF;             // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸 (11-25)
 constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존 · 타워 버티기): rel·NF + 칸 (12-03 묶음 15)
 constexpr int OFF_EUSED = OFF_AUT + 2 * NF;            // 엔진이 이번 차례에 쓴 값: (rel·2 + 값−1)·NF + 칸
-constexpr int OFF_EPEND = OFF_EUSED + 2 * 2 * NF;      // 엔진이 고른 다음 행동 값(두는 팀): (값−1)·NF + 칸
-constexpr int SPARSE = OFF_EPEND + 2 * NF;
-static_assert(NF == 80 && NPL == 40 && SPARSE == 6210, "입력 칸 수 (판 12 · 12-04 킥 합침 직업 12 · 성장 6칸) — tools/az/train.py CF_MODE=card 와 같게");
+constexpr int SPARSE = OFF_EUSED + 2 * 2 * NF;
+static_assert(NF == 80 && NPL == 40 && SPARSE == 6050, "입력 칸 수 (판 13 · 12-04 엔진 무조건 — 엔진 값 칸 없앰 · 킥 합침 직업 12 · 성장 6칸) — tools/az/train.py CF_MODE=card 와 같게");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 11-26 묶음 7 버티기 씀 칸 뺌)
 constexpr int MAX_ACTIVE = 160;   // 판 11 — 상시 태세·엔진 칸이 늘어 128 → 160 (넘치면 거울이 어긋남)
 
@@ -55,9 +54,8 @@ constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태�
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_KEEP = OFF_PLACE + (POOL_N + 1) * NPL;      // 가상 키퍼 롱킥: 받는 me (칸 = 그 선수 발밑이라 따로 없음)
 constexpr int OFF_GKIN = OFF_KEEP + PER_TEAM;                 // 골키퍼가 골대로 돌아감
-constexpr int OFF_ENGA = OFF_GKIN + 1;                        // 엔진 값 고르기: (값−1)·PER_TEAM + me (12-03 묶음 15)
-constexpr int NA = OFF_ENGA + 2 * PER_TEAM;
-static_assert(NREL == 144 && NA == 2706, "수 칸 수 (판 12 — 직업 12 · 엔진) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+constexpr int NA = OFF_GKIN + 1;
+static_assert(NREL == 144 && NA == 2696, "수 칸 수 (판 13 — 직업 12 · 엔진 무조건) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → 7 − y) — 학습 증강 (train.py) · 시험 ----------

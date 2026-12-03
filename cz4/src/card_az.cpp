@@ -70,8 +70,6 @@ void net_input(const State &s, int team, NetInput &in) {
 		for (int b = 0; b < 2; b++)
 			if (q.eused > b)   // 쓴 횟수 (12-03 — 칸 둘 그대로)
 				add(in, OFF_EUSED + (rel * 2 + b) * NF, f);
-		if (q.eng && rel == 0)
-			add(in, OFF_EPEND + (q.eng - 1) * NF, f);
 	}
 	if (s.phase == PLAY && s.turn_team >= 0)   // 두는 팀: 이번 차례에 행동한 선수 칸
 		for (const Player &q : s.players)
@@ -177,8 +175,6 @@ int action_index(const State &s, const Action &a) {
 		}
 		case A_KEEP:   // 키퍼 롱킥: 받는 아군(me) 발밑
 			return mine ? OFF_KEEP + me : -1;
-		case A_ENGINE:   // 엔진 값 고르기 (dest.x 1·2)
-			return mine && (a.dest.x == 1 || a.dest.x == 2) ? OFF_ENGA + (a.dest.x - 1) * PER_TEAM + me : -1;
 		default:
 			return -1;
 	}
@@ -205,7 +201,7 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_GK, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 }, { OFF_EPEND, 2 } };
+		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_GK, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)

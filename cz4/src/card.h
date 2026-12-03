@@ -31,8 +31,7 @@ constexpr int GK_DEF0 = BASE_DEF, GK_KICK0 = BASE_KICK, GK_RANGE0 = KICK_RANGE;
 // A_KEEP = 가상 키퍼(판에 키퍼 없는 시험판) 롱킥 (uid = 받는 아군 · dest = 그 칸) · 8 = 빈 번호(옛 「강하게」)
 // A_STANCE = 태세 (누구나 · 제자리 · 포인트 1 · 체력 1 · 태세 중 다시 = 스탯까지 다시 채움): 공 없는 팀 = 존·태클(디펜스) · 공 가진 팀 = 버티기·스크린·대기(피지컬).
 // 풀림은 셋뿐 (12-03 묶음 15): 경합에서 짐 · 드리블·패스·슛 · 공이 상대 팀으로 넘어감(양 팀 모두). 이긴 쪽은 차이만큼 남는다(0 도 태세 그대로)
-// A_ENGINE = 엔진(15) 다음 행동 값 고르기 (포인트·체력 없음 · dest.x 1 = 체력 2로 포인트 없이 · 1차 체력 가득일 때만 · 2차 가득 아니어도 · 횟수 제한 없음 — 12-03)
-enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE, A_KEEP, A_ENGINE };
+enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE, A_KEEP };
 
 struct Player {
 	V2 pos = UNPLACED;
@@ -44,7 +43,6 @@ struct Player {
 	int aut = 0;           // 1 = 상시 태세 (월 존 · 타워 버티기 — 공짜로 저절로 선 것 · 직접 누르면 0)
 	int acted = 0;         // 이번 차례에 행동함 (망 입력) — 태세는 안 셈
 	int tai = 0;           // 1 = 태세 중 (stance 가 0 이어도 — 이긴 차이 0) · 0 = 없음
-	int eng = 0;           // 엔진 다음 행동 값: 0 보통 · 1 체력 2 (포인트 없음)
 	int eused = 0;         // 엔진 이번 차례에 쓴 횟수 (망 입력만 — 제한 없음)
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 상시 존 먼저 → 먼저 건 선수 → 센 존)
 	int bonus[6] = { 0, 0, 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·피지컬·체력 (StatKind) + [5] 2차 성장(전문 효과 둘째 단계) 0·1
@@ -115,7 +113,7 @@ int stam(const Player &p);       // 남은 체력
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 「행동 안 한 차례 끝」 회복은 REST_TURN
 // 경기 안 체력 (행동·태세마다 −1 · 쉬면 +1 · 0 = 못 움직임). false = 체력은 줄지 않음
 constexpr bool MATCH_STAMINA = true;
-// 조커 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 (2차 = 우리 차례 시작에 곁 아군 체력 +1) · 엔진 = A_ENGINE
+// 조커 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 (2차 = 우리 차례 시작에 곁 아군 체력 +1) · 엔진 = 조건이 되면 무조건 체력 2·포인트 없이 (engine_free)
 constexpr int BOOSTER_RANGE = 1;
 constexpr int REST_TURN = 1;     // 경기 안: 그 차례에 체력을 안 쓴 선수 회복 (사용자 11-25 수정)
 void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작 체력 (선수단 칸 순서 = uid 순서 · 0~최대로 자름)

@@ -227,7 +227,6 @@ Dictionary CardNative::get_state() const {
 		q["placed_order"] = p.placed_order;
 		q["stance"] = p.stance;
 		q["aut"] = p.aut;   // 1 = 상시 태세 (월 존 · 타워 버티기)
-		q["eng"] = p.eng;   // 엔진 다음 행동 값 0·1·2
 		q["eused"] = p.eused;
 		cf::V2 z[4];
 		const int nz = ck::zone_tiles(s, p, z);

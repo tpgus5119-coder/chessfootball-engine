@@ -360,7 +360,7 @@ static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인�
 	for (Player &p : s.players) {
 		p.acted = 0;   // 행동 표시는 그 차례 안에서만
 		p.spent = 0;
-		p.eng = 0, p.eused = 0;
+		p.eused = 0;
 	}
 	if (MATCH_STAMINA)
 		for (const Player &b : s.players)
@@ -1011,34 +1011,31 @@ static bool tackle_if_adjacent(State &s, int uid) {   // 곁에 상대 공 임�
 // 키퍼가 공을 쥔 팀 (11-26 묶음 7): 키퍼가 공을 놓을 때까지 키퍼만 (패스·드리블)
 static bool keeper_locked(const State &s, const Player &p) { return s.keeper == p.team && s.gk[p.team] >= 0 && s.ball_owner == s.gk[p.team]; }
 
-static int engine_pending(const State &s) {   // 값을 고른 엔진 (그 엔진만 다음 행동을 한다) · −1 = 없음
-	for (const Player &q : s.players)
-		if (q.eng && q.team == s.turn_team)
-			return q.uid;
-	return -1;
+// 엔진 = 무조건 (12-04 사용자 「엔진 무조건」): 조건이 되면 모든 행동을 체력 2로 포인트 없이 (부스터 곁 1) · 안 되면 보통 행동(포인트 1 · 체력 1)
+// 1차 = 체력 가득일 때 / 2차 = 가득 아니어도 · 횟수 제한 없음 · 체력이 그 값보다 모자라면 보통 행동
+static bool engine_free(const State &s, const Player &p) {
+	return p.position == ENGINE && (spec_lv(p) >= 2 || p.fat <= 0) && stam(p) >= std::max(1, stam_cost(s, p, 2));
 }
 
 static bool can_act(const State &s, const Player &p) {
 	if (!(s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= 1 && !spent_out(p) && !(keeper_locked(s, p) && p.uid != s.ball_owner)))
 		return false;   // 한 선수가 여러 번 행동해도 된다 · 체력 0 = 행동 불가
-	const int e = engine_pending(s);
-	return e < 0 || e == p.uid;
+	return true;
 }
 
 static bool may_carry(const State &s, const Player &p) {   // 공 임자 · 킥오프 차례면 킥오프 팀 누구나 (골대 안 키퍼도 — 공을 쥔 키퍼처럼 · 11-27 묶음 12)
 	return s.ball_owner == p.uid || (kickoff_turn(s) && p.team == s.turn_team);
 }
 
-// 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진이 고른 값이면 체력 2 (포인트 없음).
+// 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진 조건이 되면 체력 2 (포인트 없음 — engine_free).
 // 드리블·패스·슛은 태세가 풀린다 (keep = 이동·태세)
 static void pay_point(State &s, int uid, bool keep = false) {
 	Player &p = s.players[uid];
 	g_joker = p.position == JOKER && p.fat <= 0 ? uid : -1;   // 조커 판정 = 체력 쓰기 전
-	if (p.eng)
+	if (engine_free(s, p))
 		tire(s, uid, 2), p.eused++;
 	else
 		s.pts -= 1, tire(s, uid);
-	p.eng = 0;
 	if (!keep)
 		release(p);
 }
@@ -1310,23 +1307,6 @@ static bool do_stance(State &s, int uid, V2 dest) {
 	return true;
 }
 
-// 엔진 값 고르기 (포인트·체력 없음): 다음 행동을 체력 2로 (포인트 없이 — 부스터 곁 1) (12-03 사용자 수정)
-// 1차 = 체력 가득일 때만 / 2차 = 가득 아니어도 · 횟수 제한 없음 (12-03 사용자) · 체력 모자라면 안 됨
-static bool engine_ok(const State &s, const Player &p, int mode) {
-	if (mode != 1 || p.position != ENGINE || p.eng || !can_act(s, p) || engine_pending(s) >= 0)
-		return false;
-	const bool lv2 = spec_lv(p) >= 2;
-	return (lv2 || p.fat <= 0) && stam(p) >= std::max(1, stam_cost(s, p, 2));
-}
-
-static bool do_engine(State &s, int uid, int mode) {
-	Player &p = s.players[uid];
-	if (!engine_ok(s, p, mode))
-		return false;
-	p.eng = mode;
-	return true;
-}
-
 // 존과 공이 겹치면 무조건 경합: 수가 끝났을 때 공 임자가 상대 존 칸에 있으면(받은 칸·뺏은 칸·밀린 칸·드리블해 멈춘 칸 — 어떻게 곁이 됐든) 그 칸 수비수와 경합.
 // 공 쪽 힘 = 버티는 힘 · 동점 = 공. 이 수에서 이미 겨룬 선수는 다시 안 겨룸. 이기면 버티는 힘이 그만큼 깎이고 수비수 태세가 풀림 · 지면 수비수가 공을 갖는다(이긴 차이)
 static void zone_ball(State &s) {
@@ -1360,7 +1340,6 @@ static bool apply_one(State &s, const Action &a) {
 		case A_SHOT: return u && do_shot(s, a.uid);
 		case A_STANCE: return u && do_stance(s, a.uid, a.dest);
 		case A_KEEP: return do_keep(s, a.uid, a.dest);
-		case A_ENGINE: return u && do_engine(s, a.uid, a.dest.x);
 	}
 	return false;   // 차례 끝 수는 없다 — 둘 수가 없을 때만 저절로 끝
 }
@@ -1376,7 +1355,7 @@ bool apply_action(State &s, const Action &a) {
 	g_joker = -1;
 	if (!ok)
 		return false;
-	if (u && a.t != A_PLACE && a.t != A_ENGINE && s.players[a.uid].team == team && s.turn_team == team)
+	if (u && a.t != A_PLACE && s.players[a.uid].team == team && s.turn_team == team)
 		s.players[a.uid].acted = 1;
 	return true;
 }
@@ -1569,8 +1548,6 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 		}
 		if (can_stance(s, q))   // 태세 = 제자리 (공 없는 선수 · 다시 = 다시 채움)
 			out.push_back({ A_STANCE, u, q.pos });
-		if (engine_ok(s, q, 1))   // 엔진 값 고르기
-			out.push_back({ A_ENGINE, u, V2{ 1, 0 } });
 	}
 }
 
