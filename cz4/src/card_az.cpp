@@ -68,7 +68,7 @@ void net_input(const State &s, int team, NetInput &in) {
 		if (q.aut)
 			add(in, OFF_AUT + rel * NF, f);
 		for (int b = 0; b < 2; b++)
-			if (q.eused >> b & 1)
+			if (q.eused > b)   // 쓴 횟수 (12-03 — 칸 둘 그대로)
 				add(in, OFF_EUSED + (rel * 2 + b) * NF, f);
 		if (q.eng && rel == 0)
 			add(in, OFF_EPEND + (q.eng - 1) * NF, f);

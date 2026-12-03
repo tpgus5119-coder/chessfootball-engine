@@ -1031,15 +1031,13 @@ static bool may_carry(const State &s, const Player &p) {   // 공 임자 · 킥�
 	return s.ball_owner == p.uid || (kickoff_turn(s) && p.team == s.turn_team);
 }
 
-// 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진이 고른 값이면 체력 2 (포인트 없음) 또는 포인트 2 (체력 없음).
+// 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진이 고른 값이면 체력 2 (포인트 없음).
 // 드리블·패스·슛은 태세가 풀린다 (keep = 이동·태세)
 static void pay_point(State &s, int uid, bool keep = false) {
 	Player &p = s.players[uid];
 	g_joker = p.position == JOKER && p.fat <= 0 ? uid : -1;   // 조커 판정 = 체력 쓰기 전
-	if (p.eng == 1)
-		tire(s, uid, 2), p.eused |= 1;
-	else if (p.eng == 2)
-		s.pts -= 2, p.eused |= 2;
+	if (p.eng)
+		tire(s, uid, 2), p.eused++;
 	else
 		s.pts -= 1, tire(s, uid);
 	p.eng = 0;
@@ -1324,15 +1322,13 @@ static bool do_stance(State &s, int uid, V2 dest) {
 	return true;
 }
 
-// 엔진 값 고르기 (포인트·체력 없음): 1 = 다음 행동을 체력 2로 (포인트 없이 — 부스터 곁 1) · 2 = 포인트 2로 (체력 없이 — 2차 성장). 차례마다 각각 한 번 · 체력 0 이면 둘 다 안 됨
+// 엔진 값 고르기 (포인트·체력 없음): 다음 행동을 체력 2로 (포인트 없이 — 부스터 곁 1) (12-03 사용자 수정)
+// 1차 = 체력 가득일 때만 · 차례에 1번 / 2차 = 가득 아니어도 · 차례에 2번 · 체력 모자라면 안 됨
 static bool engine_ok(const State &s, const Player &p, int mode) {
-	if (p.position != ENGINE || p.eng || !can_act(s, p) || engine_pending(s) >= 0)
+	if (mode != 1 || p.position != ENGINE || p.eng || !can_act(s, p) || engine_pending(s) >= 0)
 		return false;
-	if (mode == 1)
-		return !(p.eused & 1) && stam(p) >= std::max(1, stam_cost(s, p, 2));
-	if (mode == 2)
-		return spec_lv(p) >= 2 && !(p.eused & 2) && s.pts >= 2;
-	return false;
+	const bool lv2 = spec_lv(p) >= 2;
+	return p.eused < (lv2 ? 2 : 1) && (lv2 || p.fat <= 0) && stam(p) >= std::max(1, stam_cost(s, p, 2));
 }
 
 static bool do_engine(State &s, int uid, int mode) {
@@ -1585,9 +1581,8 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 		}
 		if (can_stance(s, q))   // 태세 = 제자리 (누구나 · 다시 = 다시 채움)
 			out.push_back({ A_STANCE, u, q.pos });
-		for (int m = 1; m <= 2; m++)   // 엔진 값 고르기
-			if (engine_ok(s, q, m))
-				out.push_back({ A_ENGINE, u, V2{ m, 0 } });
+		if (engine_ok(s, q, 1))   // 엔진 값 고르기
+			out.push_back({ A_ENGINE, u, V2{ 1, 0 } });
 	}
 }
 
