@@ -1323,12 +1323,12 @@ static bool do_stance(State &s, int uid, V2 dest) {
 }
 
 // 엔진 값 고르기 (포인트·체력 없음): 다음 행동을 체력 2로 (포인트 없이 — 부스터 곁 1) (12-03 사용자 수정)
-// 1차 = 체력 가득일 때만 · 차례에 1번 / 2차 = 가득 아니어도 · 차례에 2번 · 체력 모자라면 안 됨
+// 1차 = 체력 가득일 때만 / 2차 = 가득 아니어도 · 횟수 제한 없음 (12-03 사용자) · 체력 모자라면 안 됨
 static bool engine_ok(const State &s, const Player &p, int mode) {
 	if (mode != 1 || p.position != ENGINE || p.eng || !can_act(s, p) || engine_pending(s) >= 0)
 		return false;
 	const bool lv2 = spec_lv(p) >= 2;
-	return p.eused < (lv2 ? 2 : 1) && (lv2 || p.fat <= 0) && stam(p) >= std::max(1, stam_cost(s, p, 2));
+	return (lv2 || p.fat <= 0) && stam(p) >= std::max(1, stam_cost(s, p, 2));
 }
 
 static bool do_engine(State &s, int uid, int mode) {
