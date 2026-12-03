@@ -13,7 +13,7 @@ namespace card {
 std::vector<Event> *g_events = nullptr;
 const std::vector<V2> *g_path = nullptr;
 
-static const int DRAFT_POOL[CARD_POOL_N] = { CANNON, MAESTRO, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, PLAYMAKER, JOKER, BOOSTER, TOWER, ENGINE };   // 칸 번호 = 망 입력 자리 (12-03 타워·엔진 = 맨 뒤)
+static const int DRAFT_POOL[CARD_POOL_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, JOKER, BOOSTER, TOWER, ENGINE };   // 칸 번호 = 망 입력 자리 (12-04 킥 합침 — 마에스트로·매지션 뺌)
 
 int pool_slot(int position) {
 	for (int k = 0; k < CARD_POOL_N; k++)
@@ -32,14 +32,13 @@ static void emit(const Event &e) {
 }
 
 // ---------- 전문 직업 효과 (12-03 묶음 15 — ② 전직 = 1단계 · ③ 2차 성장 = 같은 효과 +1 = 2단계) ----------
-// 캐논 슛 범위 · 포처 슛 힘 · 마에스트로 패스 범위 · 매지션 패스 힘 · 스프린터 무브 범위 · 트릭스터 무브 힘 · 헌터 디펜스 — 각 +단계
+// 캐논 킥 범위 · 포처 킥 힘 (패스·슛 둘 다 — 12-04 킥 합침) · 스프린터 무브 범위 · 트릭스터 무브 힘 · 헌터 디펜스 — 각 +단계
 // 월 = 상시 존(디펜스 · 2차 +1) · 타워 = 상시 버티기(피지컬 · 2차 +1) · 타이탄 = 도착 때 곁 적 1칸 밀기(2차 = 지나가는 칸마다)
 // 마커 = 곁 적 범위 −1 (2차 = 패스·슛·드리블 힘도 −1) · 조커 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁 아군 행동 체력 −1 (2차 = 우리 차례 시작에 곁 아군 체력 +1)
 // 엔진 = 체력 2로 포인트 없이 한 번 (2차 = 포인트 2로 체력 없이 한 번 더) · 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
 	switch (pos) {
-		case CANNON: case STRIKER: return ST_SHOT;
-		case MAESTRO: case PLAYMAKER: return ST_PASS;
+		case CANNON: case STRIKER: return ST_KICK;
 		case SPRINTER: case TRICKSTER: return ST_DRIBBLE;
 		case HUNTER: case WALL: return ST_DEF;
 		case TITAN: case MARKER: case TOWER: return ST_PHYS;
@@ -47,12 +46,12 @@ int family_of(int pos) {
 		default: return -1;
 	}
 }
-int group_of(int st) { return st == ST_SHOT || st == ST_PASS ? 0 : st == ST_DRIBBLE || st == ST_STAM ? 1 : 2; }
+int group_of(int st) { return st == ST_KICK ? 0 : st == ST_DRIBBLE || st == ST_STAM ? 1 : 2; }
 int spec_lv(const Player &p) { return family_of(p.position) < 0 ? 0 : 1 + (p.bonus[ST_SPEC] > 0); }
 static int lv_if(const Player &p, int job) { return p.position == job ? spec_lv(p) : 0; }
 static int lv2(const Player &p, int job) { return p.position == job && spec_lv(p) >= 2 ? 1 : 0; }
 
-// ① 계열 세부 둘 +1 ② 전직 ③ 2차 성장(ST_SPEC) ④⑤ 다른 두 계열 세부 하나씩 +1 — 유망주(직업 없음) = ① 뒤 바로 ④⑤
+// ① 계열 세부 전부 +1 (킥 = 하나) ② 전직 ③ 2차 성장(ST_SPEC) ④⑤ 다른 두 계열 세부 하나씩 +1 — 유망주(직업 없음) = ① 뒤 바로 ④⑤
 void grow_steps(int pos, int detail, int steps, const int extra[3], int out[GROW_K]) {
 	for (int k = 0; k < GROW_K; k++)
 		out[k] = 0;
@@ -257,7 +256,7 @@ int act_power(const State &s, const Player &p, int use, int dist) {
 	const bool kick = use == U_PASS || use == U_SHOT;
 	int v;
 	if (kick)
-		v = BASE_KICK + (use == U_SHOT ? p.bonus[ST_SHOT] + lv_if(p, STRIKER) : p.bonus[ST_PASS] + lv_if(p, PLAYMAKER));
+		v = BASE_KICK + p.bonus[ST_KICK] + lv_if(p, STRIKER);   // 패스·슛 같은 힘 (12-04 킥 합침)
 	else if (use == U_STANCE)
 		v = BASE_DEF + p.bonus[ST_DEF] + lv_if(p, HUNTER);
 	else
@@ -271,9 +270,9 @@ int act_power(const State &s, const Player &p, int use, int dist) {
 	return std::max(1, v);
 }
 
-// 범위 = 기본 + 전문 범위(캐논 슛 · 마에스트로 패스 · 스프린터 무브 — 단계만큼) · 마커 곁 −1
+// 범위 = 기본 + 전문 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — 단계만큼) · 마커 곁 −1
 int act_range(const State &s, const Player &p, int want) {
-	int r = want == C_MOVE ? MOVE_RANGE + lv_if(p, SPRINTER) : KICK_RANGE + (want == C_SHOT ? lv_if(p, CANNON) : lv_if(p, MAESTRO));
+	int r = want == C_MOVE ? MOVE_RANGE + lv_if(p, SPRINTER) : KICK_RANGE + lv_if(p, CANNON);
 	r += joker_bonus(p);   // 조커
 	if (marked(s, p))
 		r -= 1;
@@ -1174,7 +1173,6 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	if (path.empty())
 		return false;
 	const int team = p.team;
-	const V2 from = p.pos;
 	const int ru = player_at(s, dest)->uid;
 	emit({ 4, uid, -1, dest, pow, aerial ? 1 : 0, 0, path });
 	if (s.ball_owner == -1)
@@ -1184,8 +1182,6 @@ static bool do_pass(State &s, int uid, V2 dest) {
 		set_owner(s, ru);
 		get_hold(s, ru, pow);   // 받은 선수 힘 = 그 패스의 남은 힘 · 태세 중이면 그 수치와 큰 쪽 · 타워 = 상시 버티기
 	}
-	if (s.ball_team() == team && (dest.x - from.x) * forward_dir(team) > 0)
-		rep_add(s, uid, MAESTRO);
 	after_action(s, team);
 	return true;
 }

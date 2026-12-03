@@ -10,10 +10,10 @@ namespace cf {
 namespace card {
 namespace az {
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 9 = 규칙 묶음 6 (11-25 직업 12 · 성장 여섯 · 체력 칸 — 자가학습 처음부터, 옛 망 이식 없음) ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12 = 12-04 킥 합침 (직업 12 · 성장 여섯 칸 = 스탯 다섯 + 2차 — 자가학습 처음부터, 옛 망 이식 없음) ----------
 // 칸 번호: 선수·공·존이 놓이는 입력과 수는 박스(골대 포함) 밖 NF = 80칸만 쓴다 (field_tile) · 배치는 자기 진영 박스 밖 NPL = 40칸 (place_tile)
 // 골대 안 키퍼는 칸 입력이 없다 — 숫자 입력 d[22]·d[23](골대 안)과 키퍼 표시(OFF_GK, 골대 밖일 때 그 칸)로 본다
-constexpr int NPOS = POOL_N + 1;                       // 직업 14 + 신입생 칸
+constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT - 2 * 2 * (GOAL_N + 2);           // 80 — 박스 2×4 둘 밖
 constexpr int NPL = (W / 2) * H - 2 * (GOAL_N + 2);     // 40 — 자기 진영(x 0~5) 박스 밖
 constexpr int OFF_PIECE = 0;                           // (rel·NPOS + slot)·NF + 칸
@@ -22,7 +22,7 @@ constexpr int OFF_BALL = OFF_STANCE + 2 * 4 * NF;      // 공 임자: rel·NF + 
 constexpr int OFF_UNPLACED = OFF_BALL + 2 * NF;        // 안 놓인 선수: rel·NPOS + slot
 constexpr int OFF_BENCH = OFF_UNPLACED + 2 * NPOS;     // 드래프트에 남은 직업: rel·POOL_N + slot
 constexpr int OFF_MARKED = OFF_BENCH + 2 * POOL_N;     // 마커에게 붙은 선수
-constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: (rel·7 + 칸)·NF + 칸 (슛·패스·무브·디펜스·피지컬·체력 · 2차 성장 — 11-26 묶음 8)
+constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: (rel·GROW_K + 칸)·NF + 칸 (킥·무브·디펜스·피지컬·체력 · 2차 성장 — 12-04 킥 합침)
 constexpr int OFF_TAI = OFF_PSTAT + 2 * GROW_K * NF;   // 태세 중인 선수: rel·NF + 칸 (공 임자 = 버티기 · 그 밖 = 존)
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
 constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 이번 차례에 행동한 두는 팀 선수: me·NF + 칸
@@ -32,7 +32,7 @@ constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존 
 constexpr int OFF_EUSED = OFF_AUT + 2 * NF;            // 엔진이 이번 차례에 쓴 값: (rel·2 + 값−1)·NF + 칸
 constexpr int OFF_EPEND = OFF_EUSED + 2 * 2 * NF;      // 엔진이 고른 다음 행동 값(두는 팀): (값−1)·NF + 칸
 constexpr int SPARSE = OFF_EPEND + 2 * NF;
-static_assert(NF == 80 && NPL == 40 && SPARSE == 6698, "입력 칸 수 (판 11 · 12-03 묶음 15 직업 14 · 상시 태세 · 엔진) — tools/az/train.py CF_MODE=card 와 같게");
+static_assert(NF == 80 && NPL == 40 && SPARSE == 6210, "입력 칸 수 (판 12 · 12-04 킥 합침 직업 12 · 성장 6칸) — tools/az/train.py CF_MODE=card 와 같게");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 11-26 묶음 7 버티기 씀 칸 뺌)
 constexpr int MAX_ACTIVE = 160;   // 판 11 — 상시 태세·엔진 칸이 늘어 128 → 160 (넘치면 거울이 어긋남)
 
@@ -46,9 +46,9 @@ void net_input(const State &s, int team, NetInput &in);
 // ---------- 수 번호 (판 10 — 11-27 상대 좌표: AlphaZero 체스처럼 「누가 · 무엇을 · 자기 자리에서 얼마나」) ----------
 // 이동·드리블·패스 = (종류·PER_TEAM + me)·NREL + 상대 칸. 상대 칸 = 뒤집은 판에서 (dx, dy) — 맨해튼 RREL 안 마름모 (가운데 뺌).
 // 기준 칸 = 그 선수 칸 · 골대 안 키퍼는 골대 가운데(y 3.5) 기준 dy (아래 1·2… · 위 −1·−2… — 위아래 뒤집어도 dy → −dy)
-// 범위: 이동 4 + 스프린터 2 = 6 · 패스 5 + 마에스트로 2 = 7 (시험이 합법 수가 다 들어가는지 본다)
-constexpr int RREL = 7;
-constexpr int NREL = 2 * RREL * (RREL + 1);                   // 112
+// 범위: 이동 4 + 스프린터 2 = 6 · 킥(패스·슛) 5 + 캐논·조커 2 = 7 · 골대 안 키퍼는 가운데 기준 dy 라 +1 → 8 (판 12 — 7 이면 골대 안 조커·캐논 키퍼의 먼 패스가 번호 밖. 시험이 합법 수가 다 들어가는지 본다)
+constexpr int RREL = 8;
+constexpr int NREL = 2 * RREL * (RREL + 1);                   // 144
 constexpr int OFF_TILE = 0;
 constexpr int OFF_SHOT = OFF_TILE + 3 * PER_TEAM * NREL;      // 슛: me
 constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태세: me
@@ -57,7 +57,7 @@ constexpr int OFF_KEEP = OFF_PLACE + (POOL_N + 1) * NPL;      // 가상 키퍼 �
 constexpr int OFF_GKIN = OFF_KEEP + PER_TEAM;                 // 골키퍼가 골대로 돌아감
 constexpr int OFF_ENGA = OFF_GKIN + 1;                        // 엔진 값 고르기: (값−1)·PER_TEAM + me (12-03 묶음 15)
 constexpr int NA = OFF_ENGA + 2 * PER_TEAM;
-static_assert(NREL == 112 && NA == 2306, "수 칸 수 (판 11 — 직업 14 · 엔진) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+static_assert(NREL == 144 && NA == 2706, "수 칸 수 (판 12 — 직업 12 · 엔진) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → 7 − y) — 학습 증강 (train.py) · 시험 ----------

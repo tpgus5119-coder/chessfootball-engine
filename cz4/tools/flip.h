@@ -1,6 +1,6 @@
 // 위아래(y) 뒤집기 — 기보 증강(gen3.cpp)과 대칭 시험(test.cpp)이 같이 쓴다. 판 밖 표시(UNPLACED·UNSET)는 그대로
 #pragma once
-#include "../src/card.h"
+#include "../../gdext/src/card.h"
 
 namespace flipy {
 inline cf::V2 v(cf::V2 p) {

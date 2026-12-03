@@ -1006,9 +1006,9 @@ static inline unsigned long long xs(unsigned long long &r) {
 
 void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
-	// 커리어와 같은 꼴: 직업 14 · 성장 5단계(grow_steps) · 선수단 6명(core/career.gd SQUAD) 중 선발 5명 무작위 · 골키퍼 = 선발 아무나
-	constexpr int JOBS_N = 14;
-	static const int POOL[JOBS_N] = { CANNON, MAESTRO, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, PLAYMAKER, JOKER, BOOSTER, TOWER, ENGINE };
+	// 커리어와 같은 꼴: 직업 12 · 성장 5단계(grow_steps) · 선수단 6명(core/career.gd SQUAD) 중 선발 5명 무작위 · 골키퍼 = 선발 아무나
+	constexpr int JOBS_N = 12;
+	static const int POOL[JOBS_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, JOKER, BOOSTER, TOWER, ENGINE };
 	constexpr int SQ = PER_TEAM + 1;
 	int pos[SQ], bonus[SQ][GROW_K] = {};
 	int used = 0;
@@ -1037,7 +1037,7 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		for (int k = 0; k < STAT_N; k++)
 			if (group_of(k) != group_of(det))
 				cand[nc++] = k;
-		while (ne < 3) {   // 다른 계열 세부 넷 중 서로 다른 셋 (씨앗 순)
+		while (ne < 3) {   // 다른 계열 세부(셋·넷) 중 서로 다른 셋 (씨앗 순)
 			const int k = cand[next() % nc];
 			bool dup = false;
 			for (int j = 0; j < ne; j++)
