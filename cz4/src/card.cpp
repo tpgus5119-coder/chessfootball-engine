@@ -201,8 +201,7 @@ static void set_owner(State &s, int uid) {
 static void get_hold(State &s, int uid, int val) {
 	Player &p = s.players[uid];
 	int v = std::max(0, val);
-	if (p.tai)
-		v = std::max(v, p.stance);
+	release(p);   // 공 임자는 태세가 없다 — 버티는 힘 = 들어온 공의 남은 힘 하나 (12-03 사용자 「버티기 없애」 · 타워만 저절로 버티기)
 	if (p.position == TOWER && !is_any_box(p.pos) && !is_goal(p.pos) && stam(p) >= 1) {
 		v = std::max(v, hold_stat(p));
 		if (!p.tai)
@@ -1291,27 +1290,20 @@ static bool do_keep(State &s, int uid, V2 dest) {
 	return true;
 }
 
-// 태세: 누구나 제자리 · 포인트 1 · 체력 1 · 태세 중 다시 = 스탯까지 다시 채움 (12-03 묶음 15). 박스 안(골대 안 키퍼 포함) · 키퍼가 공을 쥔 팀 = 못 함 · 킥오프 차례 = 공을 잡고 버티기
-static bool can_stance(const State &s, const Player &p) {
-	return can_act(s, p) && !is_any_box(p.pos) && !is_goal(p.pos) && s.keeper != p.team;
+// 태세: 공 없는 선수만 제자리 · 포인트 1 · 체력 1 · 태세 중 다시 = 스탯까지 다시 채움 (12-03 묶음 15). 박스 안(골대 안 키퍼 포함) · 키퍼가 공을 쥔 팀 · 킥오프 차례 = 못 함 · 공 임자 버티기 없음(12-03 사용자 — 타워만 저절로)
+static bool can_stance(const State &s, const Player &p) {   // 공 없는 선수만 (12-03 사용자 「버티기 없애」 — 공 임자·킥오프 차례 공 잡기 전 ×)
+	return can_act(s, p) && s.ball_owner != p.uid && !kickoff_turn(s) && !is_any_box(p.pos) && !is_goal(p.pos) && s.keeper != p.team;
 }
 
 static bool do_stance(State &s, int uid, V2 dest) {
 	Player &p = s.players[uid];
 	if (!can_stance(s, p) || dest != p.pos)
 		return false;
-	const bool ko = s.ball_owner == -1 && kickoff_turn(s);
-	if (ko)   // 킥오프 차례만 — 이 선수가 공을 잡고 제자리 태세 = 버티기
-		set_owner(s, uid);
 	pay_point(s, uid, true);
-	if (ko)
-		s.hold = 0;
 	const bool had = p.tai != 0;
 	p.tai = 1, p.aut = 0;
 	p.st_ord = ++s.st_seq;
-	if (s.ball_owner == uid)
-		s.hold = std::max(s.hold, hold_stat(p));   // 버티기 = 피지컬 (조커 · 타워 2차)
-	else if (s.ball_team() == p.team) {
+	if (s.ball_team() == p.team) {
 		p.stance = std::max(had ? p.stance : 0, hold_stat(p));   // 대기 = 피지컬 · 상대 존 칸이면 바로 스크린
 		arrive_screen(s, uid);
 	} else {
@@ -1579,7 +1571,7 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 					out.push_back({ A_SHOT, u, opponent_goal(team) });
 			}
 		}
-		if (can_stance(s, q))   // 태세 = 제자리 (누구나 · 다시 = 다시 채움)
+		if (can_stance(s, q))   // 태세 = 제자리 (공 없는 선수 · 다시 = 다시 채움)
 			out.push_back({ A_STANCE, u, q.pos });
 		if (engine_ok(s, q, 1))   // 엔진 값 고르기
 			out.push_back({ A_ENGINE, u, V2{ 1, 0 } });
