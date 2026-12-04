@@ -35,6 +35,8 @@ public:
 	bool apply(int t, int uid, int dx, int dy, int sk, const Array &path = Array());   // path = 유저가 그린 길 (Vector2i 배열, 비면 엔진이 고른다)
 	Array events() const { return last_events; }
 	Array preview(int t, int uid, int dx, int dy, int sk, const Array &path = Array()) const;
+	int path_check(int t, int uid, int dx, int dy, const Array &path) const;   // 그리는 길 (12-04 이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
+	Array shot_tiles(int uid) const;   // 슛이 이기는 길로 닿는 골대 칸 (Vector2i)
 	void force_end_turn();
 	void dev_set(int uid, int x, int y, int stance);
 	void dev_ball(int owner, int x, int y, int turn_team);

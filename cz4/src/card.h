@@ -120,7 +120,7 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
 struct Event {
-	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛·롱킥) · 5 도착 스크린 · 6 피지컬 경합(타이탄 밀기·마커 잡기 — a 이긴 쪽 · b 진 쪽 · va·vb 피지컬) · 9 키퍼가 막음
+	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛·롱킥) · 5 도착 스크린 · 6 피지컬 경합(타이탄 밀기·마커 잡기 — a 이긴 쪽 · b 진 쪽 · va·vb 피지컬) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 피지컬 · win) · 9 키퍼가 막음
 	int a, b;
 	V2 at;
 	int va, vb, win;
@@ -130,6 +130,8 @@ extern std::vector<Event> *g_events;
 extern const std::vector<V2> *g_path;   // 유저가 그린 길 (nullptr = 엔진이 고른다)
 
 void enumerate_actions(const State &s, std::vector<Action> &out);
+int shot_tiles(const State &s, const Player &p, V2 out[GOAL_N]);   // 슛이 이기는 길로 닿는 골대 칸 (화면 · 열거)
+bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p);   // 그리는 중인 길(화면): 이어진 칸 · 범위 안 · 가장 센 힘으로 이어 갈 수 있나
 bool apply_action(State &s, const Action &a);
 void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>> &out);
 typedef float (*PathValue)(const State &s, int team, const void *ctx);

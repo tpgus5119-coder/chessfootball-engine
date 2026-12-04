@@ -37,6 +37,8 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("apply", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::apply, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("events"), &CardNative::events);
 	ClassDB::bind_method(D_METHOD("preview", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::preview, DEFVAL(Array()));
+	ClassDB::bind_method(D_METHOD("path_check", "t", "uid", "dx", "dy", "path"), &CardNative::path_check);
+	ClassDB::bind_method(D_METHOD("shot_tiles", "uid"), &CardNative::shot_tiles);
 	ClassDB::bind_method(D_METHOD("force_end_turn"), &CardNative::force_end_turn);
 	ClassDB::bind_method(D_METHOD("dev_set", "uid", "x", "y", "stance"), &CardNative::dev_set);
 	ClassDB::bind_method(D_METHOD("dev_ball", "owner", "x", "y", "turn_team"), &CardNative::dev_ball);
@@ -304,6 +306,31 @@ Array CardNative::preview(int t, int uid, int dx, int dy, int sk, const Array &p
 	return to_events(ev);
 }
 
+int CardNative::path_check(int t, int uid, int dx, int dy, const Array &path) const {
+	std::vector<cf::V2> drawn;
+	for (int i = 0; i < path.size(); i++) {
+		Vector2i v = path[i];
+		drawn.push_back({ v.x, v.y });
+	}
+	if (drawn.empty())
+		return 0;
+	ck::State c = state;
+	ck::g_path = &drawn;
+	const bool ok = ck::apply_action(c, ck::Action{ t, uid, { dx, dy } });
+	ck::g_path = nullptr;
+	return ok ? 2 : ck::path_can_continue(state, t, uid, drawn) ? 1 : 0;
+}
+
+Array CardNative::shot_tiles(int uid) const {
+	Array out;
+	if (uid < 0 || uid >= cf::PLAYERS)
+		return out;
+	cf::V2 g[cf::GOAL_N];
+	const int n = ck::shot_tiles(state, state.players[uid], g);
+	for (int i = 0; i < n; i++)
+		out.push_back(Vector2i(g[i].x, g[i].y));
+	return out;
+}
 
 void CardNative::force_end_turn() {
 	ck::end_turn(state);
