@@ -26,7 +26,7 @@ static void put_action(PackedInt32Array &out, const ck::Action &a) {
 void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("new_match", "first"), &CardNative::new_match);
 	ClassDB::bind_method(D_METHOD("set_knockout", "on"), &CardNative::set_knockout);
-	ClassDB::bind_method(D_METHOD("set_lineup", "team", "positions", "bonus", "gk"), &CardNative::set_lineup, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("set_lineup", "team", "positions", "bonus"), &CardNative::set_lineup);
 	ClassDB::bind_method(D_METHOD("set_trial", "team_n"), &CardNative::set_trial);
 	ClassDB::bind_method(D_METHOD("set_stamina", "team", "stam"), &CardNative::set_stamina);
 	ClassDB::bind_method(D_METHOD("choose_lineup", "team", "positions", "bonus", "stam", "opp_form", "forms", "sampled", "seed"), &CardNative::choose_lineup);
@@ -44,7 +44,6 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dev_ball", "owner", "x", "y", "turn_team"), &CardNative::dev_ball);
 	ClassDB::bind_method(D_METHOD("dev_pos", "uid", "position"), &CardNative::dev_pos);
 	ClassDB::bind_method(D_METHOD("dev_ghp", "team", "hp"), &CardNative::dev_ghp);
-	ClassDB::bind_static_method("CardNative", D_METHOD("keeper_stats", "position", "bonus"), &CardNative::keeper_stats);
 	ClassDB::bind_method(D_METHOD("act_range", "uid", "want", "sk"), &CardNative::act_range, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("act_power", "uid", "use", "dist", "sk"), &CardNative::act_power, DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("ai_load", "bytes"), &CardNative::ai_load);
@@ -71,7 +70,7 @@ void CardNative::set_knockout(bool on) {
 // 시험판 (혼자하기): 팀 필드 인원 — new_match 바로 뒤
 void CardNative::set_trial(int team_n) { ck::set_trial(state, team_n); }
 
-void CardNative::set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus, int gk) {
+void CardNative::set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus) {
 	if (team < 0 || team > 1 || positions.size() < 1)
 		return;
 	int pos[cf::PER_TEAM], b[cf::PER_TEAM][ck::GROW_K] = {};
@@ -81,7 +80,7 @@ void CardNative::set_lineup(int team, PackedInt32Array positions, PackedInt32Arr
 		for (int k = 0; k < w; k++)
 			b[i][k] = i < positions.size() && i * w + k < bonus.size() ? int(bonus[i * w + k]) : 0;
 	}
-	ck::set_lineup(state, team, pos, b, gk);
+	ck::set_lineup(state, team, pos, b);
 }
 
 void CardNative::set_stamina(int team, PackedInt32Array stam) {
@@ -95,7 +94,7 @@ void CardNative::set_stamina(int team, PackedInt32Array stam) {
 
 static ck::az::Form form_of(const PackedInt32Array &v, int at) {
 	ck::az::Form f = ck::az::CAREER_FORMS[0];
-	for (int i = 0; i < cf::FIELD_N && at + 2 * i + 1 < v.size(); i++)
+	for (int i = 0; i < cf::PER_TEAM && at + 2 * i + 1 < v.size(); i++)
 		f.t[i] = cf::V2{ int(v[at + 2 * i]), int(v[at + 2 * i + 1]) };
 	return f;
 }
@@ -113,7 +112,7 @@ Dictionary CardNative::choose_lineup(int team, PackedInt32Array positions, Packe
 		st[i] = i < stam.size() ? int(stam[i]) : 99;
 	}
 	std::vector<ck::az::Form> fs;
-	for (int at = 0; at + 2 * cf::FIELD_N <= forms.size(); at += 2 * cf::FIELD_N)
+	for (int at = 0; at + 2 * cf::PER_TEAM <= forms.size(); at += 2 * cf::PER_TEAM)
 		fs.push_back(form_of(forms, at));
 	const ck::az::LineupPick pk = ck::az::choose_lineup(state, team, n, pos, b, st, form_of(opp_form, 0), fs, std::max(0, sampled), (unsigned long long)(seed) * 2654435761ull + 1, g_card_net);
 	if (pk.evals == 0)
@@ -121,7 +120,7 @@ Dictionary CardNative::choose_lineup(int team, PackedInt32Array positions, Packe
 	PackedInt32Array sv, fv;
 	for (int i = 0; i < cf::PER_TEAM; i++)
 		sv.append(pk.starters[i]);
-	for (int i = 0; i < cf::FIELD_N; i++)
+	for (int i = 0; i < cf::PER_TEAM; i++)
 		fv.append(pk.form.t[i].x), fv.append(pk.form.t[i].y);
 	out["starters"] = sv;
 	out["form"] = fv;
@@ -194,23 +193,19 @@ Dictionary CardNative::get_state() const {
 		role.push_back(s.role[t]);
 	}
 	d["goals"] = goals;
-	Array ghp;
-	for (int t = 0; t < 2; t++)
-		ghp.push_back(s.ghp[t]);
-	d["ghp"] = ghp;   // 골키퍼 남은 체력 (11-23)
-	d["ghp_eff"] = Array::make(ck::goal_hp(s, 0), ck::goal_hp(s, 1));   // 슛 판정 골대 체력 (조커 키퍼 가득 +1 — 11-27 묶음 9)
-	Array gmax, gkick, grange;
+	// 골대 (12-05 ⑤ — 골대 칸에 선 선수 = 그 순간의 골키퍼): gk = 그 선수 uid (−1 = 빔) · ghp = 슛 판정 골대 체력 (디펜스 − 깎인 양 · 비면 0) · ghp_max = 그 선수 디펜스 (비면 0)
+	Array gk, ghp, gmax;
 	for (int t = 0; t < 2; t++) {
-		gmax.push_back(s.gk_def[t]);
-		gkick.push_back(s.gk_kick[t]);
-		grange.push_back(s.gk_range[t]);
+		const int g = s.goalie(t);
+		gk.push_back(g);
+		ghp.push_back(ck::goal_hp(s, t));
+		gmax.push_back(g < 0 ? 0 : ck::act_power(s, s.players[g], ck::U_STANCE));
 	}
-	d["ghp_max"] = gmax;   // 골키퍼 디펜스 = 체력 최대 [홈, 원정]
-	d["gk"] = Array::make(s.gk[0], s.gk[1]);   // 골키퍼 uid [홈, 원정]
-	d["gk_in"] = Array::make(s.gk_in(0), s.gk_in(1));   // 골키퍼가 골대 안 (밖이면 골대 체력 0)
-	d["gk_kick"] = gkick;
-	d["gk_range"] = grange;
-	d["keeper"] = s.keeper;   // 슛을 막은 키퍼가 공을 쥔 팀 (−1 = 없음) — 화면의 키퍼 롱킥 차례 표시
+	d["gk"] = gk;
+	d["ghp"] = ghp;
+	d["ghp_max"] = gmax;
+	d["gdmg"] = Array::make(s.gdmg[0], s.gdmg[1]);   // 이번 킥오프부터 깎인 양
+	d["keeper"] = s.keeper;   // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 팀은 그 선수만 (킥·드리블·태세)
 	d["role"] = role;
 	Array ps;
 	for (const ck::Player &p : s.players) {
@@ -300,9 +295,23 @@ Array CardNative::preview(int t, int uid, int dx, int dy, int sk, const Array &p
 	pick_path(c, a, drawn);
 	ck::g_events = &ev;
 	ck::g_path = drawn.empty() ? nullptr : &drawn;
-	ck::apply_action(c, a);
+	const bool ok = ck::apply_action(c, a);
 	ck::g_path = nullptr;
 	ck::g_events = nullptr;
+	// 사건 10 = 길 끝 남은 힘 (화면 미리보기 전용 · 12-05) — a 그 선수 · at 끝 칸 · va 남은 힘.
+	// 드리블 = 드리블 뒤 버티는 힘 · 패스 = 받은 선수 버티는 힘 (엔진 hold 그대로) · 이동 = 이동 힘 − 지나간 몸 피지컬 (run_zones 와 같은 셈의 결과 사건)
+	// 슛은 골대 칸 사건(2 골 · 9 막힘)이 이미 남은 힘을 준다
+	if (ok && t == ck::A_MOVE) {
+		int rem = 0;
+		for (const ck::Event &e : ev) {
+			if (e.kind == 4 && e.a == uid)
+				rem = e.va;
+			else if (e.kind == 7 && e.a == uid && e.win)
+				rem -= e.vb;
+		}
+		ev.push_back({ 10, uid, -1, c.players[uid].pos, rem, 0, 1, {} });
+	} else if (ok && (t == ck::A_DRIBBLE || t == ck::A_PASS) && c.ball_owner >= 0 && c.players[c.ball_owner].team == c.players[uid].team)
+		ev.push_back({ 10, c.ball_owner, -1, c.players[c.ball_owner].pos, c.hold, 0, 1, {} });
 	return to_events(ev);
 }
 
@@ -506,20 +515,12 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 }
 
 
-PackedInt32Array CardNative::keeper_stats(int position, PackedInt32Array bonus) {   // 그 선수가 키퍼일 때 [디펜스, 롱킥 힘, 롱킥 범위]
-	int b[ck::GROW_K] = {}, out[3];
-	for (int k = 0; k < ck::GROW_K && k < bonus.size(); k++)
-		b[k] = bonus[k];
-	ck::keeper_stats(position, b, out);
-	PackedInt32Array r;
-	for (int v : out)
-		r.push_back(v);
-	return r;
-}
-
-void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 남은 체력 놓기
-	if (team == 0 || team == 1)
-		state.ghp[team] = hp;
+void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 체력 놓기 (깎인 양을 맞춘다 · 골대가 비면 아무 일 없음)
+	if (team != 0 && team != 1)
+		return;
+	const int g = state.goalie(team);
+	if (g >= 0)
+		state.gdmg[team] = std::max(0, ck::act_power(state, state.players[g], ck::U_STANCE) - hp);
 }
 
 void CardNative::dev_pos(int uid, int position) {

@@ -13,24 +13,34 @@ namespace az {
 
 static inline int flip_tile(V2 t, int team) { return t.y * W + (team == AWAY ? W - 1 - t.x : t.x); }
 
-// 칸 → 입력·수 칸 번호 (뒤집은 칸 기준): 박스 밖 80칸 · 자기 진영 박스 밖 40칸 (−1 = 그 칸 없음)
+// 칸 → 입력·수 칸 번호 (뒤집은 칸 기준): 판 전체 60칸 · 자기 진영 29자리 (골대 두 칸 = 한 자리 · −1 = 그 칸 없음)
 static const struct Tiles {
 	int8_t field[NT], place[NT];
 	Tiles() {
-		int nf = 0, np = 0;
+		int np = 0;
 		for (int t = 0; t < NT; t++) {
 			const V2 v{ t % W, t / W };
-			const bool box = is_any_box(v);
-			field[t] = int8_t(box ? -1 : nf++);
-			place[t] = int8_t(box || v.x >= W / 2 ? -1 : np++);
+			field[t] = int8_t(t);
+			place[t] = int8_t(v.x >= W / 2 ? -1 : is_goal(v) && v != goal_tile(HOME, 0) ? place[idx(goal_tile(HOME, 0))] : np++);
 		}
 	}
 } g_tiles;
 static inline int ftile(V2 t, int team) { return in_bounds(t) ? g_tiles.field[flip_tile(t, team)] : -1; }
 
-static inline void add(NetInput &in, int base, int f) {   // f < 0 = 박스 칸 (선수·공·존은 거기 안 선다 — 입력 없음)
+static inline void add(NetInput &in, int base, int f) {
 	if (f >= 0 && in.n < MAX_ACTIVE)
 		in.idx[in.n++] = uint16_t(base + f);
+}
+
+// 선수 칸 입력: 골대 안 선수는 골대 두 칸 모두 (대표 칸 한쪽만 켜면 위아래 거울이 어긋난다)
+static inline void addp(NetInput &in, int base, const Player &q, int team) {
+	if (is_goal(q.pos)) {
+		const int g = q.pos.x == 0 ? HOME : AWAY;
+		for (int k = 0; k < GOAL_N; k++)
+			add(in, base, ftile(goal_tile(g, k), team));
+	} else {
+		add(in, base, ftile(q.pos, team));
+	}
 }
 
 void net_input(const State &s, int team, NetInput &in) {
@@ -49,32 +59,29 @@ void net_input(const State &s, int team, NetInput &in) {
 			add(in, OFF_UNPLACED + rel * NPOS, sl);
 			continue;
 		}
-		const int f = ftile(q.pos, team);
-		add(in, OFF_PIECE + (rel * NPOS + sl) * NF, f);
+		addp(in, OFF_PIECE + (rel * NPOS + sl) * NF, q, team);
 		if (q.tai && s.ball_owner != q.uid)
-			add(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, q.stance - 1))) * NF, f);   // 태세 수치 0~1·2·3·4+ (존·스크린)
+			addp(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, q.stance - 1))) * NF, q, team);   // 태세 수치 0~1·2·3·4+ (존·스크린)
 		if (s.ball_owner == q.uid)
-			add(in, OFF_BALL + rel * NF, f);
+			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
-			add(in, OFF_MARKED + rel * NF, f);
+			addp(in, OFF_MARKED + rel * NF, q, team);
 		for (int k = 0; k < GROW_K; k++)
 			if (q.bonus[k] > 0)
-				add(in, OFF_PSTAT + (rel * GROW_K + k) * NF, f);
-		add(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, f);   // 남은 체력 0·1·2+·가득 (조커 판정 — 11-27 묶음 9 · 골대 안 키퍼는 칸 없음)
-		if (s.gk[q.team] == q.uid)
-			add(in, OFF_GK + rel * NF, f);   // 골대 안이면 f < 0 — 입력 없음 (d[22]·d[23])
+				addp(in, OFF_PSTAT + (rel * GROW_K + k) * NF, q, team);
+		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득 (조커 판정 — 11-27 묶음 9)
 		if (q.tai)   // 태세 중 (존·버티기·스크린)
-			add(in, OFF_TAI + rel * NF, f);
+			addp(in, OFF_TAI + rel * NF, q, team);
 		if (q.aut)
-			add(in, OFF_AUT + rel * NF, f);
+			addp(in, OFF_AUT + rel * NF, q, team);
 		for (int b = 0; b < 2; b++)
 			if (q.eused > b)   // 쓴 횟수 (12-03 — 칸 둘 그대로)
-				add(in, OFF_EUSED + (rel * 2 + b) * NF, f);
+				addp(in, OFF_EUSED + (rel * 2 + b) * NF, q, team);
 	}
 	if (s.phase == PLAY && s.turn_team >= 0)   // 두는 팀: 이번 차례에 행동한 선수 칸
 		for (const Player &q : s.players)
 			if (q.placed() && q.team == s.turn_team && q.acted)
-				add(in, OFF_ACTED + (q.uid - s.turn_team * PER_TEAM) * NF, ftile(q.pos, team));
+				addp(in, OFF_ACTED + (q.uid - s.turn_team * PER_TEAM) * NF, q, team);
 	for (int r = 0; r < 2; r++) {   // 태세 존 칸 — 팀마다 겹친 칸은 한 번
 		bool on[NT] = {};
 		for (const Player &q : s.players) {
@@ -109,18 +116,18 @@ void net_input(const State &s, int team, NetInput &in) {
 	d[11] = s.role[team] == R_ATK;
 	d[12] = s.phase == PLAY && s.ball_team() == team;
 	d[13] = float(std::max(-3.0, std::min(3.0, heuristic(s, team))) / 3.0);
-	d[14] = float(s.ghp[team]) / 5.0f;   // 골키퍼 남은 체력 — 우리 · 상대
-	d[15] = float(s.ghp[opp]) / 5.0f;
-	d[16] = float(s.gk_range[team]) / 6.0f;   // 골키퍼 롱킥 범위 — 우리 · 상대
-	d[17] = float(s.gk_range[opp]) / 6.0f;
-	d[18] = s.keeper == team;   // 키퍼가 공을 쥔 팀 — 우리 · 상대
+	d[14] = float(goal_hp(s, team)) / 5.0f;   // 골대 체력 (골대 칸 선수 디펜스 − 깎인 양 · 비면 0) — 우리 · 상대
+	d[15] = float(goal_hp(s, opp)) / 5.0f;
+	d[16] = float(s.gdmg[team]) / 5.0f;   // 이번 킥오프부터 골대가 깎인 양 — 우리 · 상대
+	d[17] = float(s.gdmg[opp]) / 5.0f;
+	d[18] = s.keeper == team;   // 골대 칸 선수가 막아 공을 쥔 팀 — 우리 · 상대
 	d[19] = s.keeper == opp;
 	d[20] = s.ot;          // 연장(골든골) 중
 	d[21] = s.knockout;    // 토너먼트(단판 — 비기면 연장) · 리그는 0
-	d[22] = s.gk_in(team);   // 골키퍼가 골대 안 (밖이면 골대 체력 0) — 우리 · 상대
-	d[23] = s.gk_in(opp);
-	d[24] = float(s.gk_kick[team]) / 6.0f;   // 키퍼 롱킥 힘 — 우리 · 상대
-	d[25] = float(s.gk_kick[opp]) / 6.0f;
+	d[22] = s.goalie(team) >= 0;   // 골대 칸에 선수가 있다 (비면 닿는 슛 = 골) — 우리 · 상대
+	d[23] = s.goalie(opp) >= 0;
+	d[24] = 0.0f;   // 빈 칸 (옛 키퍼 롱킥 힘 — 기보 크기 그대로 두려고 남김)
+	d[25] = 0.0f;
 }
 
 // 상대 칸 번호: (dx, dy) 맨해튼 1~RREL → 0~NREL−1 (−1 = 범위 밖)
@@ -149,13 +156,13 @@ int action_index(const State &s, const Action &a) {
 		case A_DRIBBLE:
 		case A_PASS: {
 			if (a.t == A_MOVE && is_goal_of(team, a.dest))
-				return mine ? OFF_GKIN : -1;   // 골키퍼가 골대로 돌아감
+				return mine ? OFF_GKIN + me : -1;   // 자기 골대로 들어감
 			if (!mine || !in_bounds(a.dest))
 				return -1;
 			const V2 ref = s.players[a.uid].pos;
 			if (!in_bounds(ref))
 				return -1;
-			// 골대 안 키퍼: dy = 골대 가운데(3.5) 기준 — 아래 칸들 1·2·… · 위 칸들 −1·−2·… (0 없음 · 위아래 거울에서 dy → −dy · 칸마다 다름)
+			// 골대 안 선수: dy = 골대 가운데(2.5) 기준 — 아래 칸들 1·2·… · 위 칸들 −1·−2·… (0 없음 · 위아래 거울에서 dy → −dy · 칸마다 다름)
 			const int dy = is_goal(ref) ? (a.dest.y > GOAL_Y0 ? a.dest.y - GOAL_Y0 : a.dest.y - GOAL_Y0 - 1) : a.dest.y - ref.y;
 			const int r = g_rel.of((a.dest.x - ref.x) * forward_dir(team), dy);
 			if (r < 0)
@@ -173,8 +180,6 @@ int action_index(const State &s, const Action &a) {
 			const int p = g_tiles.place[flip_tile(a.dest, team)];
 			return p < 0 ? -1 : OFF_PLACE + a.uid * NPL + p;
 		}
-		case A_KEEP:   // 키퍼 롱킥: 받는 아군(me) 발밑
-			return mine ? OFF_KEEP + me : -1;
 		default:
 			return -1;
 	}
@@ -201,7 +206,7 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_GK, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 } };
+		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -237,11 +242,10 @@ static const Mirror g_mirror = [] {
 }();
 const Mirror &mirror() { return g_mirror; }
 
-bool mirror_exact(const State &s) {   // 골대 안 키퍼가 공을 다룸(쥠 · 킥오프 차례 — 11-27 묶음 12) = 대표 칸이 한쪽이라 거울 아님
+bool mirror_exact(const State &s) {   // 골대 안 선수가 공을 다룸(쥠 · 킥오프 차례 — 11-27 묶음 12) = 대표 칸이 한쪽이라 거울 아님
 	if (s.ball_owner < 0)
-		return !(kickoff_turn(s) && s.gk[s.turn_team] >= 0 && is_goal_of(s.turn_team, s.players[s.gk[s.turn_team]].pos));
-	const Player &o = s.players[s.ball_owner];
-	return !(s.gk[o.team] == o.uid && is_goal_of(o.team, o.pos));
+		return !(kickoff_turn(s) && s.goalie(s.turn_team) >= 0);
+	return !is_goal(s.players[s.ball_owner].pos);
 }
 
 struct Eval {
@@ -1006,13 +1010,13 @@ static inline unsigned long long xs(unsigned long long &r) {
 
 void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
-	// 커리어와 같은 꼴: 직업 12 · 성장 5단계(grow_steps) · 선수단 6명(core/career.gd SQUAD) 중 선발 5명 무작위 · 골키퍼 = 선발 아무나
+	// 커리어와 같은 꼴: 직업 12 · 성장 5단계(grow_steps) · 선수단 5명(core/career.gd SQUAD) 중 선발 4명 무작위 (12-05 — 키퍼 지정 없음)
 	constexpr int JOBS_N = 12;
 	static const int POOL[JOBS_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, JOKER, BOOSTER, TOWER, ENGINE };
 	constexpr int SQ = PER_TEAM + 1;
 	int pos[SQ], bonus[SQ][GROW_K] = {};
 	int used = 0;
-	const int prospects = int(next() % (SQ + 1));          // 유망주 0~6명
+	const int prospects = int(next() % (SQ + 1));          // 유망주 0~5명
 	const int level = int(next() % 4);                    // 팀 성장 정도 0~3
 	const int mono = next() % 5 == 0 ? POOL[next() % JOBS_N] : 0;   // 20 % 는 한 직업 팀
 	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩
@@ -1047,7 +1051,7 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		}
 		grow_steps(pos[i], det, steps, extra, bonus[i]);
 	}
-	int idx[SQ];   // 선발 5명 = 무작위로 섞은 앞 5명 · 키퍼 = 그 가운데 아무나
+	int idx[SQ];   // 선발 4명 = 무작위로 섞은 앞 4명
 	for (int i = 0; i < SQ; i++)
 		idx[i] = i;
 	for (int i = SQ - 1; i > 0; i--)
@@ -1057,7 +1061,7 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		p5[i] = pos[idx[i]];
 		std::memcpy(b5[i], bonus[idx[i]], sizeof(b5[i]));
 	}
-	set_lineup(s, team, p5, b5, int(next() % PER_TEAM));
+	set_lineup(s, team, p5, b5);
 	int sta[PER_TEAM];   // 경기 시작 체력: 절반 팀은 가득 · 절반은 선수마다 0 ~ 최대 무작위 (커리어 경기 사이 이어진 체력 — 11-25)
 	const bool tired = next() % 2;
 	for (int i = 0; i < PER_TEAM; i++)
@@ -1065,14 +1069,15 @@ void random_lineup(State &s, int team, unsigned long long r) {
 	set_stamina(s, team, sta);
 }
 
-// core/career.gd _form(back_x, front_x) = [[b, 1], [b, 6], [f, 2], [f, 5]] — DEFAULT (1, 3) · PRESS (2, 4) · HOLD (1, 2)
-const Form CAREER_FORMS[3] = { { { { 1, 1 }, { 1, 6 }, { 3, 2 }, { 3, 5 } } }, { { { 2, 1 }, { 2, 6 }, { 4, 2 }, { 4, 5 } } }, { { { 1, 1 }, { 1, 6 }, { 2, 2 }, { 2, 5 } } } };
+// 판 10×6 기본 대형 셋 (12-05 — 4명 · 자기 골대 칸 = (0, 2)): _form(back_x, front_x) = [[0, 2](골대), [b, 1], [b, 4], [f, 2 또는 3]]
+// DEFAULT (2, 3) · PRESS (3, 4) · HOLD (1, 2) — core/career.gd 가 같은 값을 쓰게 맞출 것
+const Form CAREER_FORMS[3] = { { { { 0, 2 }, { 2, 1 }, { 2, 4 }, { 3, 2 } } }, { { { 0, 2 }, { 3, 1 }, { 3, 4 }, { 4, 3 } } }, { { { 0, 2 }, { 1, 1 }, { 1, 4 }, { 2, 2 } } } };
 
-static bool form_tile_ok(V2 t) { return t.x >= 0 && t.x < W / 2 && t.y >= 0 && t.y < H && !is_any_box(t) && !is_goal(t); }
+static bool form_tile_ok(V2 t) { return t.x >= 0 && t.x < W / 2 && t.y >= 0 && t.y < H && (!is_goal(t) || t == goal_tile(HOME, 0)); }   // 자기 진영 어디든 · 골대 = 대표 칸
 
 Form random_form(unsigned long long &r) {
 	Form f;
-	for (int i = 0; i < FIELD_N; i++)
+	for (int i = 0; i < PER_TEAM; i++)
 		for (;;) {
 			const V2 t{ int(xs(r) % (W / 2)), int(xs(r) % H) };
 			bool dup = !form_tile_ok(t);
@@ -1094,10 +1099,10 @@ void place_forms(State &s, const Form f[2]) {
 		if (acts.empty())
 			return;
 		int slot = -1, fi = 0;
-		if (s.redeploy) {   // 다음에 놓을 선수 = 아직 안 놓인 필드 선수 가운데 uid 가 가장 작은 선수 · 대형 칸 = 필드 순번
+		if (s.redeploy) {   // 다음에 놓을 선수 = 아직 안 놓인 선수 가운데 uid 가 가장 작은 선수 · 대형 칸 = 순번
 			for (int u = team * PER_TEAM, k = 0; u < (team + 1) * PER_TEAM; u++) {
 				const Player &q = s.players[u];
-				if (q.position < 0 || s.gk[team] == u)
+				if (q.position < 0)
 					continue;
 				if (!q.placed()) {
 					slot = q.position == PROSPECT ? SLOT_PROSPECT : pool_slot(q.position);
@@ -1106,11 +1111,11 @@ void place_forms(State &s, const Form f[2]) {
 				}
 				k++;
 			}
-		} else {   // 드래프트 판: 놓인 필드 선수 수가 순번
+		} else {   // 드래프트 판: 놓인 선수 수가 순번
 			for (int u = team * PER_TEAM; u < (team + 1) * PER_TEAM; u++)
-				fi += s.players[u].placed() && s.gk[team] != u;
+				fi += s.players[u].placed();
 		}
-		V2 want = f[team].t[std::min(fi, FIELD_N - 1)];
+		V2 want = f[team].t[std::min(fi, PER_TEAM - 1)];
 		if (team == AWAY)
 			want.x = W - 1 - want.x;
 		int pick = -1;
@@ -1164,17 +1169,17 @@ LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], co
 	if (forms.empty())
 		forms.push_back(CAREER_FORMS[0]);
 	const int opp = opponent(team);
-	for (int skip = n == PER_TEAM ? -1 : 0; skip < (n == PER_TEAM ? 0 : n); skip++) {   // 쉬는 한 명 (6명이면)
+	for (int skip = n == PER_TEAM ? -1 : 0; skip < (n == PER_TEAM ? 0 : n); skip++) {   // 쉬는 한 명 (5명이면)
 		int st[PER_TEAM], m = 0;
 		for (int i = 0; i < n; i++)
 			if (i != skip)
 				st[m++] = i;
-		for (int gk = 0; gk < PER_TEAM; gk++) {
-			int ord[PER_TEAM], p5[PER_TEAM], b5[PER_TEAM][GROW_K], s5[PER_TEAM];   // 필드 4명(선수단 순) 다음 키퍼
-			for (int i = 0, k = 0; i < PER_TEAM; i++)
-				if (i != gk)
+		for (int lead = 0; lead < PER_TEAM; lead++) {   // 대형 첫 칸(기본 대형 = 골대)에 설 선수 — 나머지는 선수단 순
+			int ord[PER_TEAM], p5[PER_TEAM], b5[PER_TEAM][GROW_K], s5[PER_TEAM];
+			ord[0] = st[lead];
+			for (int i = 0, k = 1; i < PER_TEAM; i++)
+				if (i != lead)
 					ord[k++] = st[i];
-			ord[PER_TEAM - 1] = st[gk];
 			for (int i = 0; i < PER_TEAM; i++) {
 				p5[i] = pos[ord[i]];
 				std::memcpy(b5[i], bonus[ord[i]], sizeof(b5[i]));
@@ -1184,7 +1189,7 @@ LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], co
 				float v = 0.0f;
 				for (int first = 0; first < 2; first++) {   // 동전 두 경우 평균
 					State s = tmpl;
-					set_lineup(s, team, p5, b5, PER_TEAM - 1);
+					set_lineup(s, team, p5, b5);
 					set_stamina(s, team, s5);
 					s.first_team = s.opener = s.turn_team = first;
 					s.role[first] = R_DEF;

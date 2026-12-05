@@ -6,13 +6,12 @@
 
 namespace cf {
 
-constexpr int W = 12, H = 8, NT = W * H;          // board.gd — 진영 x 0~5 / 6~11 (가운데 중립 줄 없음)
-constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4)
-constexpr int PER_TEAM = 5, PLAYERS = 2 * PER_TEAM;   // 팀 = 필드 4 + 골키퍼 1 — uid 홈 0~4 · 원정 5~9 · game_state.gd PLAYERS_PER_TEAM
-constexpr int FIELD_N = PER_TEAM - 1;               // 배치하는 필드 선수 수 (골키퍼는 골대에서 시작 — 놓지 않음)
+constexpr int W = 10, H = 6, NT = W * H;          // board.gd — 진영 x 0~4 / 5~9 (12-05 작은 판)
+constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 2·3) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
+constexpr int PER_TEAM = 4, PLAYERS = 2 * PER_TEAM;   // 4대4 (12-05 — 키퍼 지정 없음) — uid 홈 0~3 · 원정 4~7 · game_state.gd PLAYERS_PER_TEAM
 constexpr int POOL_N = 12;                  // 드래프트 풀 직업 수 (card_az.h 슬롯) — 12-04 킥 합침 → 12 (마에스트로·매지션 뺌)
 constexpr int POINTS_PER_TURN = 2;   // 차례마다 포인트
-constexpr int LONG_PASS_MIN = 6;                   // 이 거리부터 공중볼 — 패스·슛 모두 (11-26 묶음 8 · ball_actions.gd)
+constexpr int LONG_PASS_MIN = 5;                   // 이 거리부터 공중볼 — 패스·슛 모두 (12-05 ⑦ · ball_actions.gd)
 
 struct V2 {
 	int x = 0, y = 0;
@@ -42,13 +41,8 @@ inline V2 opponent_goal(int team) { return goal_of(opponent(team)); }
 inline bool is_goal_of(int team, V2 t) { return t.x == (team == HOME ? 0 : W - 1) && t.y >= GOAL_Y0 && t.y < GOAL_Y0 + GOAL_N; }
 inline bool is_goal(V2 t) { return is_goal_of(HOME, t) || is_goal_of(AWAY, t); }
 inline int forward_dir(int team) { return team == HOME ? 1 : -1; }
-inline bool is_box_of(int team, V2 t) {
-	if (!in_bounds(t) || t.y < GOAL_Y0 - 1 || t.y > GOAL_Y0 + GOAL_N)
-		return false;   // 박스 2×4 — 골대 두 칸 + 위아래 한 칸 (y 2~5)
-	return team == HOME ? t.x < 2 : t.x >= W - 2;
-}
-inline bool is_any_box(V2 t) { return is_box_of(HOME, t) || is_box_of(AWAY, t); }
-// 자기 진영 = 판 절반: HOME x 0~5 / AWAY x 6~11
+// 박스 없음 (12-05 ②)
+// 자기 진영 = 판 절반: HOME x 0~4 / AWAY x 5~9
 inline bool is_own_half(int team, V2 t) {
 	if (!in_bounds(t))
 		return false;

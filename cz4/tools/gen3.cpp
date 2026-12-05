@@ -83,6 +83,8 @@ static int write_tables(const char *path) {
 	fwrite(m.plane.data(), 2, m.plane.size(), f);
 	fwrite(m.tile.data(), 2, m.tile.size(), f);
 	fwrite(m.glob.data(), 2, m.glob.size(), f);
+	const int32_t wh[2] = { cf::W, cf::H };   // 판 크기 (12-05 — train.py ResNet 판 모양 · 없으면 옛 12×8)
+	fwrite(wh, 4, 2, f);
 	fclose(f);
 	return 0;
 }
