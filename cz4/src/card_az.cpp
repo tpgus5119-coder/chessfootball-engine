@@ -151,7 +151,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[0] = s.phase == PLACEMENT;
 	d[1] = s.phase == PLAY;
 	d[2] = float(s.hold) / 5.0f;
-	d[3] = float(std::max(0, std::min(s.turn_count, CARD_HALF_TURNS))) / float(CARD_HALF_TURNS);   // 연장(골든골)은 1 그대로
+	d[3] = 0.0f;   // 빈 칸 (옛 남은 차례 비율 — 차례 제한 없음 · 12-05 ⑨ 최종)
 	d[4] = float(s.goals[team]) / 2.0f;
 	d[5] = float(s.goals[opp]) / 2.0f;
 	d[6] = float(s.pts) / float(POINTS_PER_TURN);
@@ -168,8 +168,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[17] = float(s.gdmg[opp]) / 5.0f;
 	d[18] = s.keeper == team;   // 골대 칸 선수가 막아 공을 쥔 팀 — 우리 · 상대
 	d[19] = s.keeper == opp;
-	d[20] = s.ot;          // 연장(골든골) 중
-	d[21] = s.knockout;    // 토너먼트(단판 — 비기면 연장) · 리그는 0
+	d[20] = 0.0f;   // 빈 칸 (옛 연장 중 · 토너먼트 — 12-05 ⑨ 최종 없앰)
+	d[21] = 0.0f;
 	d[22] = s.goalie(team) >= 0;   // 골대 칸에 선수가 있다 (비면 닿는 슛 = 골) — 우리 · 상대
 	d[23] = s.goalie(opp) >= 0;
 	d[24] = 0.0f;   // 빈 칸 (옛 키퍼 롱킥 힘 — 기보 크기 그대로 두려고 남김)

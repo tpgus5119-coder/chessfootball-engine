@@ -479,22 +479,15 @@ void set_trial(State &s, int team_n) {
 
 // ---------- 시간 ----------
 
-// 승패: 골이 많은 팀 → 같으면 무승부 (녹아웃은 비긴 채 끝나지 않는다 — 연장 골든골)
-static void full_time(State &s) {
-	s.phase = GAME_OVER;
-	s.winner = s.goals[0] != s.goals[1] ? (s.goals[0] > s.goals[1] ? HOME : AWAY) : -1;
-}
-
-// 한 판 = 팀당 25차례 · 먼저 2골이면 바로 끝 (12-05 ⑨). 녹아웃이 정규 끝에 비기면 연장 — 같은 판을 차례 제한 없이 이어 먼저 넣은 팀 승 (골든골)
+// 경기 끝 = 먼저 2골 넣은 팀 승 — 차례 제한·연장·무승부 없음 (12-05 ⑨ 최종). 학습 도구만 판이 너무 길면 비김으로 끊는다 (az::TRAIN_TURN_CAP — 엔진 규칙 아님)
 static bool clock(State &s) {
-	const bool tied = s.goals[HOME] == s.goals[AWAY];
-	if (s.goals[HOME] < WIN_GOALS && s.goals[AWAY] < WIN_GOALS && (s.turn_count < CARD_HALF_TURNS || (s.knockout && tied))) {
-		if (s.turn_count >= CARD_HALF_TURNS)
-			s.ot = 1;   // 비김 · 녹아웃 = 연장 (킥오프 없이 그 자리 그대로 이어 둔다)
-		return false;
-	}
-	full_time(s);
-	return true;
+	for (int t = 0; t < 2; t++)
+		if (s.goals[t] >= WIN_GOALS) {
+			s.phase = GAME_OVER;
+			s.winner = t;
+			return true;
+		}
+	return false;
 }
 
 void end_turn(State &s) {

@@ -21,7 +21,6 @@ protected:
 
 public:
 	void new_match(int first);
-	void set_knockout(bool on);   // 단판 토너먼트 — 정규 끝에 비기면 연장 (new_match 뒤에 부른다 · 리그는 안 부름)
 	void set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus);   // 출전 4 · 성장 4×6 (킥·무브·디펜스·피지컬·체력 · 2차 성장) — 키퍼 지정 없음 (12-05)
 	// 경기 전 결정 (망 가치 — 망이 없으면 빈 사전): 선수단 n(≤ 5)명 · 성장 n×6 · 체력 n · 상대 대형 8칸 · 후보 대형 k×8 · 무작위 대형 수
 	// → {starters: 선수단 번호 4 (대형 순서), form: 8칸 [x, y] × 4, v, evals}. 지금 state(상대 선수단이 정해진 배치 전 판)를 틀로 쓴다

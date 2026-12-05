@@ -25,7 +25,6 @@ static void put_action(PackedInt32Array &out, const ck::Action &a) {
 
 void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("new_match", "first"), &CardNative::new_match);
-	ClassDB::bind_method(D_METHOD("set_knockout", "on"), &CardNative::set_knockout);
 	ClassDB::bind_method(D_METHOD("set_lineup", "team", "positions", "bonus"), &CardNative::set_lineup);
 	ClassDB::bind_method(D_METHOD("set_trial", "team_n"), &CardNative::set_trial);
 	ClassDB::bind_method(D_METHOD("set_stamina", "team", "stam"), &CardNative::set_stamina);
@@ -63,9 +62,6 @@ void CardNative::new_match(int first) {
 	last_events.clear();
 }
 
-void CardNative::set_knockout(bool on) {
-	state.knockout = on ? 1 : 0;
-}
 
 // 시험판 (혼자하기): 팀 필드 인원 — new_match 바로 뒤
 void CardNative::set_trial(int team_n) { ck::set_trial(state, team_n); }
@@ -176,8 +172,6 @@ Dictionary CardNative::get_state() const {
 	d["pts"] = s.pts;
 	d["turn_count"] = s.turn_count;
 	d["half_turn"] = s.turn_count;   // 화면 이름 그대로 (전후반 없음 — 경기 차례 수)
-	d["knockout"] = s.knockout;   // 단판 토너먼트 (비기면 연장)
-	d["ot"] = s.ot;               // 1 = 연장 중 (차례 제한 없는 골든골 — 남은 차례 없음)
 	d["winner"] = s.winner;
 	d["half"] = 1;   // 화면 호환 (전후반 없음)
 	d["hold"] = s.hold;

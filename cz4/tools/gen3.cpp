@@ -4,7 +4,7 @@
 //     상대 망 + 리그 비율 = 그 비율의 판은 배우는 쪽(무작위 한 팀)만 이 망, 상대는 상대 망 — 배우는 쪽 수만 남긴다
 //   판: 경기 전 무작위 (card_az random_prematch — 75 % 선수단 6명 중 선발 5·키퍼 아무나 · 25 % 드래프트 · 대형 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
 //   gen3 --tables <파일> = 거울·판 입력 표를 써 두고 끝 (tools/az/train.py 가 읽는다)
-//   점수: 리그 판 = 승 +1 · 무 0 · 패 −1 · 토너먼트 판(CF_KO 비율, 기본 0.5) = 비기면 연장까지 같은 판에서 둔 승패 · 연장이 정규 길이만큼 더 가면 비김으로 기록
+//   점수: 2골 먼저 = 승 +1 · 패 −1 · 두 팀 합 az::TRAIN_TURN_CAP 차례를 넘긴 판만 비김 0 (학습 안전 장치 — 게임엔 무승부 없음)
 //   학습 방법: 위아래 거울은 학습기가 한다(국면마다 정확한지 표시 — game 맨 위 비트) · 표본 무게 = 정책 놀람(풀탐색만) · 판 중간 시작 CF_BRANCH(기본 0.15) · 앞 12수 정책 표본 · 가치 목표 λ 0.7 · 보조 목표(공 얻음·잃음·골)
 //   stderr 끝 줄 #gen3 …
 #include "../src/card_az.h"
@@ -141,17 +141,16 @@ int main(int argc, char **argv) {
 		}
 		league_frac = atof(argv[9]);
 	}
-	const double ko_frac = envf("CF_KO", 0.5), branch_frac = envf("CF_BRANCH", 0.15);
+	const double branch_frac = envf("CF_BRANCH", 0.15);   // CF_KO 는 옛것 (토너먼트·연장 없음 — 12-05 ⑨ 최종)
 	constexpr double LAMBDA = 0.7, MISS_V = 1.0;   // 가치 목표 λ · 「가치가 크게 틀림」 문턱
 	std::vector<az::Rec> fout;
 	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {};
-	long long moves = 0, nodes = 0, goals = 0, shots = 0, ots = 0, ko_games = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
+	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
 	Snap pool[3][1];
 	Rng rb(seed ^ 0x5A5A5A5AA5A5A5A5ull);
 	for (int g = 0; g < games; g++) {
 		Rng rng(seed * 1000003ull + g);
-		bool ko = rng.unit() < ko_frac;
 		const bool vs_league = league_frac > 0.0 && rng.unit() < league_frac;
 		const int learner = rng.next() % 2 ? AWAY : HOME;
 		int bsrc = -1;
@@ -165,14 +164,11 @@ int main(int argc, char **argv) {
 		}
 		State s;
 		new_match(s, rng.next() % 2 ? AWAY : HOME);   // 동전
-		s.knockout = ko;
 		az::random_prematch(s, rng.next());
 		if (bsrc >= 0) {
-			s = pool[bsrc][0].s;   // 판 중간 시작 — 녹아웃 여부도 그 판 그대로
-			ko = s.knockout;
+			s = pool[bsrc][0].s;   // 판 중간 시작
 			br_games++, br_kind[bsrc]++;
 		}
-		ko_games += ko;
 		lg_games += vs_league;
 		const size_t r0 = fout.size();
 		std::vector<int> mover;
@@ -181,7 +177,7 @@ int main(int argc, char **argv) {
 		std::vector<State> hist;
 		int guard = 0, ply = 0;
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
-		while (s.phase != GAME_OVER && guard++ < 8000 && s.turn_count < 2 * CARD_HALF_TURNS) {   // 연장은 학습 기보에서 정규 길이만큼까지 (끝없는 연장 판이 바퀴를 늘림 · 게임 규칙은 제한 없음)
+		while (s.phase != GAME_OVER && guard++ < 8000 && s.turn_count < az::TRAIN_TURN_CAP) {   // 학습 안전 장치: 두 팀 합 TRAIN_TURN_CAP 차례 넘으면 비김으로 끊음 (게임 규칙은 2골까지 제한 없음)
 			const bool full = rng.unit() < full_frac;
 			const int sims = full ? full_sims : fast_sims;
 			const bool mine = !vs_league || s.turn_team == learner;
@@ -246,7 +242,7 @@ int main(int argc, char **argv) {
 				keep(s, 2);
 		}
 		const int win = s.phase == GAME_OVER ? s.winner : -1;   // 상한에 걸려 안 끝난 판은 비김
-		ots += s.ot;
+		capped += s.phase != GAME_OVER;
 		(win == HOME ? home : win == AWAY ? away : draws)++;
 		if (vs_league)
 			lg_win += win == learner, lg_loss += win != -1 && win != learner;
@@ -267,8 +263,8 @@ int main(int argc, char **argv) {
 		return 1;
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
-	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld ot=%lld ko=%lld league=%lld lwin=%lld lloss=%lld "
+	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
 			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld\n",
-			games, home, away, draws, goals, moves, nodes, shots, ots, ko_games, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2]);
+			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2]);
 	return 0;
 }

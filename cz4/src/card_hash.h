@@ -30,7 +30,7 @@ inline void hash_state(Fnv &f, const State &s) {
 		f.i(s.goals[t]); f.i(s.role[t]); f.i(s.gdmg[t]);
 		f.i(s.tturn[t]);
 	}
-	f.i(s.team_n); f.i(s.knockout); f.i(s.ot);
+	f.i(s.team_n);
 	for (int u = 0; u < PLAYERS; u++) {
 		const Player &p = s.players[u];
 		f.v(p.pos); f.i(p.placed_order); f.i(p.position); f.i(p.uid); f.i(p.team);

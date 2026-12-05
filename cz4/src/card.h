@@ -13,8 +13,7 @@
 namespace cf {
 namespace card {
 
-constexpr int CARD_HALF_TURNS = 50;   // 한 판 = 두 팀 합 50차례 (팀당 25 — 12-05 ⑨) · 전후반 없음 — 이름은 옛것
-constexpr int WIN_GOALS = 2;          // 먼저 2골이면 바로 끝 (12-05 ⑨)
+constexpr int WIN_GOALS = 2;          // 먼저 2골이면 승리 — 경기는 이것으로만 끝난다 (차례 제한·연장·무승부 없음 — 12-05 ⑨ 최종)
 enum CardType { C_KICK = 0, C_MOVE = 1, C_DEF = 2, C_SHOT = 3 };   // act_range 의 범위 종류 — C_KICK = 패스 · C_SHOT = 슛 (12-04 킥 합침 뒤 범위는 같다)
 enum Role { R_ATK = 0, R_DEF = 1 };   // 공 가진 팀 = 공격
 constexpr int CARD_POOL_N = 12;       // 직업 12 (12-04 킥 합침 — 마에스트로·매지션 없앰)
@@ -74,9 +73,7 @@ struct State {
 	int poss_turn = 0;                     // 공 임자 팀이 바뀐 때의 turn_count (전술 대본만 — 규칙엔 안 쓴다)
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][CARD_POOL_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다)
-	unsigned char knockout = 0;   // 1 = 단판 토너먼트 (비기면 연장 — 리그전은 0, 무승부 그대로)
-	unsigned char ot = 0;         // 1 = 연장 중 (정규 CARD_HALF_TURNS 뒤 · 차례 제한 없는 골든골)
-	unsigned char spare[2] = {};  // 채움 바이트 없음: rep 8×12 + 2 + 2 = 100 (4 배수 — 12-05 4대4)
+	unsigned char spare[4] = {};  // 채움 바이트 없음: rep 8×12 + 4 = 100 (4 배수 — 옛 knockout·ot 자리 · 12-05 ⑨ 최종에서 없앰)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)
