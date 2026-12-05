@@ -203,8 +203,6 @@ int action_index(const State &s, const Action &a) {
 		case A_PASS: {
 			if (a.t == A_MOVE && is_goal_of(team, a.dest))
 				return mine ? OFF_GKIN + me : -1;   // 자기 골대로 들어감
-			if (a.t == A_PASS && is_goal_of(team, a.dest))
-				return mine ? OFF_GPASS + me : -1;   // 골대 칸 동료에게 패스 (받는 선수 = 골대 칸 한 명)
 			if (!mine || !in_bounds(a.dest))
 				return -1;
 			const V2 ref = s.players[a.uid].pos;

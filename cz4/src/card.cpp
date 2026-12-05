@@ -1232,17 +1232,15 @@ static bool do_dribble(State &s, int uid, V2 dest) {
 	return true;
 }
 
-// 패스 받을 칸 = 동료(나 아님) 칸뿐 — 오프사이드·빈 칸 패스 없음 · 자기 골대 칸 동료도 받음 (두 칸 어느 쪽이든 — 12-05)
+// 패스 받을 칸 = 동료(나 아님) 칸뿐 — 오프사이드·빈 칸 패스 없음 · 골대 칸 동료에게 패스 × (골대로 들어가는 공은 슛만 — 12-05 최종)
 static bool pass_dest_ok(const State &s, const Player &p, V2 t) {
-	if (is_goal(t)) {
-		const int g = s.goalie(p.team);
-		return is_goal_of(p.team, t) && g >= 0 && g != p.uid;
-	}
+	if (is_goal(t))
+		return false;
 	const Player *r = player_at(s, t);
 	return r && r->team == p.team && r->uid != p.uid;
 }
 
-// 골대(gteam 팀 골대 두 칸)로 차는 길 — 슛(상대 골대)·골대 칸 동료 패스(자기 골대): 범위 안 두 칸 가운데 안 지고 · 남은 힘이 큰 쪽 (path_key). 못 차면 빈 길.
+// 골대(gteam 팀 골대 두 칸)로 차는 길 — 슛만 (골대로 들어가는 공은 슛뿐 — 12-05 최종): 범위 안 두 칸 가운데 안 지고 · 남은 힘이 큰 쪽 (path_key). 못 차면 빈 길.
 // 5칸부터 공중볼 = 길 경합 없음 (골대 칸에는 존·몸이 없다)
 static std::vector<V2> goal_route(const State &s, const Player &p, int gteam, V2 &goal, int &pow) {
 	const int rng = act_range(s, p, C_KICK);
@@ -1285,16 +1283,14 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	const Player &p = s.players[uid];
 	if (!can_act(s, p) || !may_carry(s, p) || !pass_dest_ok(s, p, dest))
 		return false;
-	const bool keep = is_goal(dest);   // 골대 칸 동료에게 = 골대 두 칸 가운데 이기는 길 (슛과 같은 셈)
-	int dist = manhattan(p.pos, dest);
+	const int dist = manhattan(p.pos, dest);
+	const bool aerial = dist >= LONG_PASS_MIN;
 	int pow = act_power(s, p, U_PASS, dist);
-	std::vector<V2> path = keep ? goal_route(s, p, p.team, dest, pow) : kick_path(s, p, dest, pow);
+	std::vector<V2> path = kick_path(s, p, dest, pow);
 	if (path.empty())
 		return false;
-	dist = manhattan(p.pos, dest);
-	const bool aerial = dist >= LONG_PASS_MIN;
 	const int team = p.team;
-	const int ru = keep ? s.goalie(team) : player_at(s, dest)->uid;
+	const int ru = player_at(s, dest)->uid;
 	emit({ 4, uid, -1, dest, pow, aerial ? 1 : 0, 0, path });
 	if (s.ball_owner == -1)
 		set_owner(s, uid);
@@ -1529,7 +1525,7 @@ bool value_path(const State &s, const Action &a, PathValue val, const void *ctx,
 
 
 
-// 킥(슛·골대 칸 동료 패스)이 닿는 gteam 골대 칸 (이기는 땅볼 길 · 5칸부터 공중볼 = 범위만)
+// 슛이 닿는 gteam 골대 칸 (이기는 땅볼 길 · 5칸부터 공중볼 = 범위만)
 static int goal_tiles(const State &s, const Player &p, int gteam, V2 out[GOAL_N]) {
 	const int rng = act_range(s, p, C_KICK);
 	V2 gt[GOAL_N];
@@ -1581,7 +1577,7 @@ bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p)
 			continue;
 		const bool home = t == A_MOVE && !in_goal(me) && s.ball_owner != uid && goal_ok(s, me, goal_tile(me.team, 0));
 		int need[NT];
-		need_map(f, o[i], rng, cap, t == A_SHOT ? opponent(me.team) : home || t == A_PASS ? me.team : -1, nullptr, 0, need, &p, &r);
+		need_map(f, o[i], rng, cap, t == A_SHOT ? opponent(me.team) : home ? me.team : -1, nullptr, 0, need, &p, &r);
 		for (int k = 0; k < NT; k++) {
 			const V2 d{ k % W, k / W };
 			const int dist = manhattan(o[i], d);
@@ -1688,11 +1684,7 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 						out.push_back({ A_PASS, u, t });
 				}
 			}
-			V2 gt[GOAL_N];
-			const int gk = s.goalie(team);   // 골대 칸 동료에게 패스 — 골대 두 칸 가운데 이기는 길로 닿는 칸이 있으면 수 하나 (dest = 대표 칸)
-			if (gk >= 0 && gk != u && goal_tiles(s, q, team, gt))
-				out.push_back({ A_PASS, u, goal_tile(team, 0) });
-			// 슛 — 골대 두 칸 가운데 이기는 길로 닿는 칸이 있으면 수 하나 (dest = 대표 칸 · 실제 칸은 do_shot 이 고른다) · 킥오프 첫 수도 (11-27 묶음 12)
+			V2 gt[GOAL_N];   // 슛 — 골대 두 칸 가운데 이기는 길로 닿는 칸이 있으면 수 하나 (dest = 대표 칸 · 실제 칸은 do_shot 이 고른다) · 킥오프 첫 수도 (11-27 묶음 12)
 			if (shot_tiles(s, q, gt))
 				out.push_back({ A_SHOT, u, opponent_goal(team) });
 		}

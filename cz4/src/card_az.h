@@ -56,9 +56,8 @@ constexpr int OFF_SHOT = OFF_TILE + 3 * PER_TEAM * NREL;      // 슛: me
 constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태세: me
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;      // 자기 골대로 들어감: me
-constexpr int OFF_GPASS = OFF_GKIN + PER_TEAM;                // 골대 칸 동료에게 패스: me (12-05 — 골대 두 칸 = 한 번호 · 거울 그대로)
-constexpr int NA = OFF_GPASS + PER_TEAM;
-static_assert(NREL == 112 && NA == 1737, "수 칸 수 (판 14 — 12-05 작은 판 4대4) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+constexpr int NA = OFF_GKIN + PER_TEAM;
+static_assert(NREL == 112 && NA == 1733, "수 칸 수 (판 14 — 12-05 작은 판 4대4) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------
