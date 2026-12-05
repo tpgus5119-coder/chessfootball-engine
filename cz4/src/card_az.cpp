@@ -118,8 +118,8 @@ void net_input(const State &s, int team, NetInput &in) {
 	d[13] = float(std::max(-3.0, std::min(3.0, heuristic(s, team))) / 3.0);
 	d[14] = float(goal_hp(s, team)) / 5.0f;   // 골대 체력 (골대 칸 선수 디펜스 − 깎인 양 · 비면 0) — 우리 · 상대
 	d[15] = float(goal_hp(s, opp)) / 5.0f;
-	d[16] = 0.0f;   // 빈 칸 (옛 골대 깎인 양 — 기보 크기 그대로)
-	d[17] = 0.0f;
+	d[16] = float(s.gdmg[team]) / 5.0f;   // 지금 골대 칸 선수가 이번 머묾에 깎인 양 — 우리 · 상대
+	d[17] = float(s.gdmg[opp]) / 5.0f;
 	d[18] = s.keeper == team;   // 골대 칸 선수가 막아 공을 쥔 팀 — 우리 · 상대
 	d[19] = s.keeper == opp;
 	d[20] = s.ot;          // 연장(골든골) 중

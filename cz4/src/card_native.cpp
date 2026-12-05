@@ -193,7 +193,7 @@ Dictionary CardNative::get_state() const {
 		role.push_back(s.role[t]);
 	}
 	d["goals"] = goals;
-	// 골대 (12-05 ⑤ — 골대 칸에 선 선수 = 그 순간의 골키퍼): gk = 그 선수 uid (−1 = 빔) · ghp = 슛 판정 골대 체력 = 그 선수 디펜스 (비면 0 · 깎이지 않음) · ghp_max = ghp 와 같음 (옛 화면 호환)
+	// 골대 (12-05 ⑤ — 골대 칸에 선 선수 = 그 순간의 골키퍼): gk = 그 선수 uid (−1 = 빔) · ghp = 슛 판정 골대 체력 (디펜스 − 이번 머묾에 깎인 양 · 비면 0) · ghp_max = 그 선수 디펜스 (비면 0) · gdmg = 깎인 양
 	Array gk, ghp, gmax;
 	for (int t = 0; t < 2; t++) {
 		const int g = s.goalie(t);
@@ -202,6 +202,7 @@ Dictionary CardNative::get_state() const {
 		gmax.push_back(g < 0 ? 0 : ck::act_power(s, s.players[g], ck::U_STANCE));
 	}
 	d["gk"] = gk;
+	d["gdmg"] = Array::make(s.gdmg[0], s.gdmg[1]);
 	d["ghp"] = ghp;
 	d["ghp_max"] = gmax;
 	d["keeper"] = s.keeper;   // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 팀은 그 선수만 (킥·드리블·태세)
@@ -514,12 +515,17 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 }
 
 
-void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 체력 놓기 = 골대 칸 선수 디펜스 성장을 맞춘다 (골대가 비면 아무 일 없음)
+void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 체력 놓기 = 깎인 양을 맞춘다 (디펜스보다 크면 디펜스 성장 · 골대가 비면 아무 일 없음)
 	if (team != 0 && team != 1)
 		return;
 	const int g = state.goalie(team);
-	if (g >= 0)
-		state.players[g].bonus[ck::ST_DEF] += hp - ck::goal_hp(state, team);
+	if (g < 0)
+		return;
+	ck::Player &k = state.players[g];
+	const int def = ck::act_power(state, k, ck::U_STANCE);
+	if (hp > def)
+		k.bonus[ck::ST_DEF] += hp - def;
+	state.gdmg[team] = std::max(0, ck::act_power(state, k, ck::U_STANCE) - hp);
 }
 
 void CardNative::dev_pos(int uid, int position) {

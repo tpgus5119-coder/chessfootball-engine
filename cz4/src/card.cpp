@@ -432,6 +432,7 @@ static void restart_half(State &s, int scorer) {
 	}
 	s.ball_owner = -1;
 	s.keeper = -1;
+	s.gdmg[0] = s.gdmg[1] = 0;   // 킥오프 = 골대 칸 선수 디펜스로 다시
 	s.hold = 0;
 	s.touch_team = -1;
 	s.touch_mask = 0;
@@ -1183,6 +1184,8 @@ static bool do_move(State &s, int uid, V2 dest) {
 		dest = goal_tile(p.team, 0);   // 골대 안 = 대표 칸
 	const int team = p.team;
 	const V2 start = p.pos;
+	if (is_goal(start) || home)
+		s.gdmg[team] = 0;   // 골대 칸을 나감(빈 골대 0) · 들어옴(그 선수 디펜스로 다시) — 깎인 양은 이번 머묾 몫
 	emit({ 4, uid, -1, dest, pow, 0, 0, path });
 	// 태세 중인 선수가 움직여도 태세는 그대로 — 몸 통과(피지컬) · 능력(타이탄 밀기) 먼저, 그 뒤 도착해서 상대 공 임자 곁이면 태클 · 공 가진 팀이 상대 존 칸이면 스크린
 	pay_point(s, uid, true);
@@ -1210,6 +1213,8 @@ static bool do_dribble(State &s, int uid, V2 dest) {
 		return false;
 	const int team = p.team;
 	const V2 from = p.pos;
+	if (is_goal(from))
+		s.gdmg[team] = 0;   // 골대 칸을 나감 — 깎인 양은 이번 머묾 몫
 	emit({ 4, uid, -1, dest, pow, 0, 0, path });
 	if (s.ball_owner == -1)
 		set_owner(s, uid);   // 킥오프 — 이 선수가 공을 갖고 시작한다
@@ -1300,11 +1305,11 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	return true;
 }
 
-// 슛을 막는 골대 체력 판정값 (12-05 ⑤ 확정) = 지금 골대 칸 선수 디펜스(헌터·조커 보탬 포함 — 태세 존 힘과 같은 셈, 월 2차는 존만) 그 자체 · 비면 0.
-// 기본 0 · 누가 서 있느냐로만 정해지고 지난 슛으로 깎이지 않는다
+// 슛을 막는 골대 체력 판정값 (12-05 ⑤ 정정) = 지금 골대 칸 선수 디펜스(헌터·조커 보탬 포함 — 태세 존 힘과 같은 셈, 월 2차는 존만) − 그 선수가 이번에 골대에 선 동안 깎인 양 · 비면 0.
+// 깎인 양(gdmg)은 골대 칸을 나가거나 누가 새로 들어오거나 킥오프면 0 — 팀에 쌓지 않는다
 int goal_hp(const State &s, int team) {
 	const int g = s.goalie(team);
-	return g < 0 ? 0 : act_power(s, s.players[g], U_STANCE);
+	return g < 0 ? 0 : std::max(0, act_power(s, s.players[g], U_STANCE) - s.gdmg[team]);
 }
 
 static bool do_shot(State &s, int uid) {
@@ -1325,15 +1330,16 @@ static bool do_shot(State &s, int uid) {
 		after_action(s, team);
 		return true;
 	}
-	// 슛 길의 경합을 뚫고 골대에 닿았다 — 남은 힘 ≥ 골대 체력이면 골 (골대가 비면 체력 0 = 늘 골) · 아니면 막힘 (골대 체력은 안 깎임)
+	// 슛 길의 경합을 뚫고 골대에 닿았다 — 남은 힘 ≥ 골대 체력이면 골 (골대가 비면 체력 0 = 늘 골) · 아니면 슛 힘만큼 깎고 막힘 (그 선수가 골대에 있는 동안 이어짐)
 	const int keeper = opponent(team);
 	const int gu = s.goalie(keeper);
 	const int ghp = goal_hp(s, keeper);   // 조커 골대 칸 선수 가득 = 판정 +단계
 	const bool scored = ball_wins(pow, ghp);
 	if (!scored) {   // 막힘 = 골대 칸 선수가 공을 쥔다 → 손에서 뗄 때까지 그 팀은 그 선수만 (킥·드리블 — 골대 칸 태세 없음 · 12-05 ⑤)
+		s.gdmg[keeper] += std::max(0, pow - joker_bonus(s.players[gu]));   // 남은 체력 = 판정 체력 − 슛 힘 (조커 보탬도 막는 데 쓰임 · 원래 체력보다 늘지는 않음 — 12-03 고침)
 		set_owner(s, gu);
 		s.keeper = keeper;
-		emit({ 9, keeper, gu, goal, ghp, pow, 0, {} });   // 사건 9 = 골대 칸 선수가 막음 (a = 그 팀 · b = 막은 선수 uid · at = 골대 칸 · va = 골대 체력 · vb = 슛 남은 힘)
+		emit({ 9, keeper, gu, goal, goal_hp(s, keeper), pow, 0, {} });   // 사건 9 = 골대 칸 선수가 막음 (a = 그 팀 · b = 막은 선수 uid · at = 골대 칸 · va = 막은 뒤 남은 골대 체력 · vb = 슛 남은 힘)
 		after_action(s, team);   // 공을 잃었다 — 남은 포인트는 사라지고 상대 차례
 		return true;
 	}
