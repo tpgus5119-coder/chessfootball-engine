@@ -38,7 +38,7 @@ struct Player {
 	int uid = -1;
 	int team = HOME;
 	int stance = 0;        // 태세 남은 힘 (공 없는 팀 = 존·태클 · 공 가진 팀 공 없는 선수 = 스크린) — 공 임자의 힘은 State.hold 하나
-	int aut = 0;           // 1 = 상시 태세 (월 존 · 타워 버티기 — 공짜로 저절로 선 것 · 직접 누르면 0)
+	int aut = 0;           // 1 = 상시 태세 (월 존 — 공짜로 저절로 선 것 · 직접 누르면 0)
 	int acted = 0;         // 이번 차례에 행동함 (망 입력) — 태세는 안 셈
 	int tai = 0;           // 1 = 태세 중 (stance 가 0 이어도 — 이긴 차이 0) · 0 = 없음
 	int eused = 0;         // 엔진 이번 차례에 쓴 횟수 (망 입력만 — 제한 없음)
@@ -114,7 +114,7 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
 struct Event {
-	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 도착 스크린 · 6 피지컬 경합(타이탄 밀기·마커 잡기 — a 이긴 쪽 · b 진 쪽 · va·vb 피지컬) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 피지컬 · win) · 9 키퍼가 막음
+	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 도착 스크린 · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 피지컬은 표시용) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 피지컬 · win) · 9 키퍼가 막음
 	int a, b;
 	V2 at;
 	int va, vb, win;

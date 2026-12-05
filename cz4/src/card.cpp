@@ -33,7 +33,7 @@ static void emit(const Event &e) {
 
 // ---------- 전문 직업 효과 (12-03 묶음 15 — ② 전직 = 1단계 · ③ 2차 성장 = 같은 효과 +1 = 2단계) ----------
 // 캐논 킥 범위 · 포처 킥 힘 (패스·슛 둘 다 — 12-04 킥 합침) · 스프린터 무브 범위 · 트릭스터 무브 힘 · 헌터 디펜스 — 각 +단계
-// 월 = 상시 존(디펜스 · 2차 +1) · 타워 = 상시 버티기(피지컬 · 2차 +1) · 타이탄 = 도착 때 곁 적 1칸 밀기(2차 = 지나가는 칸마다)
+// 월 = 상시 존(디펜스 · 2차 +1) · 타워 = 패스 받을 때 거리로 안 준 힘(타겟맨 · 2차 +1 — 12-05 ⑩) · 타이탄·마커 = 겨루기 없이 무조건 · 타이탄 = 도착 때 곁 적 1칸 밀기(2차 = 지나가는 칸마다)
 // 마커 = 곁 적 범위 −1 (2차 = 패스·슛·드리블 힘도 −1) · 조커 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁 아군 행동 체력 −1 (2차 = 우리 차례 시작에 곁 아군 체력 +1)
 // 엔진 = 체력 2로 포인트 없이 한 번 (2차 = 포인트 2로 체력 없이 한 번 더) · 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
@@ -170,9 +170,9 @@ static void release(Player &p) { p.tai = 0, p.stance = 0, p.aut = 0; }
 
 static void wall_stand(State &s, int team);
 
-// 태세 수치 (12-03 묶음 15): 존·태클 = 디펜스(헌터 +단계 · 조커 · 월 2차 +1) · 버티기·스크린·대기 = 피지컬(조커 · 타워 2차 +1)
+// 태세 수치 (12-03 묶음 15): 존·태클 = 디펜스(헌터 +단계 · 조커 · 월 2차 +1) · 버티기·스크린·대기 = 피지컬(조커)
 static int zone_stat(const State &s, const Player &p);
-static int hold_stat(const Player &p) { return phys(p) + joker_bonus(p) + lv2(p, TOWER); }
+static int hold_stat(const Player &p) { return phys(p) + joker_bonus(p); }
 
 // 공이 상대 팀으로 넘어감 = 양 팀 모든 태세 풀림 → 새로 공 없는 팀의 월이 저절로 존 (12-03 묶음 15)
 static void flip(State &s, int new_team) {
@@ -200,16 +200,11 @@ static void set_owner(State &s, int uid) {
 	}
 }
 
-// 공을 받은·뺏은 선수의 힘 (숫자 하나): 들어온 값 · 태세 중이면 그 태세 수치와 큰 쪽 · 타워 = 저절로 버티기(상시 — 박스 밖·체력 있을 때)
+// 공을 받은·뺏은 선수의 힘 (숫자 하나): 들어온 값 (타워가 패스를 받으면 do_pass 가 거리로 안 준 값을 준다 — 12-05 ⑩)
 static void get_hold(State &s, int uid, int val) {
 	Player &p = s.players[uid];
-	int v = std::max(0, val);
-	release(p);   // 공 임자는 태세가 없다 — 버티는 힘 = 들어온 공의 남은 힘 하나 (12-03 사용자 「버티기 없애」 · 타워만 저절로 버티기)
-	if (p.position == TOWER && !is_goal(p.pos) && stam(p) >= 1) {
-		v = std::max(v, hold_stat(p));
-		if (!p.tai)
-			p.tai = 1, p.aut = 1;
-	}
+	const int v = std::max(0, val);
+	release(p);   // 공 임자는 태세가 없다 — 버티는 힘 = 들어온 공의 남은 힘 하나 (12-03 사용자 「버티기 없애」)
 	p.stance = 0;   // 공 임자의 숫자는 s.hold 하나
 	s.hold = v;
 }
@@ -231,14 +226,17 @@ static void sync_roles(State &s) {
 		s.role[t] = t == bt ? R_ATK : R_DEF;
 }
 
-// 피지컬 겨룸 (타이탄 밀기·마커 잡기 — 11-27 묶음 13): 큰 쪽 승 · 동점 = 공 가진 팀 쪽 승
-static bool phys_beats(const State &s, const Player &a, const Player &b) {
-	const int pa = phys(a), pb = phys(b);
-	return pa > pb || (pa == pb && s.ball_team() == a.team);
+// 곁인가 — 골대 안 선수는 골대 두 칸 어느 쪽으로든 (두 칸 = 한 자리 · 위아래 대칭)
+static bool next_to(const Player &a, const Player &b) {
+	for (int i = 0; i < (in_goal(a) ? GOAL_N : 1); i++)
+		for (int j = 0; j < (in_goal(b) ? GOAL_N : 1); j++)
+			if (manhattan(in_goal(a) ? goal_tile(a.team, i) : a.pos, in_goal(b) ? goal_tile(b.team, j) : b.pos) == 1)
+				return true;
+	return false;
 }
 
-static bool grabs(const State &s, const Player &m, const Player &p) {   // 마커 m 이 p 를 잡는다 — 공을 쥐거나 태세 중인 마커는 안 잡음 (12-03 묶음 15)
-	return m.team != p.team && m.position == MARKER && m.placed() && p.placed() && s.ball_owner != m.uid && !m.tai && manhattan(m.pos, p.pos) == 1 && phys_beats(s, m, p);
+static bool grabs(const State &s, const Player &m, const Player &p) {   // 마커 m 이 곁 적 p 를 잡는다 — 겨루기 없이 무조건 (12-05 ⑩) · 공을 쥐거나 태세 중인 마커는 안 잡음 (12-03 묶음 15)
+	return m.team != p.team && m.position == MARKER && m.placed() && p.placed() && s.ball_owner != m.uid && !m.tai && next_to(m, p);
 }
 
 static int grab_lv(const State &s, const Player &p) {   // 잡은 마커 가운데 가장 높은 단계 (0 = 안 잡힘 · 겹치지 않음)
@@ -369,7 +367,7 @@ static void wall_stand(State &s, int team) {
 	}
 }
 
-static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 2 · 태세는 안 풀린다 (12-03 묶음 15) · 월·타워 상시 다시 채움 · 부스터 2차 충전 · 엔진 값 새로
+static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 2 · 태세는 안 풀린다 (12-03 묶음 15) · 월 상시 존 다시 채움 · 부스터 2차 충전 · 엔진 값 새로
 	for (Player &p : s.players) {
 		p.acted = 0;   // 행동 표시는 그 차례 안에서만
 		p.spent = 0;
@@ -382,8 +380,6 @@ static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인�
 					if (q.team == team && q.uid != b.uid && q.placed() && manhattan(q.pos, b.pos) <= BOOSTER_RANGE)
 						q.fat = std::max(0, q.fat - 1);
 	wall_stand(s, team);
-	if (s.ball_owner >= 0 && s.players[s.ball_owner].team == team && s.players[s.ball_owner].position == TOWER)
-		get_hold(s, s.ball_owner, s.hold);   // 타워 상시 버티기 다시 채움
 	s.pts = POINTS_PER_TURN;
 	s.tturn[team] += 1;
 }
@@ -1001,8 +997,8 @@ static int origins(const State &s, const Player &p, V2 o[2]) {
 }
 
 // 타이탄 밀기 (능력 — 태세와 따로 · 12-03 묶음 15): 도착 칸 상하좌우의 적을 1칸 바깥으로 · 2차 성장 = 지나가는 칸마다 (지나는 순서대로 · 적마다 한 번).
-// 공을 쥐거나 태세 중인 타이탄은 안 밂 · 타이탄 피지컬 > 그 적 피지컬(동점 = 공 가진 팀 쪽 승) · 밀 칸이 막히면(판 밖·사람·골대 · 타이탄이 앞으로 지날 칸) 그 적만 그대로.
-// 태세 수치는 안 건드린다. 사건 6 = 피지컬 경합 (a = 이긴 타이탄 · b = 밀린 선수)
+// 공을 쥐거나 태세 중인 타이탄은 안 밂 · 겨루기 없이 무조건 (12-05 ⑩ — 피지컬 비교 없음) · 밀 칸이 막히면(판 밖·사람·골대 · 타이탄이 앞으로 지날 칸) 그 적만 그대로.
+// 태세 수치는 안 건드린다. 사건 6 = 밀기 (a = 타이탄 · b = 밀린 선수 · va·vb 피지컬은 표시용 · win 늘 1)
 static void titan_push(State &s, const Player &p, const std::vector<V2> &path) {
 	if (p.position != TITAN || !p.placed() || s.ball_owner == p.uid || p.tai || path.empty())
 		return;
@@ -1011,7 +1007,7 @@ static void titan_push(State &s, const Player &p, const std::vector<V2> &path) {
 	for (size_t i = i0; i < path.size(); i++)
 		for (const V2 &d : DIRS) {
 			const Player *q = player_at(s, path[i] + d);
-			if (!q || q->team == p.team || (done >> q->uid & 1u) || !phys_beats(s, p, *q))
+			if (!q || q->team == p.team || (done >> q->uid & 1u))   // 겨루기 없이 무조건 (12-05 ⑩)
 				continue;
 			const V2 to = q->pos + d;
 			bool ahead = false;
@@ -1279,6 +1275,7 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	const int dist = manhattan(p.pos, dest);
 	const bool aerial = dist >= LONG_PASS_MIN;
 	int pow = act_power(s, p, U_PASS, dist);
+	const int pow0 = pow, full = act_power(s, p, U_PASS, 1);   // 타워 받기 = 거리로 안 준 처음 힘 (킥 수치 — 12-05 ⑩)
 	std::vector<V2> path = kick_path(s, p, dest, pow);
 	if (path.empty())
 		return false;
@@ -1290,7 +1287,8 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	pay_point(s, uid);
 	if (!send_ball(s, p, pow, path)) {
 		set_owner(s, ru);
-		get_hold(s, ru, pow);   // 받은 선수 힘 = 그 패스의 남은 힘 · 태세 중이면 그 수치와 큰 쪽 · 타워 = 상시 버티기
+		const Player &r = s.players[ru];   // 받은 선수 힘 = 그 패스의 남은 힘 · 타워 = 거리로 줄지 않은 힘 − 길 경합에서 깎인 만큼 (+ 2차 1)
+		get_hold(s, ru, r.position == TOWER ? full - (pow0 - pow) + lv2(r, TOWER) : pow);
 	}
 	after_action(s, team);
 	return true;
