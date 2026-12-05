@@ -118,8 +118,8 @@ void net_input(const State &s, int team, NetInput &in) {
 	d[13] = float(std::max(-3.0, std::min(3.0, heuristic(s, team))) / 3.0);
 	d[14] = float(goal_hp(s, team)) / 5.0f;   // 골대 체력 (골대 칸 선수 디펜스 − 깎인 양 · 비면 0) — 우리 · 상대
 	d[15] = float(goal_hp(s, opp)) / 5.0f;
-	d[16] = float(s.gdmg[team]) / 5.0f;   // 이번 킥오프부터 골대가 깎인 양 — 우리 · 상대
-	d[17] = float(s.gdmg[opp]) / 5.0f;
+	d[16] = 0.0f;   // 빈 칸 (옛 골대 깎인 양 — 기보 크기 그대로)
+	d[17] = 0.0f;
 	d[18] = s.keeper == team;   // 골대 칸 선수가 막아 공을 쥔 팀 — 우리 · 상대
 	d[19] = s.keeper == opp;
 	d[20] = s.ot;          // 연장(골든골) 중
@@ -157,6 +157,8 @@ int action_index(const State &s, const Action &a) {
 		case A_PASS: {
 			if (a.t == A_MOVE && is_goal_of(team, a.dest))
 				return mine ? OFF_GKIN + me : -1;   // 자기 골대로 들어감
+			if (a.t == A_PASS && is_goal_of(team, a.dest))
+				return mine ? OFF_GPASS + me : -1;   // 골대 칸 동료에게 패스 (받는 선수 = 골대 칸 한 명)
 			if (!mine || !in_bounds(a.dest))
 				return -1;
 			const V2 ref = s.players[a.uid].pos;

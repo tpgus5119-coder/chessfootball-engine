@@ -24,7 +24,7 @@ constexpr int MOVE_RANGE = BASE_MOVE;
 // 규칙 묶음 6 (11-25): 피지컬(버티기·스크린·밀기·마커 잡기) · 체력(행동마다 1 · 태세도 1 · 0 = 행동 불가) 둘 다 기본 3
 constexpr int BASE_PHYS = 3, BASE_STAM = 3;   // 체력 기본 3 (11-27 묶음 9 — 묶음 8 의 2 를 되돌림)
 constexpr int KICK_RANGE = BASE_KICK;   // 5칸부터 킥 = 공중볼 (LONG_PASS_MIN — 패스·슛)
-// 골키퍼 = 그 순간 자기 골대 칸에 선 선수 (12-05 ⑤ — 지정 없음): 그 선수 디펜스(태세 존 힘과 같은 셈) − 이번 킥오프부터 깎인 양 = 골대 체력 · 비면 0 (닿는 슛 = 골)
+// 골키퍼 = 그 순간 자기 골대 칸에 선 선수 (12-05 ⑤ — 지정 없음): 그 선수 디펜스(태세 존 힘과 같은 셈) = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 태세 없음 · 골대 칸 동료에게 패스 됨
 
 // 수 종류 — 번호는 화면(ui/card_match.gd)·망 수 번호와 같다. 6 = 빈 번호(옛 가상 키퍼 롱킥 — 12-05 삭제) · 7 = 빈 번호(옛 차례 끝) · 8 = 빈 번호(옛 「강하게」)
 // A_MOVE 의 dest 가 자기 골대 칸이면 골대로 들어감 (공 없는 이동만 · 골대 두 칸 = 한 자리 · dest = 대표 칸 goal_tile k0)
@@ -65,8 +65,7 @@ struct State {
 	int half_order[PLAYERS] = {};
 	int opener = HOME;
 	int goals[2] = { 0, 0 };
-	int keeper = -1;                    // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 선수가 공을 손에서 뗄 때까지(킥·드리블·태세) 그 팀은 그 선수만 (12-05 ⑤)
-	int gdmg[2] = { 0, 0 };             // 이번 킥오프부터 골대가 깎인 양 (골대 체력 = 골대 칸 선수 디펜스 − 이것 · 킥오프마다 0 — goal_hp)
+	int keeper = -1;                    // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 선수가 공을 손에서 뗄 때까지(킥·드리블) 그 팀은 그 선수만 (12-05 ⑤)
 	int role[2] = { R_DEF, R_ATK };
 	int hold = 0;                          // 공 임자의 힘 = 버티는 힘 (드리블·패스 남은 힘 · 뺏은 차이 · 버티기 태세 = 피지컬 — 경합에 깎임 · 차례가 바뀌어도 그대로)
 	int st_seq = 0;                        // 태세 순서 셈 (Player.st_ord)
@@ -100,7 +99,7 @@ int act_range(const State &s, const Player &p, int want);                // 범�
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
 
 int joker_bonus(const Player &p);   // 조커(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +전문 단계 (1·2)
-int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 골대 칸 선수 디펜스(조커 포함) − 깎인 양 (gdmg) · 비면 0
+int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·조커 포함) 그 자체 · 비면 0 (깎이지 않음 — 12-05)
 int phys(const Player &p);       // 피지컬 = 3 + 성장
 int stam_max(const Player &p);   // 체력 최대 = 3 + 성장
 int spec_lv(const Player &p);    // 전문 직업 단계: 0 신입생 · 1 전직 · 2 같은 효과 한 번 더 (bonus[ST_SPEC])
