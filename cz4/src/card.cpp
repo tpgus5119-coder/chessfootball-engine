@@ -41,7 +41,7 @@ int family_of(int pos) {
 		case CANNON: case STRIKER: return ST_KICK;
 		case SPRINTER: case TRICKSTER: return ST_DRIBBLE;
 		case HUNTER: case WALL: return ST_DEF;
-		case TITAN: case MARKER: case TOWER: return ST_PHYS;
+		case TITAN: case MARKER: case TOWER: return ST_DEF;   // 옛 피지컬 직업 = 디펜스 계열 (12-05 ⑪)
 		case JOKER: case BOOSTER: case ENGINE: return ST_STAM;
 		default: return -1;
 	}
@@ -114,8 +114,7 @@ static const Player *player_at(const State &s, V2 t) {
 
 int move_stat(const Player &p) { return std::max(1, BASE_MOVE + p.bonus[ST_DRIBBLE] + lv_if(p, TRICKSTER)); }
 
-// ---------- 피지컬 · 체력 (11-25 규칙 묶음 6) ----------
-int phys(const Player &p) { return BASE_PHYS + p.bonus[ST_PHYS]; }
+// ---------- 체력 (11-25 규칙 묶음 6 · 피지컬은 12-05 ⑪ 에서 없앰) ----------
 int stam_max(const Player &p) { return BASE_STAM + p.bonus[ST_STAM]; }
 int stam(const Player &p) { return std::max(0, stam_max(p) - p.fat); }
 int rest_gain(int position) { (void)position; return 1; }
@@ -170,9 +169,8 @@ static void release(Player &p) { p.tai = 0, p.stance = 0, p.aut = 0; }
 
 static void wall_stand(State &s, int team);
 
-// 태세 수치 (12-03 묶음 15): 존·태클 = 디펜스(헌터 +단계 · 조커 · 월 2차 +1) · 버티기·스크린·대기 = 피지컬(조커)
+// 태세 수치 (12-03 묶음 15): 존·태클 = 디펜스(헌터 +단계 · 조커 · 월 2차 +1) · 버티기·스크린·대기도 같은 디펜스 (12-05 ⑪ 피지컬 없앰)
 static int zone_stat(const State &s, const Player &p);
-static int hold_stat(const Player &p) { return phys(p) + joker_bonus(p); }
 
 // 공이 상대 팀으로 넘어감 = 양 팀 모든 태세 풀림 → 새로 공 없는 팀의 월이 저절로 존 (12-03 묶음 15)
 static void flip(State &s, int new_team) {
@@ -190,6 +188,7 @@ static void set_owner(State &s, int uid) {
 		Player &p = s.players[uid];
 		if (p.team != old_team)
 			flip(s, p.team);
+		release(p);   // 공 임자는 태세가 없다 — 받든·뺏든·줍든 공 임자가 되는 순간 풀림 (12-05)
 		s.hold = act_power(s, p, U_DRIBBLE);   // 안전한 기본값 (부르는 쪽이 그 행동의 남은 힘으로 고쳐 쓴다 — get_hold)
 		if (s.touch_team != p.team) {
 			s.touch_team = p.team;
@@ -249,7 +248,7 @@ static int grab_lv(const State &s, const Player &p) {   // 잡은 마커 가운�
 	return lv;
 }
 
-bool marked(const State &s, const Player &p) { return grab_lv(s, p) > 0; }   // 곁 상대 마커에게 피지컬 경합에서 짐 — 범위 −1 (2차 = 패스·슛·드리블 힘도 −1)
+bool marked(const State &s, const Player &p) { return grab_lv(s, p) > 0; }   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 범위 −1 (2차 = 패스·슛·드리블 힘도 −1)
 
 // ---------- 선수 수치 ----------
 
@@ -265,7 +264,7 @@ int act_power(const State &s, const Player &p, int use, int dist) {
 		v = move_stat(p);
 	v += joker_bonus(p);   // 조커 (태세 힘 포함)
 	if (kick || use == U_DRIBBLE || use == U_MOVE)
-		v += 1 - std::max(1, dist);   // 공 없는 이동도 같은 감쇠 — 몸 통과 피지컬 경합 힘 (12-04)
+		v += 1 - std::max(1, dist);   // 공 없는 이동도 같은 감쇠 — 몸 통과 경합 힘 (12-04)
 	if ((kick || use == U_DRIBBLE) && grab_lv(s, p) >= 2)
 		v -= 1;   // 마커 2차 성장 = 패스·슛·드리블만 (태세·이동 힘은 안 건드림)
 	return std::max(1, v);
@@ -630,7 +629,7 @@ static bool zone_contest(State &s, const Player &atk, int atk_val, int du, V2 ti
 	return win;
 }
 
-// 스크린 경합: 스크린 선수 태세 수치(피지컬에서 시작) : 그 칸 존 힘 · 동점 = 공 쪽(스크린). 겹친 존 = zone_list 순서대로.
+// 스크린 경합: 스크린 선수 태세 수치(디펜스에서 시작 — 12-05 ⑪) : 그 칸 존 힘 · 동점 = 공 쪽(스크린). 겹친 존 = zone_list 순서대로.
 // 이긴 쪽에 차이가 남는다 (12-03 묶음 15): 스크린이 이기면 그 존 꺼짐 · 스크린은 남은 수치로 태세 그대로 다음 존과 · 지면 스크린 풀림 · 존은 차이만 남음.
 // 사건 5 (a 스크린 · b 수비 · va 스크린 힘 · vb 존 힘 · win = 스크린 승)
 static void screen_do(State &s, int su, V2 tile, const int *dl, int nd) {
@@ -715,7 +714,7 @@ struct Run {
 
 static bool body_wins(const State &s, int team, int val, int ph) { return val > ph || (val == ph && s.ball_team() == team); }
 
-// 칸 표 (한 번 만들어 길마다 쓴다): 적의 몸(피지컬) · 그 칸 존 수비수(겨루는 순서) · 스크린 힘(태세 아군 — 나 빼고)
+// 칸 표 (한 번 만들어 길마다 쓴다): 적의 몸(디펜스) · 그 칸 존 수비수(겨루는 순서) · 스크린 힘(태세 아군 — 나 빼고)
 struct Tiles {
 	signed char body[NT], scr[NT], nz[NT], zl[NT][PER_TEAM];
 	int ph[PLAYERS], st[PLAYERS];
@@ -729,7 +728,7 @@ static void make_tiles(const State &s, const Player &me, bool zone, Tiles &T) {
 	T.strict = s.ball_team() == me.team ? 0 : 1;
 	int dl[PLAYERS], nd = 0;
 	for (const Player &q : s.players) {
-		T.ph[q.uid] = phys(q), T.st[q.uid] = q.stance;
+		T.ph[q.uid] = act_power(s, q, U_STANCE), T.st[q.uid] = q.stance;   // 몸 = 그 적 디펜스 (12-05 ⑪)
 		if (!q.placed())
 			continue;
 		if (q.team != me.team) {
@@ -766,7 +765,7 @@ static void run_tile(const Tiles &T, V2 t, bool last, Run &r) {
 		}
 	}
 	const int q = T.body[i];
-	if (q >= 0) {
+	if (q >= 0 && !(r.met >> q & 1u)) {   // 한 길에서 같은 수비수와는 한 번만 (12-05 — 존에서 이미 만났으면 몸은 그냥 지남)
 		r.need = std::max(r.need, r.spent + T.ph[q] + T.strict);   // body_wins
 		r.spent += T.ph[q];
 		r.met |= 1u << q;
@@ -997,8 +996,8 @@ static int origins(const State &s, const Player &p, V2 o[2]) {
 }
 
 // 타이탄 밀기 (능력 — 태세와 따로 · 12-03 묶음 15): 도착 칸 상하좌우의 적을 1칸 바깥으로 · 2차 성장 = 지나가는 칸마다 (지나는 순서대로 · 적마다 한 번).
-// 공을 쥐거나 태세 중인 타이탄은 안 밂 · 겨루기 없이 무조건 (12-05 ⑩ — 피지컬 비교 없음) · 밀 칸이 막히면(판 밖·사람·골대 · 타이탄이 앞으로 지날 칸) 그 적만 그대로.
-// 태세 수치는 안 건드린다. 사건 6 = 밀기 (a = 타이탄 · b = 밀린 선수 · va·vb 피지컬은 표시용 · win 늘 1)
+// 공을 쥐거나 태세 중인 타이탄은 안 밂 · 겨루기 없이 무조건 (12-05 ⑩ — 겨루기 없음) · 밀 칸이 막히면(판 밖·사람·골대 · 타이탄이 앞으로 지날 칸) 그 적만 그대로.
+// 태세 수치는 안 건드린다. 사건 6 = 밀기 (a = 타이탄 · b = 밀린 선수 · va·vb 0 · win 늘 1)
 static void titan_push(State &s, const Player &p, const std::vector<V2> &path) {
 	if (p.position != TITAN || !p.placed() || s.ball_owner == p.uid || p.tai || path.empty())
 		return;
@@ -1017,16 +1016,16 @@ static void titan_push(State &s, const Player &p, const std::vector<V2> &path) {
 				continue;
 			Player &qm = s.players[q->uid];
 			done |= 1u << qm.uid;
-			emit({ 6, p.uid, qm.uid, qm.pos, phys(p), phys(qm), 1, {} });
+			emit({ 6, p.uid, qm.uid, qm.pos, 0, 0, 1, {} });
 			qm.pos = to;
 			emit({ 1, qm.uid, -1, qm.pos, 0, 0, 0, {} });
 		}
 }
 
 // 길의 경합 (run_tile 과 같은 판정 — 12-04 몸 통과): 칸마다 ① 존(공 길만 · 그 칸 존 수비수와 차례로(zone_list) · 수비수마다 한 번 · 스크린 칸은 먼저 스크린 경합(screen_do))
-// ② 적의 몸 = 남은 힘 : 그 적 피지컬 (동점 = 공 가진 팀) — 이기면 그만큼 깎이고 지나간다 · 진 쪽(지나가게 둔 적)은 태세가 풀린다.
+// ② 적의 몸 = 남은 힘 : 그 적 디펜스 (12-05 ⑪) (동점 = 공 가진 팀) — 이기면 그만큼 깎이고 지나간다 · 진 쪽(지나가게 둔 적)은 태세가 풀린다.
 // 이긴 만큼 힘이 남아 다음과 겨룬다(val). 지는 길은 수가 아니므로(route) 지는 일은 상대 차례 경합뿐이지만, 지면 그 적이 공을 갖고(이긴 차이로 버팀) 끝 — 뺏긴 칸을 돌려준다 (끝까지 가면 UNSET).
-// 사건 7 = 몸 통과 (a 지나간 선수 · b 몸 · at 칸 · va 내 힘 · vb 피지컬 · win)
+// 사건 7 = 몸 통과 (a 지나간 선수 · b 몸 · at 칸 · va 내 힘 · vb 그 적 디펜스 · win)
 static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bool zone = true) {
 	bool met[PLAYERS] = {};
 	const int team = s.players[uid].team, opp = opponent(team);
@@ -1041,9 +1040,11 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 		}
 		for (int i = 0; i < nd; i++) {
 			const int du = dl[i];
-			if (met[du] || !s.players[du].tai)
+			if (met[du])
 				continue;
-			met[du] = true;
+			met[du] = true;   // 이 칸에서 만난 수비수 (스크린에 꺼졌어도) — 이 길에서 다시 안 겨룸 (run_tile 과 같음 · 12-05)
+			if (!s.players[du].tai)
+				continue;
 			const int dv = s.players[du].stance;
 			if (!zone_contest(s, s.players[uid], val, du, t, dv)) {
 				set_owner(s, du);   // 수비수가 제 칸에서 공을 갖는다
@@ -1053,8 +1054,9 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 			val -= dv;
 		}
 		const Player *q = is_goal(t) ? nullptr : player_at(s, t);
-		if (q && q->team != team) {
-			const int qu = q->uid, ph = phys(*q);
+		if (q && q->team != team && !met[q->uid]) {   // 한 길에서 같은 수비수와는 한 번만 (12-05)
+			const int qu = q->uid, ph = act_power(s, *q, U_STANCE);   // 몸 통과 = 그 적 디펜스와 겨룸 (12-05 ⑪)
+			met[qu] = true;
 			const bool win = body_wins(s, team, val, ph);
 			emit({ 7, uid, qu, t, val, ph, win ? 1 : 0, {} });
 			if (!win) {
@@ -1176,7 +1178,7 @@ static bool do_move(State &s, int uid, V2 dest) {
 	if (is_goal(start) || home)
 		s.gdmg[team] = 0;   // 골대 칸을 나감(빈 골대 0) · 들어옴(그 선수 디펜스로 다시) — 깎인 양은 이번 머묾 몫
 	emit({ 4, uid, -1, dest, pow, 0, 0, path });
-	// 태세 중인 선수가 움직여도 태세는 그대로 — 몸 통과(피지컬) · 능력(타이탄 밀기) 먼저, 그 뒤 도착해서 상대 공 임자 곁이면 태클 · 공 가진 팀이 상대 존 칸이면 스크린
+	// 태세 중인 선수가 움직여도 태세는 그대로 — 몸 통과(디펜스) · 능력(타이탄 밀기) 먼저, 그 뒤 도착해서 상대 공 임자 곁이면 태클 · 공 가진 팀이 상대 존 칸이면 스크린
 	pay_point(s, uid, true);
 	run_zones(s, uid, pow, path, false);   // 공 없는 이동 = 존 무시 · 적의 몸만
 	s.players[uid].pos = dest;
@@ -1355,7 +1357,7 @@ static bool do_stance(State &s, int uid, V2 dest) {
 	p.tai = 1, p.aut = 0;
 	p.st_ord = ++s.st_seq;
 	if (s.ball_team() == p.team) {
-		p.stance = std::max(had ? p.stance : 0, hold_stat(p));   // 대기 = 피지컬 · 상대 존 칸이면 바로 스크린
+		p.stance = std::max(had ? p.stance : 0, zone_stat(s, p));   // 대기 = 디펜스 (존과 같은 셈 — 12-05 ⑪) · 상대 존 칸이면 바로 스크린
 		arrive_screen(s, uid);
 	} else {
 		p.stance = std::max(had ? p.stance : 0, zone_stat(s, p));   // 존 = 디펜스 · 곁에 상대 공 임자 = 바로 태클

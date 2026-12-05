@@ -26,7 +26,7 @@ public:
 	// → {starters: 선수단 번호 4 (대형 순서), form: 8칸 [x, y] × 4, v, evals}. 지금 state(상대 선수단이 정해진 배치 전 판)를 틀로 쓴다
 	Dictionary choose_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus, PackedInt32Array stam, PackedInt32Array opp_form, PackedInt32Array forms, int sampled, int seed);
 	void set_stamina(int team, PackedInt32Array stam);   // 경기 시작 체력 (출전 4칸 순서 · set_lineup 뒤 · 0~최대로 자름 — 안 부르면 가득)
-	static PackedInt32Array stat_info(int position, PackedInt32Array bonus);   // [피지컬, 체력 최대, 회복(행동 안 한 차례·경기 사이)]
+	static PackedInt32Array stat_info(int position, PackedInt32Array bonus);   // [체력 최대, 회복(행동 안 한 차례·경기 사이)] — 12-05 ⑪ 피지컬 없앰
 	void dev_stam(int uid, int stam);   // 개발·시험용 — 남은 체력 놓기
 	void set_trial(int team_n);   // 시험판 (혼자하기 — 팀 필드 인원)
 	Dictionary get_state() const;

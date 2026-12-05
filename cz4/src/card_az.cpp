@@ -1085,11 +1085,11 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		// 성장 단계 (12-03 묶음 15): 유망주 0~3 (①④⑤) · 전직 선수 = 전직 단계 2 ~ + level · 에이스 = 5 (만랩)
 		const int det = family_of(pos[i]) >= 0 ? family_of(pos[i]) : int(next() % STAT_N);
 		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 4) : 0) : i == ace ? 5 : std::min(5, 2 + int(next() % (level + 1)));
-		int extra[3], ne = 0, cand[4], nc = 0;
+		int extra[3] = { -1, -1, -1 }, ne = 0, cand[4], nc = 0;
 		for (int k = 0; k < STAT_N; k++)
 			if (group_of(k) != group_of(det))
 				cand[nc++] = k;
-		while (ne < 3) {   // 다른 계열 세부(셋·넷) 중 서로 다른 셋 (씨앗 순)
+		while (ne < std::min(3, nc))   /* 다른 계열 세부가 셋보다 적으면 그만큼 (12-05 ⑪ 피지컬 없앰 — 무브 계열이면 둘) */ {   // 다른 계열 세부(셋·넷) 중 서로 다른 셋 (씨앗 순)
 			const int k = cand[next() % nc];
 			bool dup = false;
 			for (int j = 0; j < ne; j++)

@@ -10,7 +10,7 @@ namespace cf {
 namespace card {
 namespace az {
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 16 = 12-05 ⑨ 차례 제한 없음 (d[3]·d[20]·d[21] 늘 0 — 칸 수 그대로라 판 15 망을 그대로 읽음) · 판 15 = 12-05 힌트 평면(이기는 길로 닿는 칸·패스·슛) · 점수 목표 · 판 14 = 12-05 작은 판 10×6 · 4대4 · 박스·키퍼 지정 없음 (자가학습 처음부터, 옛 망 이식 없음) · 판 13 = 12-04 엔진 무조건 ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 17 = 12-05 ⑪ 피지컬 없앰 (성장 칸 6 → 5 · 입력 4610) · 판 16 = 12-05 ⑨ 차례 제한 없음 (d[3]·d[20]·d[21] 늘 0 — 칸 수 그대로라 판 15 망을 그대로 읽음) · 판 15 = 12-05 힌트 평면(이기는 길로 닿는 칸·패스·슛) · 점수 목표 · 판 14 = 12-05 작은 판 10×6 · 4대4 · 박스·키퍼 지정 없음 (자가학습 처음부터, 옛 망 이식 없음) · 판 13 = 12-04 엔진 무조건 ----------
 // 칸 번호: 판 전체 NF = 60칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 29자리 (골대 두 칸 = 한 자리)
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT;                                  // 60
@@ -21,7 +21,7 @@ constexpr int OFF_BALL = OFF_STANCE + 2 * 4 * NF;      // 공 임자: rel·NF + 
 constexpr int OFF_UNPLACED = OFF_BALL + 2 * NF;        // 안 놓인 선수: rel·NPOS + slot
 constexpr int OFF_BENCH = OFF_UNPLACED + 2 * NPOS;     // 드래프트에 남은 직업: rel·POOL_N + slot
 constexpr int OFF_MARKED = OFF_BENCH + 2 * POOL_N;     // 마커에게 붙은 선수
-constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: (rel·GROW_K + 칸)·NF + 칸 (킥·무브·디펜스·피지컬·체력 · 2차 성장 — 12-04 킥 합침)
+constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: (rel·GROW_K + 칸)·NF + 칸 (킥·무브·디펜스·체력 · 2차 성장 — 12-04 킥 합침)
 constexpr int OFF_TAI = OFF_PSTAT + 2 * GROW_K * NF;   // 태세 중인 선수: rel·NF + 칸 (공 임자 = 버티기 · 그 밖 = 존)
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
 constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 이번 차례에 행동한 두는 팀 선수: me·NF + 칸
@@ -33,7 +33,7 @@ constexpr int OFF_HREACH = OFF_EUSED + 2 * 2 * NF;     // 이동·드리블로 �
 constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
 constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 골대: rel·NF + 골대 두 칸
 constexpr int SPARSE = OFF_HSHOT + 2 * NF;
-static_assert(NF == 60 && NPL == 29 && SPARSE == 4730, "입력 칸 수 (판 15 · 12-05 힌트 평면) — tools/az/train.py CF_MODE=card 와 같게");
+static_assert(NF == 60 && NPL == 29 && SPARSE == 4610, "입력 칸 수 (판 17 · 12-05 피지컬 없앰) — tools/az/train.py CF_MODE=card 와 같게");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 // 학습 도구(gen3·arena3·diffm)만: 두 팀 합 이 차례를 넘긴 판은 비김으로 끊는다 — 엔진 규칙 아님 (12-05 ⑨ 최종)
 constexpr int TRAIN_TURN_CAP = 200;   // 12-05 실측(판 15 챔피언 200판): 평균 40 · 중앙 37 · 90 % 74 · 99 % 146 · 최대 152 차례 — 100 이면 3 % 가 끊겨 200
