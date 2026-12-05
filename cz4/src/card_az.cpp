@@ -862,6 +862,10 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	tree.nodes.reserve(size_t(p.sims) * 2 + 8);
 	const int root = tree.make(s0, -1);
 	Node &r0 = tree.nodes[root];
+	if (r0.s.turn_team != s0.turn_team || r0.s.turn_count != s0.turn_count || r0.s.phase != s0.phase) {
+		res.root_v = r0.v;   // 지금 차례에 둘 수가 없다 — make 가 차례를 넘긴 국면의 수(상대 수)를 돌려주면 부른 쪽 판에선 거절돼 끝없이 돈다 (12-05 gen3 한 판 17분)
+		return res;          // found = false → 부른 쪽이 end_turn
+	}
 	res.acts = r0.acts;
 	if (r0.terminal || r0.acts.empty()) {
 		res.root_v = r0.v;
