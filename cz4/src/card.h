@@ -16,7 +16,7 @@ namespace card {
 constexpr int WIN_GOALS = 2;          // 먼저 2골이면 승리 — 경기는 이것으로만 끝난다 (차례 제한·연장·무승부 없음 — 12-05 ⑨ 최종)
 enum CardType { C_KICK = 0, C_MOVE = 1, C_DEF = 2, C_SHOT = 3 };   // act_range 의 범위 종류 — C_KICK = 패스 · C_SHOT = 슛 (12-04 킥 합침 뒤 범위는 같다)
 enum Role { R_ATK = 0, R_DEF = 1 };   // 공 가진 팀 = 공격
-constexpr int CARD_POOL_N = 12;       // 직업 12 (12-04 킥 합침 — 마에스트로·매지션 없앰)
+constexpr int CARD_POOL_N = 11;       // 직업 11 (12-05 ⑭ 엔진 삭제 · 12-04 킥 합침 — 마에스트로·매지션 없앰)
 
 constexpr int BASE_KICK = 4, BASE_DEF = 3, BASE_MOVE = 3;   // 킥(패스·슛) 4 · 디펜스 3 · 무브(이동·드리블) 3 (12-05 ⑥)
 constexpr int MOVE_RANGE = BASE_MOVE;
@@ -41,7 +41,6 @@ struct Player {
 	int aut = 0;           // 1 = 상시 태세 (월 존 — 공짜로 저절로 선 것 · 직접 누르면 0)
 	int acted = 0;         // 이번 차례에 행동함 (망 입력) — 태세는 안 셈
 	int tai = 0;           // 1 = 태세 중 (stance 가 0 이어도 — 이긴 차이 0) · 0 = 없음
-	int eused = 0;         // 엔진 이번 차례에 쓴 횟수 (망 입력만 — 제한 없음)
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 상시 존 먼저 → 먼저 건 선수 → 센 존)
 	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind) — 12-05 ⑬ (피지컬·2차 성장 없음)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
@@ -95,16 +94,16 @@ int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판�
 int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
 
-int joker_bonus(const Player &p);   // 조커(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
-int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·조커 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
+int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
+int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
 int stam_max(const Player &p);   // 체력 최대 = 3 + 성장
 int spec_lv(const Player &p);    // 전문 직업: 0 신입생 · 1 전직 (2차 성장 없음 — 12-05 ⑬)
-int family_of(int pos);          // 그 직업의 세부 스탯 (StatKind · −1 = 신입생) — 캐논·포처 킥 · 스프린터·트릭스터 무브 · 월·헌터 디펜스 · 타이탄·마커·타워 디펜스(12-05 ⑪ — 옛 피지컬) · 조커·부스터·엔진 체력
+int family_of(int pos);          // 그 직업의 세부 스탯 (StatKind · −1 = 신입생) — 킥 = 캐논·포처·타워 · 무브 = 스프린터·트릭스터·타이탄 · 디펜스 = 헌터·월·마커 · 체력 = 멀티·부스터 (12-05 ⑭)
 int stam(const Player &p);       // 남은 체력
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
 // 경기 안 체력 (행동·태세마다 −1 · 쉬면 +1 · 0 = 못 움직임). false = 체력은 줄지 않음
 constexpr bool MATCH_STAMINA = true;
-// 조커 = 체력 가득일 때 행동 힘·범위 +1 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 · 엔진 = 체력 가득일 때 체력 2·포인트 없이 (engine_free)
+// 멀티 = 체력 가득일 때 행동 힘·범위 +1 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1
 constexpr int BOOSTER_RANGE = 1;
 constexpr int REST_TURN = 1;     // 경기 안: 내 차례 시작에 우리 팀 모든 선수 체력 +1 (최대까지 — 12-05 ⑬)
 void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작 체력 (선수단 칸 순서 = uid 순서 · 0~최대로 자름)
@@ -138,7 +137,7 @@ constexpr int SLOT_PROSPECT = CARD_POOL_N;
 // 출전 선수 4명 (uid 순서 · 시험판이면 앞 team_n 명만 판에 선다) — 키퍼 지정 없음 (12-05)
 void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][4]);   // 4 = GROW_K
 // 성장 사다리 3단계 (12-05 ⑬ — 모든 직업 같음 · core/career.gd 와 같다): ① 킥·무브·디펜스·체력 중 하나 +1 ② 그 계열 직업으로 전직
-// (킥 = 캐논·포처 · 무브 = 스프린터·트릭스터 · 체력 = 조커·부스터·엔진 · 디펜스 = 헌터·월·타이탄·마커·타워) ③ 내 계열이 아닌 나머지 셋 중 하나 +1. 유망주 = ①③
+// (킥 = 캐논·포처·타워 · 무브 = 스프린터·트릭스터·타이탄 · 디펜스 = 헌터·월·마커 · 체력 = 멀티·부스터 — 12-05 ⑭) ③ 내 계열이 아닌 나머지 셋 중 하나 +1. 유망주 = ①③
 constexpr int GROW_K = 4, STAT_N = 4;   // 12-05 ⑬ 성장 칸 = 킥·무브·디펜스·체력 (피지컬·2차 성장 없음)
 enum StatKind { ST_KICK = 0, ST_DRIBBLE = 1, ST_DEF = 2, ST_STAM = 3 };
 void grow_steps(int pos, int detail, int steps, const int extra[3], int out[GROW_K]);   // 단계 수(직업 0~3 · 유망주 0~2)만큼 키운 bonus — detail = ① 스탯(직업이면 그 계열) · extra = ③ 후보 (첫 번째로 내 계열이 아닌 것)

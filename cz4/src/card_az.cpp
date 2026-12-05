@@ -114,14 +114,11 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		for (int k = 0; k < GROW_K; k++)
 			if (q.bonus[k] > 0)
 				addp(in, OFF_PSTAT + (rel * GROW_K + k) * NF, q, team);
-		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득 (조커 판정 — 11-27 묶음 9)
+		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득 (멀티 판정 — 11-27 묶음 9)
 		if (q.tai)   // 태세 중 (존·버티기·스크린)
 			addp(in, OFF_TAI + rel * NF, q, team);
 		if (q.aut)
 			addp(in, OFF_AUT + rel * NF, q, team);
-		for (int b = 0; b < 2; b++)
-			if (q.eused > b)   // 쓴 횟수 (12-03 — 칸 둘 그대로)
-				addp(in, OFF_EUSED + (rel * 2 + b) * NF, q, team);
 	}
 	if (s.phase == PLAY && s.turn_team >= 0)   // 두는 팀: 이번 차례에 행동한 선수 칸
 		for (const Player &q : s.players)
@@ -252,7 +249,7 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 } };
+		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -1059,8 +1056,8 @@ static inline unsigned long long xs(unsigned long long &r) {
 void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
 	// 커리어와 같은 꼴: 직업 12 · 성장 5단계(grow_steps) · 선수단 5명(core/career.gd SQUAD) 중 선발 4명 무작위 (12-05 — 키퍼 지정 없음)
-	constexpr int JOBS_N = 12;
-	static const int POOL[JOBS_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, JOKER, BOOSTER, TOWER, ENGINE };
+	constexpr int JOBS_N = 11;
+	static const int POOL[JOBS_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER };
 	constexpr int SQ = PER_TEAM + 1;
 	int pos[SQ], bonus[SQ][GROW_K] = {};
 	int used = 0;
