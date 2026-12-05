@@ -1067,7 +1067,7 @@ void random_lineup(State &s, int team, unsigned long long r) {
 	const int prospects = int(next() % (SQ + 1));          // 유망주 0~5명
 	const int level = int(next() % 4);                    // 팀 성장 정도 0~3
 	const int mono = next() % 5 == 0 ? POOL[next() % JOBS_N] : 0;   // 20 % 는 한 직업 팀
-	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩
+	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩 (3단계)
 	const int ace = ace_team && prospects < SQ ? prospects + int(next() % (SQ - prospects)) : -1;
 	for (int i = 0; i < SQ; i++) {
 		if (i < prospects) {
@@ -1082,21 +1082,11 @@ void random_lineup(State &s, int team, unsigned long long r) {
 			used |= 1 << k;
 			pos[i] = POOL[k];
 		}
-		// 성장 단계 (12-03 묶음 15): 유망주 0~3 (①④⑤) · 전직 선수 = 전직 단계 2 ~ + level · 에이스 = 5 (만랩)
+		// 성장 단계 (12-05 ⑬ 사다리 3단계): 유망주 0~2 (①③) · 전직 선수 = 2 (① 전직) ~ 3 (+ ③ — level 이 높을수록) · 에이스 = 3 (만랩)
 		const int det = family_of(pos[i]) >= 0 ? family_of(pos[i]) : int(next() % STAT_N);
-		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 4) : 0) : i == ace ? 5 : std::min(5, 2 + int(next() % (level + 1)));
-		int extra[3] = { -1, -1, -1 }, ne = 0, cand[4], nc = 0;
-		for (int k = 0; k < STAT_N; k++)
-			if (group_of(k) != group_of(det))
-				cand[nc++] = k;
-		while (ne < std::min(3, nc))   /* 다른 계열 세부가 셋보다 적으면 그만큼 (12-05 ⑪ 피지컬 없앰 — 무브 계열이면 둘) */ {   // 다른 계열 세부(셋·넷) 중 서로 다른 셋 (씨앗 순)
-			const int k = cand[next() % nc];
-			bool dup = false;
-			for (int j = 0; j < ne; j++)
-				dup = dup || extra[j] == k;
-			if (!dup)
-				extra[ne++] = k;
-		}
+		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 3) : 0) : i == ace ? 3 : std::min(3, 2 + int(next() % (level + 1)));
+		const int other = (det + 1 + int(next() % (STAT_N - 1))) % STAT_N;   // ③ = 내 계열이 아닌 셋 중 하나
+		const int extra[3] = { other, -1, -1 };
 		grow_steps(pos[i], det, steps, extra, bonus[i]);
 	}
 	int idx[SQ];   // 선발 4명 = 무작위로 섞은 앞 4명

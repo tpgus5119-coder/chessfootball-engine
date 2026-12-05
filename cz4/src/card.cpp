@@ -31,27 +31,25 @@ static void emit(const Event &e) {
 		g_events->push_back(e);
 }
 
-// ---------- 전문 직업 효과 (12-03 묶음 15 — ② 전직 = 1단계 · ③ 2차 성장 = 같은 효과 +1 = 2단계) ----------
-// 캐논 킥 범위 · 포처 킥 힘 (패스·슛 둘 다 — 12-04 킥 합침) · 스프린터 무브 범위 · 트릭스터 무브 힘 · 헌터 디펜스 — 각 +단계
-// 월 = 상시 존(디펜스 · 2차 +1) · 타워 = 패스 받을 때 거리로 안 준 힘(타겟맨 · 2차 +1 — 12-05 ⑩) · 타이탄·마커 = 겨루기 없이 무조건 · 타이탄 = 도착 때 곁 적 1칸 밀기(2차 = 지나가는 칸마다)
-// 마커 = 곁 적 범위 −1 (2차 = 패스·슛·드리블 힘도 −1) · 조커 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁 아군 행동 체력 −1 (2차 = 우리 차례 시작에 곁 아군 체력 +1)
-// 엔진 = 체력 2로 포인트 없이 한 번 (2차 = 포인트 2로 체력 없이 한 번 더) · 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
+// ---------- 전문 직업 효과 (12-05 ⑬ — 전직 = 효과 하나 · 2차 성장 없음) ----------
+// 캐논 킥 범위 +1 · 포처 킥 힘 +1 (패스·슛 둘 다) · 스프린터 무브 범위 +1 · 트릭스터 무브 힘 +1 · 헌터 디펜스 +1
+// 월 = 상시 존(디펜스) · 타워 = 패스 받을 때 거리로 안 준 힘(타겟맨 — 12-05 ⑩) · 타이탄 = 도착 때 곁 적 1칸 밀기 · 마커 = 곁 적 범위 −1 (둘 다 겨루기 없이)
+// 조커 = 체력 가득일 때 행동 힘·범위 +1 · 부스터 = 곁 아군 행동 체력 −1 · 엔진 = 체력 가득일 때 체력 2로 포인트 없이
+// 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
 	switch (pos) {
 		case CANNON: case STRIKER: return ST_KICK;
 		case SPRINTER: case TRICKSTER: return ST_DRIBBLE;
-		case HUNTER: case WALL: return ST_DEF;
-		case TITAN: case MARKER: case TOWER: return ST_DEF;   // 옛 피지컬 직업 = 디펜스 계열 (12-05 ⑪)
+		case HUNTER: case WALL: case TITAN: case MARKER: case TOWER: return ST_DEF;   // 타이탄·마커·타워 = 옛 피지컬 직업 (12-05 ⑪)
 		case JOKER: case BOOSTER: case ENGINE: return ST_STAM;
 		default: return -1;
 	}
 }
-int group_of(int st) { return st == ST_KICK ? 0 : st == ST_DRIBBLE || st == ST_STAM ? 1 : 2; }
-int spec_lv(const Player &p) { return family_of(p.position) < 0 ? 0 : 1 + (p.bonus[ST_SPEC] > 0); }
-static int lv_if(const Player &p, int job) { return p.position == job ? spec_lv(p) : 0; }
-static int lv2(const Player &p, int job) { return p.position == job && spec_lv(p) >= 2 ? 1 : 0; }
+int spec_lv(const Player &p) { return family_of(p.position) < 0 ? 0 : 1; }
+static int lv_if(const Player &p, int job) { return p.position == job ? 1 : 0; }
 
-// ① 계열 세부 전부 +1 (킥 = 하나) ② 전직 ③ 2차 성장(ST_SPEC) ④⑤ 다른 두 계열 세부 하나씩 +1 — 유망주(직업 없음) = ① 뒤 바로 ④⑤
+// 성장 사다리 3단계 (12-05 ⑬ — 모든 직업 같음): ① 킥·무브·디펜스·체력 중 하나 +1 ② 그 계열 직업으로 전직 ③ 내 계열이 아닌 나머지 셋 중 하나 +1.
+// 유망주(직업 없음) = ①③. detail = ① 스탯 (직업이면 그 계열) · extra = ③ 후보 순서 (첫 번째로 내 계열이 아닌 것)
 void grow_steps(int pos, int detail, int steps, const int extra[3], int out[GROW_K]) {
 	for (int k = 0; k < GROW_K; k++)
 		out[k] = 0;
@@ -60,21 +58,14 @@ void grow_steps(int pos, int detail, int steps, const int extra[3], int out[GROW
 		detail = family_of(pos);
 	if (detail < 0 || detail >= STAT_N || steps < 1)
 		return;
-	const int g = group_of(detail);
-	for (int k = 0; k < STAT_N; k++)
-		out[k] += group_of(k) == g;   // ①
-	if (job && steps >= 3)
-		out[ST_SPEC] = 1;   // ③
-	int n = job ? steps - 3 : steps - 1;   // ④⑤ 수
-	int used = 1 << g;
-	for (int i = 0; i < 3 && n > 0; i++) {
-		const int e = extra[i];
-		if (e < 0 || e >= STAT_N || (used >> group_of(e) & 1))
-			continue;
-		out[e] += 1;
-		used |= 1 << group_of(e);
-		n--;
-	}
+	out[detail] += 1;   // ①
+	if (steps < (job ? 3 : 2))   // 직업 = ② 전직이 둘째 단계 · 유망주는 전직 없음
+		return;
+	for (int i = 0; i < 3; i++)   // ③
+		if (extra[i] >= 0 && extra[i] < STAT_N && extra[i] != detail) {
+			out[extra[i]] += 1;
+			return;
+		}
 }
 
 static void rep_add(State &s, int uid, int job) {
@@ -142,7 +133,7 @@ static bool boosted(const State &s, const Player &p) {
 // 조커 (11-27 묶음 9): 행동을 시작하는 순간(그 행동 체력을 쓰기 전) 체력이 가득이면 그 행동 힘 +1 · 범위 +1 (태세 = 힘만 — 존·버티기·태클).
 // pay_point 가 체력을 쓰기 전에 g_joker 에 적어 두어, 체력을 쓴 뒤 같은 행동 안의 힘(이동 끝 태클·태세 존)도 +1
 static thread_local int g_joker = -1;
-int joker_bonus(const Player &p) { return p.position == JOKER && (p.fat <= 0 || (g_joker >= 0 && g_joker == p.uid)) ? spec_lv(p) : 0; }
+int joker_bonus(const Player &p) { return p.position == JOKER && (p.fat <= 0 || (g_joker >= 0 && g_joker == p.uid)) ? 1 : 0; }
 
 static int stam_cost(const State &s, const Player &p, int base) { return std::max(0, base - (boosted(s, p) ? 1 : 0)); }
 
@@ -153,23 +144,13 @@ static void tire(State &s, int uid, int base = 1) {
 	if (c <= 0)
 		return;
 	s.players[uid].fat += c;
-	s.players[uid].spent = 1;
-}
-
-// 차례 끝 회복: 그 차례에 체력을 안 쓴 선수 +REST_TURN · 최대까지
-static void rest(State &s, int team) {
-	if (!MATCH_STAMINA)
-		return;
-	for (Player &p : s.players)
-		if (p.team == team && p.position >= 0 && !p.spent)
-			p.fat = std::max(0, p.fat - REST_TURN);
 }
 
 static void release(Player &p) { p.tai = 0, p.stance = 0, p.aut = 0; }
 
 static void wall_stand(State &s, int team);
 
-// 태세 수치 (12-03 묶음 15): 존·태클 = 디펜스(헌터 +단계 · 조커 · 월 2차 +1) — 태세는 공 없는 팀만 (12-05 ⑫)
+// 태세 수치 (12-03 묶음 15): 존·태클 = 디펜스(헌터 +1 · 조커 +1) — 태세는 공 없는 팀만 (12-05 ⑫)
 static int zone_stat(const State &s, const Player &p);
 
 // 공이 상대 팀으로 넘어감 = 양 팀 모든 태세 풀림 → 새로 공 없는 팀의 월이 저절로 존 (12-03 묶음 15)
@@ -238,17 +219,14 @@ static bool grabs(const State &s, const Player &m, const Player &p) {   // 마�
 	return m.team != p.team && m.position == MARKER && m.placed() && p.placed() && s.ball_owner != m.uid && !m.tai && next_to(m, p);
 }
 
-static int grab_lv(const State &s, const Player &p) {   // 잡은 마커 가운데 가장 높은 단계 (0 = 안 잡힘 · 겹치지 않음)
+bool marked(const State &s, const Player &p) {   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 범위 −1 (겹치지 않음)
 	if (!p.placed())
-		return 0;
-	int lv = 0;
+		return false;
 	for (const Player &m : s.players)
 		if (grabs(s, m, p))
-			lv = std::max(lv, spec_lv(m));
-	return lv;
+			return true;
+	return false;
 }
-
-bool marked(const State &s, const Player &p) { return grab_lv(s, p) > 0; }   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 범위 −1 (2차 = 패스·슛·드리블 힘도 −1)
 
 // ---------- 선수 수치 ----------
 
@@ -265,12 +243,10 @@ int act_power(const State &s, const Player &p, int use, int dist) {
 	v += joker_bonus(p);   // 조커 (태세 힘 포함)
 	if (kick || use == U_DRIBBLE || use == U_MOVE)
 		v += 1 - std::max(1, dist);   // 공 없는 이동도 같은 감쇠 — 몸 통과 경합 힘 (12-04)
-	if ((kick || use == U_DRIBBLE) && grab_lv(s, p) >= 2)
-		v -= 1;   // 마커 2차 성장 = 패스·슛·드리블만 (태세·이동 힘은 안 건드림)
 	return std::max(1, v);
 }
 
-// 범위 = 기본 + 전문 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — 단계만큼) · 마커 곁 −1
+// 범위 = 기본 + 전문 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — +1) · 마커 곁 −1
 int act_range(const State &s, const Player &p, int want) {
 	int r = want == C_MOVE ? MOVE_RANGE + lv_if(p, SPRINTER) : KICK_RANGE + lv_if(p, CANNON);
 	r += joker_bonus(p);   // 조커
@@ -347,7 +323,7 @@ static bool place_tile_ok(const State &s, int team, V2 t) {
 	return is_own_half(team, t) && spot_free(s, t) && (!is_goal(t) || is_goal_of(team, t));
 }
 
-static int zone_stat(const State &s, const Player &p) { return act_power(s, p, U_STANCE) + lv2(p, WALL); }
+static int zone_stat(const State &s, const Player &p) { return act_power(s, p, U_STANCE); }
 
 // 상시 존 (월): 공 없는 팀의 월 — 골대 밖 · 체력 있음 · 상대 공 임자 곁 아님. 서 있으면 다시 채움(큰 쪽)
 static void wall_stand(State &s, int team) {
@@ -366,18 +342,13 @@ static void wall_stand(State &s, int team) {
 	}
 }
 
-static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 2 · 태세는 안 풀린다 (12-03 묶음 15) · 월 상시 존 다시 채움 · 부스터 2차 충전 · 엔진 값 새로
+static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 2 · 우리 팀 모든 선수 체력 +1 (12-05 ⑬) · 태세는 안 풀린다 · 월 상시 존 다시 채움 · 엔진 값 새로
 	for (Player &p : s.players) {
 		p.acted = 0;   // 행동 표시는 그 차례 안에서만
-		p.spent = 0;
 		p.eused = 0;
+		if (MATCH_STAMINA && p.team == team && p.position >= 0)
+			p.fat = std::max(0, p.fat - REST_TURN);
 	}
-	if (MATCH_STAMINA)
-		for (const Player &b : s.players)
-			if (b.team == team && b.position == BOOSTER && b.placed() && spec_lv(b) >= 2)
-				for (Player &q : s.players)
-					if (q.team == team && q.uid != b.uid && q.placed() && manhattan(q.pos, b.pos) <= BOOSTER_RANGE)
-						q.fat = std::max(0, q.fat - 1);
 	wall_stand(s, team);
 	s.pts = POINTS_PER_TURN;
 	s.tturn[team] += 1;
@@ -494,7 +465,6 @@ void end_turn(State &s) {
 				rep_add(s, p.uid, WALL);
 			s.st_turn[p.uid] = s.tturn[p.team];
 		}
-	rest(s, s.turn_team);
 	s.turn_count += 1;
 	if (clock(s))
 		return;
@@ -959,14 +929,14 @@ static int origins(const State &s, const Player &p, V2 o[2]) {
 	return 2;
 }
 
-// 타이탄 밀기 (능력 — 태세와 따로 · 12-03 묶음 15): 도착 칸 상하좌우의 적을 1칸 바깥으로 · 2차 성장 = 지나가는 칸마다 (지나는 순서대로 · 적마다 한 번).
+// 타이탄 밀기 (능력 — 태세와 따로 · 12-03 묶음 15): 도착 칸 상하좌우의 적을 1칸 바깥으로 (12-05 ⑬ — 2차 없음).
 // 공을 쥐거나 태세 중인 타이탄은 안 밂 · 겨루기 없이 무조건 (12-05 ⑩ — 겨루기 없음) · 밀 칸이 막히면(판 밖·사람·골대 · 타이탄이 앞으로 지날 칸) 그 적만 그대로.
 // 태세 수치는 안 건드린다. 사건 6 = 밀기 (a = 타이탄 · b = 밀린 선수 · va·vb 0 · win 늘 1)
 static void titan_push(State &s, const Player &p, const std::vector<V2> &path) {
 	if (p.position != TITAN || !p.placed() || s.ball_owner == p.uid || p.tai || path.empty())
 		return;
 	unsigned done = 0;
-	const size_t i0 = spec_lv(p) >= 2 ? 0 : path.size() - 1;
+	const size_t i0 = path.size() - 1;   // 도착 칸 곁만 (2차 「지나가는 칸마다」 없앰 — 12-05 ⑬)
 	for (size_t i = i0; i < path.size(); i++)
 		for (const V2 &d : DIRS) {
 			const Player *q = player_at(s, path[i] + d);
@@ -1066,9 +1036,9 @@ static bool tackle_if_adjacent(State &s, int uid) {   // 곁에 상대 공 임�
 static bool keeper_locked(const State &s, const Player &p) { return s.keeper == p.team && s.ball_owner >= 0; }
 
 // 엔진 = 무조건 (12-04 사용자 「엔진 무조건」): 조건이 되면 모든 행동을 체력 2로 포인트 없이 (부스터 곁 1) · 안 되면 보통 행동(포인트 1 · 체력 1)
-// 1차 = 체력 가득일 때 / 2차 = 가득 아니어도 · 횟수 제한 없음 · 체력이 그 값보다 모자라면 보통 행동
+// 체력 가득일 때만 (12-05 ⑬ — 2차 없음) · 체력이 그 값보다 모자라면 보통 행동
 static bool engine_free(const State &s, const Player &p) {
-	return p.position == ENGINE && (spec_lv(p) >= 2 || p.fat <= 0) && stam(p) >= std::max(1, stam_cost(s, p, 2));
+	return p.position == ENGINE && p.fat <= 0 && stam(p) >= std::max(1, stam_cost(s, p, 2));   // 체력 가득일 때만 (2차 없음 — 12-05 ⑬)
 }
 
 static bool can_act(const State &s, const Player &p) {
@@ -1236,8 +1206,8 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	pay_point(s, uid);
 	if (!send_ball(s, p, pow, path)) {
 		set_owner(s, ru);
-		const Player &r = s.players[ru];   // 받은 선수 힘 = 그 패스의 남은 힘 · 타워 = 거리로 줄지 않은 힘 − 길 경합에서 깎인 만큼 (+ 2차 1)
-		get_hold(s, ru, r.position == TOWER ? full - (pow0 - pow) + lv2(r, TOWER) : pow);
+		const Player &r = s.players[ru];   // 받은 선수 힘 = 그 패스의 남은 힘 · 타워 = 거리로 줄지 않은 힘 − 길 경합에서 깎인 만큼
+		get_hold(s, ru, r.position == TOWER ? full - (pow0 - pow) : pow);
 	}
 	after_action(s, team);
 	return true;
@@ -1271,7 +1241,7 @@ static bool do_shot(State &s, int uid) {
 	// 슛 길의 경합을 뚫고 골대에 닿았다 — 남은 힘 ≥ 골대 체력이면 골 (골대가 비면 체력 0 = 늘 골) · 아니면 슛 힘만큼 깎고 막힘 (그 선수가 골대에 있는 동안 이어짐)
 	const int keeper = opponent(team);
 	const int gu = s.goalie(keeper);
-	const int ghp = goal_hp(s, keeper);   // 조커 골대 칸 선수 가득 = 판정 +단계
+	const int ghp = goal_hp(s, keeper);   // 조커 골대 칸 선수 가득 = 판정 +1
 	const bool scored = ball_wins(pow, ghp);
 	if (!scored) {   // 막힘 = 골대 칸 선수가 공을 쥔다 → 손에서 뗄 때까지 그 팀은 그 선수만 (킥·드리블 — 골대 칸 태세 없음 · 12-05 ⑤)
 		s.gdmg[keeper] += std::max(0, pow - joker_bonus(s.players[gu]));   // 남은 체력 = 판정 체력 − 슛 힘 (조커 보탬도 막는 데 쓰임 · 원래 체력보다 늘지는 않음 — 12-03 고침)
@@ -1283,7 +1253,6 @@ static bool do_shot(State &s, int uid) {
 	}
 	s.goals[team] += 1;
 	emit({ 2, team, pow, goal, pow, 0, 1, {} });
-	rest(s, team);
 	s.turn_count += 1;   // 넣은 팀의 차례는 여기서 끝
 	if (!clock(s))
 		restart_half(s, team);

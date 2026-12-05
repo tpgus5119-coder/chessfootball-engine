@@ -70,7 +70,7 @@ void CardNative::set_lineup(int team, PackedInt32Array positions, PackedInt32Arr
 	if (team < 0 || team > 1 || positions.size() < 1)
 		return;
 	int pos[cf::PER_TEAM], b[cf::PER_TEAM][ck::GROW_K] = {};
-	const int w = ck::GROW_K;   // 한 선수 칸 수 — 5 (킥·무브·디펜스·체력 + 2차 성장 — 12-05 ⑪ 피지컬 없앰) · 모자라면 0
+	const int w = ck::GROW_K;   // 한 선수 칸 수 — 4 (킥·무브·디펜스·체력 — 12-05 ⑬) · 모자라면 0
 	for (int i = 0; i < cf::PER_TEAM; i++) {
 		pos[i] = i < positions.size() ? int(positions[i]) : int(cf::PROSPECT);   // 모자라면 신입생
 		for (int k = 0; k < w; k++)
@@ -209,8 +209,8 @@ Dictionary CardNative::get_state() const {
 		q["position"] = p.position;
 		q["tai"] = p.tai;   // 태세 1 = 태세 중 (존·버티기)
 		q["st_ord"] = p.st_ord;
-		q["bonus"] = Array::make(p.bonus[0], p.bonus[1], p.bonus[2], p.bonus[3], p.bonus[4]);   // 성장 킥·무브·디펜스·체력 · 2차 성장 (12-05 ⑪)
-		q["spec_lv"] = ck::spec_lv(p);   // 전문 단계 0·1·2
+		q["bonus"] = Array::make(p.bonus[0], p.bonus[1], p.bonus[2], p.bonus[3]);   // 성장 킥·무브·디펜스·체력 (12-05 ⑬)
+		q["spec_lv"] = ck::spec_lv(p);   // 전문 단계 0·1 (2차 없음 — 12-05 ⑬)
 		q["stam"] = ck::stam(p);   // 남은 체력
 		q["stam_max"] = ck::stam_max(p);
 		q["pos"] = Vector2i(p.pos.x, p.pos.y);

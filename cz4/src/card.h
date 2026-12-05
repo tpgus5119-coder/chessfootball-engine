@@ -43,9 +43,8 @@ struct Player {
 	int tai = 0;           // 1 = 태세 중 (stance 가 0 이어도 — 이긴 차이 0) · 0 = 없음
 	int eused = 0;         // 엔진 이번 차례에 쓴 횟수 (망 입력만 — 제한 없음)
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 상시 존 먼저 → 먼저 건 선수 → 센 존)
-	int bonus[5] = { 0, 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind) + [4] 2차 성장(전문 효과 둘째 단계) 0·1 — 12-05 ⑪ 피지컬 삭제
+	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind) — 12-05 ⑬ (피지컬·2차 성장 없음)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
-	int spent = 0;         // 이번 차례에 체력을 썼다 — 안 썼으면 차례 끝에 회복 (rest_gain)
 	bool placed() const { return placed_order >= 0; }
 };
 
@@ -96,19 +95,18 @@ int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판�
 int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
 
-int joker_bonus(const Player &p);   // 조커(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +전문 단계 (1·2)
+int joker_bonus(const Player &p);   // 조커(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·조커 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
 int stam_max(const Player &p);   // 체력 최대 = 3 + 성장
-int spec_lv(const Player &p);    // 전문 직업 단계: 0 신입생 · 1 전직 · 2 같은 효과 한 번 더 (bonus[ST_SPEC])
+int spec_lv(const Player &p);    // 전문 직업: 0 신입생 · 1 전직 (2차 성장 없음 — 12-05 ⑬)
 int family_of(int pos);          // 그 직업의 세부 스탯 (StatKind · −1 = 신입생) — 캐논·포처 킥 · 스프린터·트릭스터 무브 · 월·헌터 디펜스 · 타이탄·마커·타워 디펜스(12-05 ⑪ — 옛 피지컬) · 조커·부스터·엔진 체력
-int group_of(int st);            // 세부 스탯의 계열: 0 킥(킥) · 1 무브(무브·체력) · 2 디펜스(디펜스)
 int stam(const Player &p);       // 남은 체력
-int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 「행동 안 한 차례 끝」 회복은 REST_TURN
+int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
 // 경기 안 체력 (행동·태세마다 −1 · 쉬면 +1 · 0 = 못 움직임). false = 체력은 줄지 않음
 constexpr bool MATCH_STAMINA = true;
-// 조커 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 (2차 = 우리 차례 시작에 곁 아군 체력 +1) · 엔진 = 조건이 되면 무조건 체력 2·포인트 없이 (engine_free)
+// 조커 = 체력 가득일 때 행동 힘·범위 +1 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 · 엔진 = 체력 가득일 때 체력 2·포인트 없이 (engine_free)
 constexpr int BOOSTER_RANGE = 1;
-constexpr int REST_TURN = 1;     // 경기 안: 그 차례에 체력을 안 쓴 선수 회복 (사용자 11-25 수정)
+constexpr int REST_TURN = 1;     // 경기 안: 내 차례 시작에 우리 팀 모든 선수 체력 +1 (최대까지 — 12-05 ⑬)
 void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작 체력 (선수단 칸 순서 = uid 순서 · 0~최대로 자름)
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
@@ -138,12 +136,12 @@ bool kickoff_turn(const State &s);
 void new_match(State &s, int first);
 constexpr int SLOT_PROSPECT = CARD_POOL_N;
 // 출전 선수 4명 (uid 순서 · 시험판이면 앞 team_n 명만 판에 선다) — 키퍼 지정 없음 (12-05)
-void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][5]);   // 5 = GROW_K
-// 성장 5단계 (12-03 묶음 15 — 모든 직업 같음 · core/career.gd 와 같다): ① 계열(킥·무브·디펜스) → 그 계열 세부 스탯 전부 +1 (킥 = 킥 하나) ② 그 계열 직업으로 전직(효과 1단계)
-// ③ 2차 성장 = 같은 효과 +1 (bonus[ST_SPEC] = 1) ④ 다른 계열 A 세부 스탯 하나 +1 ⑤ 남은 계열 B 세부 스탯 하나 +1. 유망주 = ①④⑤. 엔진은 bonus 다섯 칸만 본다
-constexpr int GROW_K = 5, STAT_N = 4;   // 12-05 ⑪ 피지컬 삭제 (12-04 킥 합침 — 옛 슛·패스 → 킥)
-enum StatKind { ST_KICK = 0, ST_DRIBBLE = 1, ST_DEF = 2, ST_STAM = 3, ST_SPEC = 4 };
-void grow_steps(int pos, int detail, int steps, const int extra[3], int out[GROW_K]);   // 단계 수(0~5)만큼 키운 bonus — detail = 세부(직업이면 그 세부) · extra = 다른 계열 세부 (④⑤ — 서로 다른 계열 둘)
+void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][4]);   // 4 = GROW_K
+// 성장 사다리 3단계 (12-05 ⑬ — 모든 직업 같음 · core/career.gd 와 같다): ① 킥·무브·디펜스·체력 중 하나 +1 ② 그 계열 직업으로 전직
+// (킥 = 캐논·포처 · 무브 = 스프린터·트릭스터 · 체력 = 조커·부스터·엔진 · 디펜스 = 헌터·월·타이탄·마커·타워) ③ 내 계열이 아닌 나머지 셋 중 하나 +1. 유망주 = ①③
+constexpr int GROW_K = 4, STAT_N = 4;   // 12-05 ⑬ 성장 칸 = 킥·무브·디펜스·체력 (피지컬·2차 성장 없음)
+enum StatKind { ST_KICK = 0, ST_DRIBBLE = 1, ST_DEF = 2, ST_STAM = 3 };
+void grow_steps(int pos, int detail, int steps, const int extra[3], int out[GROW_K]);   // 단계 수(직업 0~3 · 유망주 0~2)만큼 키운 bonus — detail = ① 스탯(직업이면 그 계열) · extra = ③ 후보 (첫 번째로 내 계열이 아닌 것)
 void set_trial(State &s, int team_n);   // 시험판: 팀 인원
 double heuristic(const State &s, int team);   // 손평가 (망 입력 d[13] · 망 없는 탐색 가치)
 
