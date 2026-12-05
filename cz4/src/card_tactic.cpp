@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "card_az.h"
+#include "card_hash.h"
 #include "card_tactic.h"
 
 namespace cf {
@@ -22,13 +23,14 @@ namespace {
 // 달려드는 선수 9 인원(0·1·2명, 막 뺏기면 +1 — 역압박)  10 태클 세기(0 따라만 감 · 10 붙어서 태클·「강하게」 다가가기)
 // 자리 지키는 선수 11 수비 라인(0 우리 골대 앞 · 10 상대 진영)  12 마크(0 지역 · 10 사람)  13 존 세우기(0 공 쪽으로 끌려감 · 10 제자리에서 존 세워 인터셉트)
 // 모두          14 「강하게」(0 아낌 · 10 자주 — 포인트 2개를 한 선수에: 공 임자 = 패스·슛·드리블 +1 · 공 없는 선수 = 디펜스 +1, 11-22 밤)
-//                      1  2  3  4  5  6  7  8  9 10 11 12 13 14
-float SL[TAC_N][SL_N] = { { 5, 9, 2, 5, 8, 2, 2, 0, 2, 9, 8, 5, 2, 2 },    // 게겐프레싱 — 앞으로·침투·가운데로 · 남는 수비 0 · 둘이 달려들어 세게 · 높은 라인
-                          { 9, 3, 8, 2, 2, 8, 1, 1, 1, 5, 5, 2, 5, 5 },    // 티키타카 — 늘 패스·옆뒤로·측면 벌림·짧게 · 1칸 곁으로 받으러 옴 · 지역
-                          { 2, 6, 5, 8, 5, 5, 3, 2, 0, 2, 1, 8, 8, 8 } };  // 카테나치오 — 드리블 운반·길게 · 3칸 멀리서 받음 · 남는 수비 2 · 내려앉아 제자리 존 · 사람 마크
-constexpr float SL_LO[SL_N] = { 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 };    // 막대마다 범위 (7 = 칸 · 8·9 = 명)
-constexpr float SL_HI[SL_N] = { 10, 10, 10, 10, 10, 10, 3, 2, 2, 10, 10, 10, 10, 10 };
-enum { PASS, FWD, WIDE, LEN, RUN, RWIDE, RDIST, REST, PRESS, TACKLE, LINE, MARK, ZONE, STRONG };
+//               15 골대 지킴(0 골대 칸 비움 · 10 늘 한 명 세움 — 12-05 사용자 · 기본 5 = 덤 없음)
+//                      1  2  3  4  5  6  7  8  9 10 11 12 13 14 15
+float SL[TAC_N][SL_N] = { { 5, 9, 2, 5, 8, 2, 2, 0, 2, 9, 8, 5, 2, 2, 5 },    // 게겐프레싱 — 앞으로·침투·가운데로 · 남는 수비 0 · 둘이 달려들어 세게 · 높은 라인
+                          { 9, 3, 8, 2, 2, 8, 1, 1, 1, 5, 5, 2, 5, 5, 5 },    // 티키타카 — 늘 패스·옆뒤로·측면 벌림·짧게 · 1칸 곁으로 받으러 옴 · 지역
+                          { 2, 6, 5, 8, 5, 5, 3, 2, 0, 2, 1, 8, 8, 8, 5 } };  // 카테나치오 — 드리블 운반·길게 · 3칸 멀리서 받음 · 남는 수비 2 · 내려앉아 제자리 존 · 사람 마크
+constexpr float SL_LO[SL_N] = { 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };    // 막대마다 범위 (7 = 칸 · 8·9 = 명)
+constexpr float SL_HI[SL_N] = { 10, 10, 10, 10, 10, 10, 3, 2, 2, 10, 10, 10, 10, 10, 10 };
+enum { PASS, FWD, WIDE, LEN, RUN, RWIDE, RDIST, REST, PRESS, TACKLE, LINE, MARK, ZONE, STRONG, KEEP };
 constexpr float EPS = 0.06f;   // 허용 폭 (유저 막대 아님)
 
 // ---------- 직업 역할 (문서 5절 — 자리 깊이 · 임무) ----------
@@ -261,6 +263,19 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	return 0.0f;
 }
 
+// 15 골대 지킴 (12-05): 공 없는 선수 이동만 — 자기 골대로 들어가는 수 +(막대 − 5)·0.3 · 골대 칸 선수가 나가는 수 −(막대 − 5)·0.3 ·
+// 골대가 비었을 때는 덤 두 배 (0 = 비우는 쪽 · 10 = 늘 한 명 세우는 쪽 · 5 = 덤 없음). 규칙이 아니라 대본 점수
+float keep_goal(const State &s, const float *S, const Player &p, const Action &a) {
+	if (a.t != A_MOVE || s.ball_owner == a.uid)
+		return 0.0f;
+	const float k = (S[KEEP] - 5.0f) * 0.3f;
+	if (is_goal_of(p.team, a.dest))
+		return s.goalie(p.team) < 0 ? 2.0f * k : k;
+	if (is_goal_of(p.team, p.pos))
+		return -k;
+	return 0.0f;
+}
+
 float score(const State &s, const Action &a, const Style &st) {
 	if (s.phase != PLAY || a.uid < 0 || a.uid >= PLAYERS || st.tac < 0 || st.tac >= TAC_N)
 		return 0.0f;
@@ -269,9 +284,8 @@ float score(const State &s, const Action &a, const Style &st) {
 		return 0.0f;
 	const float *S = SL[st.tac];
 	const Sit x = read(s);
-	if (x.atk)
-		return s.ball_owner == a.uid ? holder(s, x, S, st.tac, p, a) : runner(s, x, S, st.tac, p, a);
-	return defend(s, x, S, st.tac, p, a);
+	const float b = x.atk ? (s.ball_owner == a.uid ? holder(s, x, S, st.tac, p, a) : runner(s, x, S, st.tac, p, a)) : defend(s, x, S, st.tac, p, a);
+	return b + keep_goal(s, S, p, a);
 }
 
 struct Reg {
@@ -286,6 +300,46 @@ void set_tac_slider(int tac, int i, float v) {
 		SL[tac][i] = std::max(SL_LO[i], std::min(SL_HI[i], i >= RDIST && i <= PRESS ? std::round(v) : v));   // 7·8·9 = 칸·명 (정수)
 }
 float tac_eps(int tac) { return tac >= 0 && tac < TAC_N ? EPS : 0.0f; }
+
+uint32_t pos_key(const State &s) {
+	Fnv f;
+	f.i(s.phase); f.i(s.turn_team); f.i(s.pts); f.i(s.ball_owner); f.i(s.keeper);
+	for (int t = 0; t < 2; t++)
+		f.i(s.goals[t]);
+	for (const Player &p : s.players)   // 칸만 (체력·태세·버티는 힘은 뺌 — 그것만 다른 판을 돌아도 같은 판으로 본다)
+		f.v(p.pos);
+	return f.h;
+}
+
+int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &seen, const Net *net, int exclude_uid) {
+	if (!r.found || s.phase != PLAY)
+		return -1;
+	auto fresh = [&](const Action &a) {
+		State t = s;
+		std::vector<V2> drawn;
+		if (net && net->loaded())
+			value_path(t, a, state_value, net, drawn);
+		g_path = drawn.empty() ? nullptr : &drawn;
+		const bool ok = apply_action(t, a);
+		g_path = nullptr;
+		return ok && std::find(seen.begin(), seen.end(), pos_key(t)) == seen.end();
+	};
+	int first = -1;
+	for (size_t i = 0; i < r.acts.size(); i++)
+		if (r.acts[i].t == r.action.t && r.acts[i].uid == r.action.uid && r.acts[i].dest == r.action.dest)
+			first = int(i);
+	if (first >= 0 && r.action.uid != exclude_uid && fresh(r.action))
+		return first;
+	std::vector<int> ord;
+	for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
+		if (r.acts[i].uid != exclude_uid)
+			ord.push_back(int(i));
+	std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return r.policy[size_t(a)] > r.policy[size_t(b)]; });
+	for (int i : ord)
+		if (fresh(r.acts[size_t(i)]))
+			return i;
+	return first;
+}
 
 } // namespace az
 } // namespace card

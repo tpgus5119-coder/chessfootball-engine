@@ -57,9 +57,20 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_state", "bytes"), &CardNative::load_state);
 }
 
+void CardNative::note() {
+	if (state.phase != cf::PLAY)
+		return;
+	const int g = state.goals[0] + state.goals[1];
+	if (g != goal_sum)
+		goal_sum = g, goal_mark = seen.size();
+	seen.push_back(ck::az::pos_key(state));
+}
+
 void CardNative::new_match(int first) {
 	ck::new_match(state, first);
 	last_events.clear();
+	seen.clear();
+	goal_mark = 0, goal_sum = 0;
 }
 
 
@@ -270,6 +281,8 @@ bool CardNative::apply(int t, int uid, int dx, int dy, int sk, const Array &path
 	ck::g_path = nullptr;
 	ck::g_events = nullptr;
 	last_events = to_events(ev);
+	if (ok)
+		note();
 	return ok;
 }
 
@@ -335,6 +348,7 @@ Array CardNative::shot_tiles(int uid) const {
 
 void CardNative::force_end_turn() {
 	ck::end_turn(state);
+	note();
 }
 
 // 그 선수의 범위 (want 0 패스 · 1 이동 · 3 슛 — 엔진이 거르는 범위와 같다) · sk = 옛 스킬 칸 (안 씀)
@@ -420,11 +434,14 @@ void CardNative::set_tac_slider(int tac, int i, float v) {
 
 // exclude_uid >= 0 (선수 모드 동료): 그 선수(유저)의 수는 두지 않는다 —
 // 탐색 결과가 그 선수 수면 개선 정책이 가장 높은 「다른 선수」 수를 고른다 (같은 탐색 · 같은 망)
+// 막힘 문턱: 골 없이 이만큼 수(두 팀 합 · 약 60차례)가 지나면 AI 탐색에 Gumbel 무작위 — 측정(12-05): 되풀이 피하기만으로는 600차례 넘게 골 없는 판이 남음
+static constexpr size_t STALL_PLIES = 120;
+
 PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid) const {
 	ck::az::Params p;
 	p.sims = sims;
 	p.seed = (unsigned long long)seed;
-	p.gumbel = false;
+	p.gumbel = seen.size() - goal_mark >= STALL_PLIES;   // 골 없이 오래(막힘) = Gumbel 탐색 (시드로 결정 — 온라인도 같은 결과 · 12-05)
 	if (!g_card_net.loaded())
 		p.top_m = 1 << 20;   // 망 없음(손평가): 수 점수가 모두 0 이라 상위 16 = 목록 앞 16개뿐 — 뿌리 수를 모두 본다
 	p.style_team = style_team;
@@ -435,6 +452,11 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid) const 
 		return out;
 	if (state.phase == cf::PLACEMENT && !state.redeploy && r.action.t == ck::A_PLACE)
 		r.action = draft_vary(state, r, (unsigned long long)seed);
+	if (state.phase == cf::PLAY) {   // 이번 경기에 나온 판으로 돌아가는 수는 다른 수가 있으면 피함 (12-05 — 차례 제한이 없어 같은 판을 돌면 안 끝남)
+		const int k = ck::az::fresh_pick(state, r, seen, &g_card_net, exclude_uid);
+		if (k >= 0)
+			r.action = r.acts[size_t(k)];
+	}
 	if (exclude_uid >= 0 && r.action.uid == exclude_uid) {   // 그 선수가 두는 수 ×
 		int best = -1;
 		for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
@@ -471,6 +493,9 @@ bool CardNative::load_state(const PackedByteArray &b) {
 		return false;
 	memcpy(&state, b.ptr() + 8, sizeof(ck::State));
 	last_events.clear();
+	seen.clear();   // 불러온 판부터 다시 센다
+	goal_mark = 0, goal_sum = state.goals[0] + state.goals[1];
+	note();
 	return true;
 }
 

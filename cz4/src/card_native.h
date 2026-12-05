@@ -15,6 +15,10 @@ class CardNative : public RefCounted {
 
 	cf::card::State state;
 	Array last_events;
+	std::vector<uint32_t> seen;   // 이번 경기에 나온 판 (az::pos_key) — AI 가 같은 판으로 돌아가는 수를 피한다 (12-05 · fresh_pick)
+	size_t goal_mark = 0;          // 마지막 골이 난 때의 seen 길이 — 골 없이 오래 가면(막힘) AI 탐색에 Gumbel 무작위(시드)를 켠다
+	int goal_sum = 0;
+	void note();
 
 protected:
 	static void _bind_methods();
