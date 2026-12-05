@@ -444,7 +444,7 @@ void set_trial(State &s, int team_n) {
 
 // ---------- 시간 ----------
 
-// 경기 끝 = 먼저 2골 넣은 팀 승 — 차례 제한·연장·무승부 없음 (12-05 ⑨ 최종). 학습 도구만 판이 너무 길면 비김으로 끊는다 (az::TRAIN_TURN_CAP — 엔진 규칙 아님)
+// 경기 끝 = 먼저 2골 넣은 팀 승 · 또는 두 팀 합 TURN_CAP 차례가 되면 골 많은 팀 승 · 같으면 무승부(winner −1) — 연장 없음 (12-05 ⑨ 최종 · 실제 게임·학습 같은 규칙)
 static bool clock(State &s) {
 	for (int t = 0; t < 2; t++)
 		if (s.goals[t] >= WIN_GOALS) {
@@ -452,7 +452,11 @@ static bool clock(State &s) {
 			s.winner = t;
 			return true;
 		}
-	return false;
+	if (s.turn_count < TURN_CAP)
+		return false;
+	s.phase = GAME_OVER;
+	s.winner = s.goals[HOME] != s.goals[AWAY] ? (s.goals[HOME] > s.goals[AWAY] ? HOME : AWAY) : -1;
+	return true;
 }
 
 void end_turn(State &s) {

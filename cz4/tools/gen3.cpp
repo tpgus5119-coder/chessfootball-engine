@@ -4,7 +4,7 @@
 //     상대 망 + 리그 비율 = 그 비율의 판은 배우는 쪽(무작위 한 팀)만 이 망, 상대는 상대 망 — 배우는 쪽 수만 남긴다
 //   판: 경기 전 무작위 (card_az random_prematch — 75 % 선수단 6명 중 선발 5·키퍼 아무나 · 25 % 드래프트 · 대형 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
 //   gen3 --tables <파일> = 거울·판 입력 표를 써 두고 끝 (tools/az/train.py 가 읽는다)
-//   점수: 2골 먼저 = 승 +1 · 패 −1 · 두 팀 합 az::TRAIN_TURN_CAP 차례를 넘긴 판만 비김 0 (학습 안전 장치 — 게임엔 무승부 없음)
+//   점수: 승 +1 · 무 0 · 패 −1 (엔진 규칙 — 2골 먼저 또는 TURN_CAP 차례에 골 많은 팀 · 같으면 무승부)
 //   학습 방법: 위아래 거울은 학습기가 한다(국면마다 정확한지 표시 — game 맨 위 비트) · 표본 무게 = 정책 놀람(풀탐색만) · 판 중간 시작 CF_BRANCH(기본 0.15) · 앞 12수 정책 표본 · 가치 목표 λ 0.7 · 보조 목표(공 얻음·잃음·골)
 //   stderr 끝 줄 #gen3 …
 #include "../src/card_az.h"
@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
 		std::vector<State> hist;
 		int guard = 0, ply = 0;
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
-		while (s.phase != GAME_OVER && guard++ < 8000 && s.turn_count < az::TRAIN_TURN_CAP) {   // 학습 안전 장치: 두 팀 합 TRAIN_TURN_CAP 차례 넘으면 비김으로 끊음 (게임 규칙은 2골까지 제한 없음)
+		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
 			const bool full = rng.unit() < full_frac;
 			const int sims = full ? full_sims : fast_sims;
 			const bool mine = !vs_league || s.turn_team == learner;
@@ -242,7 +242,7 @@ int main(int argc, char **argv) {
 				keep(s, 2);
 		}
 		const int win = s.phase == GAME_OVER ? s.winner : -1;   // 상한에 걸려 안 끝난 판은 비김
-		capped += s.phase != GAME_OVER;
+		capped += s.turn_count >= TURN_CAP;   // 차례 상한으로 끝난 판
 		(win == HOME ? home : win == AWAY ? away : draws)++;
 		if (vs_league)
 			lg_win += win == learner, lg_loss += win != -1 && win != learner;

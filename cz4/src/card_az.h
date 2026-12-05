@@ -34,8 +34,6 @@ constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 �
 constexpr int SPARSE = OFF_HSHOT + 2 * NF;
 static_assert(NF == 60 && NPL == 29 && SPARSE == 4126, "입력 칸 수 (판 19 · 12-05 ⑭ 엔진 삭제 — 직업 11 · 엔진 값 칸 없앰) — tools/az/train.py CF_MODE=card 와 같게");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
-// 학습 도구(gen3·arena3·diffm)만: 두 팀 합 이 차례를 넘긴 판은 비김으로 끊는다 — 엔진 규칙 아님 (12-05 ⑨ 최종)
-constexpr int TRAIN_TURN_CAP = 200;   // 12-05 실측(판 15 챔피언 200판): 평균 40 · 중앙 37 · 90 % 74 · 99 % 146 · 최대 152 차례 — 100 이면 3 % 가 끊겨 200
 constexpr int MAX_ACTIVE = 256;   // 판 15 — 힌트 평면으로 160 → 256 (넘치면 거울이 어긋남 · 시험이 최대를 본다)
 
 struct NetInput {

@@ -13,7 +13,8 @@
 namespace cf {
 namespace card {
 
-constexpr int WIN_GOALS = 2;          // 먼저 2골이면 승리 — 경기는 이것으로만 끝난다 (차례 제한·연장·무승부 없음 — 12-05 ⑨ 최종)
+constexpr int WIN_GOALS = 2;          // 먼저 2골이면 승리 (12-05 ⑨)
+constexpr int TURN_CAP = 200;         // 두 팀 합 200차례(팀당 100)가 되면 끝 — 골 많은 팀 승 · 같으면 무승부 (12-05 ⑨ 최종 · 망 입력엔 남은 차례를 안 넣는다 — 시간 끌기 방지)
 enum CardType { C_KICK = 0, C_MOVE = 1, C_DEF = 2, C_SHOT = 3 };   // act_range 의 범위 종류 — C_KICK = 패스 · C_SHOT = 슛 (12-04 킥 합침 뒤 범위는 같다)
 enum Role { R_ATK = 0, R_DEF = 1 };   // 공 가진 팀 = 공격
 constexpr int CARD_POOL_N = 11;       // 직업 11 (12-05 ⑭ 엔진 삭제 · 12-04 킥 합침 — 마에스트로·매지션 없앰)
