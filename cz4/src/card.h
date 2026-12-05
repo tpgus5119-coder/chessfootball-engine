@@ -13,8 +13,8 @@
 namespace cf {
 namespace card {
 
-constexpr int CARD_HALF_TURNS = 60;   // 한 판 = 두 팀 합 60차례 (팀당 30) · 전후반 없음 — 이름은 옛것
-constexpr int WIN_GOALS = 3;          // 먼저 3골이면 바로 끝
+constexpr int CARD_HALF_TURNS = 50;   // 한 판 = 두 팀 합 50차례 (팀당 25 — 12-05 ⑨) · 전후반 없음 — 이름은 옛것
+constexpr int WIN_GOALS = 2;          // 먼저 2골이면 바로 끝 (12-05 ⑨)
 enum CardType { C_KICK = 0, C_MOVE = 1, C_DEF = 2, C_SHOT = 3 };   // act_range 의 범위 종류 — C_KICK = 패스 · C_SHOT = 슛 (12-04 킥 합침 뒤 범위는 같다)
 enum Role { R_ATK = 0, R_DEF = 1 };   // 공 가진 팀 = 공격
 constexpr int CARD_POOL_N = 12;       // 직업 12 (12-04 킥 합침 — 마에스트로·매지션 없앰)

@@ -83,8 +83,8 @@ static int write_tables(const char *path) {
 	fwrite(m.plane.data(), 2, m.plane.size(), f);
 	fwrite(m.tile.data(), 2, m.tile.size(), f);
 	fwrite(m.glob.data(), 2, m.glob.size(), f);
-	const int32_t wh[2] = { cf::W, cf::H };   // 판 크기 (12-05 — train.py ResNet 판 모양 · 없으면 옛 12×8)
-	fwrite(wh, 4, 2, f);
+	const int32_t wh[4] = { cf::W, cf::H, az::MAX_ACTIVE, 1 };   // 판 크기 · 기록 입력 칸 수 · 점수 목표 있음 (판 15 — train.py 가 기록 꼴을 이것으로 안다 · 없으면 옛 12×8 · 160 · 점수 없음)
+	fwrite(wh, 4, 4, f);
 	fclose(f);
 	return 0;
 }
@@ -206,7 +206,7 @@ int main(int argc, char **argv) {
 				az::Rec frec;
 				fill_flat(frec, s, r.acts, r.policy, full);
 				frec.q = r.root_v;
-				frec.z = frec.aux = 0.0f, frec.game = (gid & 0x7FFFFFFFu) | (exact ? 0u : 0x80000000u);
+				frec.z = frec.aux = frec.sd = 0.0f, frec.game = (gid & 0x7FFFFFFFu) | (exact ? 0u : 0x80000000u);
 				frec.w = full ? r.surprise : -1.0f;   // −1 = 빠른 탐색 (정책 목표 없음 — 학습기가 무게 1)
 				fout.push_back(frec);
 				flipped += !exact;
@@ -257,6 +257,7 @@ int main(int argc, char **argv) {
 			double z = win == -1 ? 0.0 : (win == me ? 1.0 : -1.0);
 			az::Rec &r = fout[r0 + i];
 			r.z = float(LAMBDA * z + (1.0 - LAMBDA) * r.q), r.aux = trk[i];
+			r.sd = float(std::max(-1.0, std::min(1.0, (s.goals[me] - s.goals[cf::opponent(me)]) / 2.0)));   // 점수 목표 = 최종 골 차 / 2 (2골이면 끝 — 정규는 ±1·±2)
 			if (std::fabs(qv[i] - z) > MISS_V && hist[i].phase == cf::PLAY && rb.next() % (unsigned long long)(++snap_n[0]) == 0)
 				pool[0][0] = Snap{ hist[i], 0 };
 		}

@@ -10,7 +10,7 @@ namespace cf {
 namespace card {
 namespace az {
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 14 = 12-05 작은 판 10×6 · 4대4 · 박스·키퍼 지정 없음 (자가학습 처음부터, 옛 망 이식 없음) · 판 13 = 12-04 엔진 무조건 ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 15 = 12-05 힌트 평면(이기는 길로 닿는 칸·패스·슛) · 점수 목표 · 판 14 = 12-05 작은 판 10×6 · 4대4 · 박스·키퍼 지정 없음 (자가학습 처음부터, 옛 망 이식 없음) · 판 13 = 12-04 엔진 무조건 ----------
 // 칸 번호: 판 전체 NF = 60칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 29자리 (골대 두 칸 = 한 자리)
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT;                                  // 60
@@ -28,17 +28,22 @@ constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 이번 차례에 행�
 constexpr int OFF_STAM = OFF_ACTED + PER_TEAM * NF;             // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸 (11-25)
 constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존 · 타워 버티기): rel·NF + 칸 (12-03 묶음 15)
 constexpr int OFF_EUSED = OFF_AUT + 2 * NF;            // 엔진이 이번 차례에 쓴 값: (rel·2 + 값−1)·NF + 칸
-constexpr int SPARSE = OFF_EUSED + 2 * 2 * NF;
-static_assert(NF == 60 && NPL == 29 && SPARSE == 4370, "입력 칸 수 (판 14 · 12-05 작은 판 4대4) — tools/az/train.py CF_MODE=card 와 같게");
+// 힌트 (판 15 — 12-05 자가학습 쉽게): 엔진이 열거로 이미 아는 「이기는 길로 닿는 칸」 — 팀마다 (두는 팀 = 지금 수 · 다른 팀 = 그 팀 차례였다면)
+constexpr int OFF_HREACH = OFF_EUSED + 2 * 2 * NF;     // 이동·드리블로 닿는 칸: rel·NF + 칸 (팀 안 아무 선수나 — 골대로 들어감 = 골대 두 칸)
+constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
+constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 골대: rel·NF + 골대 두 칸
+constexpr int SPARSE = OFF_HSHOT + 2 * NF;
+static_assert(NF == 60 && NPL == 29 && SPARSE == 4730, "입력 칸 수 (판 15 · 12-05 힌트 평면) — tools/az/train.py CF_MODE=card 와 같게");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
-constexpr int MAX_ACTIVE = 160;   // 판 11 — 상시 태세·엔진 칸이 늘어 128 → 160 (넘치면 거울이 어긋남)
+constexpr int MAX_ACTIVE = 256;   // 판 15 — 힌트 평면으로 160 → 256 (넘치면 거울이 어긋남 · 시험이 최대를 본다)
 
 struct NetInput {
 	uint16_t idx[MAX_ACTIVE];
 	int n = 0;
 	float dense[DENSE];
 };
-void net_input(const State &s, int team, NetInput &in);
+// acts = s 의 두는 팀 열거 결과(이미 있으면 — 탐색 마디) · nullptr 이면 여기서 센다 (결과는 같다)
+void net_input(const State &s, int team, NetInput &in, const std::vector<Action> *acts = nullptr);
 
 // ---------- 수 번호 (판 10 — 11-27 상대 좌표: AlphaZero 체스처럼 「누가 · 무엇을 · 자기 자리에서 얼마나」) ----------
 // 이동·드리블·패스 = (종류·PER_TEAM + me)·NREL + 상대 칸. 상대 칸 = 뒤집은 판에서 (dx, dy) — 맨해튼 RREL 안 마름모 (가운데 뺌).
@@ -81,6 +86,8 @@ struct Net {
 	std::vector<float> w1, b1, w2, b2, wv, wa, wp, bp;
 	// ResNet: ws [planes·9·ch] · wg [globs·ch] · bs [ch] · 블록마다 c1 [9·ch·ch] cb1 · q [ch·ch] · c2 cb2 · wh [ch·4] bh [4] · wf [(2ch + 4·NT)·h2] bf
 	std::vector<float> ws, wg, bs, wh, bh, wf, bf;
+	std::vector<float> wsc;   // 점수 머리 (판 15 — 학습 보조 · 탐색엔 안 씀 · 망 파일 끝에 있으면 읽음)
+	float bsc = 0.0f;
 	std::vector<std::vector<float>> c1, cb1, q, c2, cb2;
 	float bv = 0.0f, ba = 0.0f;
 	bool load(const char *path);
@@ -133,9 +140,10 @@ struct Rec {
 	float z, q, aux;
 	float w;         // 표본 무게 (정책 놀람 — 빠른 탐색 줄은 1)
 	uint32_t game;   // 판 번호 · 맨 위 비트 = 위아래 거울이 정확하지 않은 국면 (mirror_exact 거짓 — 증강에서 뺀다)
+	float sd;        // 점수 목표 (판 15): 그 판 최종 골 차(두는 팀 기준) / 2 · −1~1 로 자름
 };
 static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
-static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 20 && sizeof(Rec) == 636, "기록 크기는 train.py(CF_MODE=card)와 같아야 한다");
+static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 24 && sizeof(Rec) == 832, "기록 크기는 train.py(CF_MODE=card — gen3 --tables 끝에 적힘)와 같아야 한다");
 
 // 컵 경기처럼: 선수단 5명(유망주 0~5 · 나머지 서로 다른 직업 · 성장 5단계) 중 선발 4명 무작위 (12-05 — 키퍼 지정 없음)
 void random_lineup(State &s, int team, unsigned long long r);

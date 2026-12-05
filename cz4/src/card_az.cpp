@@ -43,7 +43,52 @@ static inline void addp(NetInput &in, int base, const Player &q, int team) {
 	}
 }
 
-void net_input(const State &s, int team, NetInput &in) {
+// 힌트 평면 (판 15): 팀마다 그 팀 차례의 열거 결과 — 두는 팀 = 지금 수(acts) · 다른 팀 = 차례만 넘겨 본 수 (포인트 가득).
+// 골대 칸 목적지(골대로 들어감 · 골대 칸 동료 패스 · 슛)는 골대 두 칸 모두에 (위아래 거울 그대로)
+static void add_hints(const State &s, int team, NetInput &in, const std::vector<Action> *acts) {
+	if (s.phase != PLAY || s.turn_team < 0)
+		return;
+	std::vector<Action> v;
+	for (int t = 0; t < 2; t++) {
+		const std::vector<Action> *a = nullptr;
+		if (t == s.turn_team && acts && !acts->empty()) {
+			a = acts;
+		} else {
+			State o = s;
+			if (t != s.turn_team)
+				o.turn_team = t, o.pts = POINTS_PER_TURN;
+			enumerate_actions(o, v);
+			a = &v;
+		}
+		const int rel = t == team ? 0 : 1;
+		bool on[3][NT] = {};
+		auto put = [&](int k, V2 d) {
+			const int base = (k == 0 ? OFF_HREACH : k == 1 ? OFF_HPASS : OFF_HSHOT) + rel * NF;
+			for (int g = 0; g < 2; g++)
+				if (is_goal_of(g, d)) {
+					for (int j = 0; j < GOAL_N; j++) {
+						const int f = ftile(goal_tile(g, j), team);
+						if (!on[k][f])
+							on[k][f] = true, add(in, base, f);
+					}
+					return;
+				}
+			const int f = ftile(d, team);
+			if (f >= 0 && !on[k][f])
+				on[k][f] = true, add(in, base, f);
+		};
+		for (const Action &x : *a) {
+			if (x.t == A_MOVE || x.t == A_DRIBBLE)
+				put(0, x.dest);
+			else if (x.t == A_PASS)
+				put(1, x.dest);
+			else if (x.t == A_SHOT)
+				put(2, goal_tile(opponent(t), 0));
+		}
+	}
+}
+
+void net_input(const State &s, int team, NetInput &in, const std::vector<Action> *acts) {
 	in.n = 0;
 	const int opp = opponent(team);
 	bool drafted[2][NPOS] = {};
@@ -101,6 +146,7 @@ void net_input(const State &s, int team, NetInput &in) {
 			for (int k = 0; k < CARD_POOL_N; k++)
 				if (!drafted[r][k])
 					add(in, OFF_BENCH + r * POOL_N, k);
+	add_hints(s, team, in, team == s.turn_team ? acts : nullptr);
 	float *d = in.dense;
 	d[0] = s.phase == PLACEMENT;
 	d[1] = s.phase == PLAY;
@@ -208,7 +254,7 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 } };
+		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_EUSED, 4 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -245,8 +291,8 @@ static const Mirror g_mirror = [] {
 const Mirror &mirror() { return g_mirror; }
 
 bool mirror_exact(const State &s) {   // 골대 안 선수가 공을 다룸(쥠 · 킥오프 차례 — 11-27 묶음 12) = 대표 칸이 한쪽이라 거울 아님
-	if (s.ball_owner < 0)
-		return !(kickoff_turn(s) && s.goalie(s.turn_team) >= 0);
+	if (s.ball_owner < 0)   // 킥오프 팀 골대 칸 선수가 공을 다룰 수 있음 — 지금 차례든 힌트로 본 그 팀 차례든 (판 15)
+		return s.phase != PLAY || s.goalie(opponent(s.first_team)) < 0;
 	return !is_goal(s.players[s.ball_owner].pos);
 }
 
@@ -365,6 +411,8 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	ok = ok && takev(wv, h2) && takef(&bv, 1) && takev(wa, h2) && takef(&ba, 1) && takev(wp, size_t(h2) * na) && takev(bp, na);
 	if (!ok)
 		return false;
+	if (!(takev(wsc, h2) && takef(&bsc, 1)))   // 점수 머리 (판 15 — 없어도 됨)
+		wsc.clear(), bsc = 0.0f;
 	// 정책 머리를 **수마다 한 줄**(NA×h2)로 뒤집어 둔다 — 파일은 h2×NA라 수 하나를 셀 때 NA칸씩 건너뛰며 읽었다 (캐시 낭비)
 	std::vector<float> t(wp.size());
 	for (int k = 0; k < h2; k++)
@@ -605,7 +653,7 @@ static void evaluate(const Net &net, const State &s, const std::vector<Action> &
 		return;
 	}
 	NetInput in;
-	net_input(s, s.turn_team, in);
+	net_input(s, s.turn_team, in, &acts);
 	static thread_local std::vector<float> b;
 	forward(net, s, in, b);
 	const int h2 = net.h2;

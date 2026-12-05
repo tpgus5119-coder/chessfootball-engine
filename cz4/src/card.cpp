@@ -485,7 +485,7 @@ static void full_time(State &s) {
 	s.winner = s.goals[0] != s.goals[1] ? (s.goals[0] > s.goals[1] ? HOME : AWAY) : -1;
 }
 
-// 한 판 = 팀당 30차례 · 먼저 3골이면 바로 끝. 녹아웃이 정규 끝에 비기면 연장 — 같은 판을 차례 제한 없이 이어 먼저 넣은 팀 승 (골든골)
+// 한 판 = 팀당 25차례 · 먼저 2골이면 바로 끝 (12-05 ⑨). 녹아웃이 정규 끝에 비기면 연장 — 같은 판을 차례 제한 없이 이어 먼저 넣은 팀 승 (골든골)
 static bool clock(State &s) {
 	const bool tied = s.goals[HOME] == s.goals[AWAY];
 	if (s.goals[HOME] < WIN_GOALS && s.goals[AWAY] < WIN_GOALS && (s.turn_count < CARD_HALF_TURNS || (s.knockout && tied))) {
@@ -1250,6 +1250,8 @@ static std::vector<V2> goal_route(const State &s, const Player &p, int gteam, V2
 	PathKey bk;
 	for (int k = 0; k < GOAL_N; k++) {
 		const V2 g = goal_tile(gteam, k);
+		if (g_path && !g_path->empty() && g_path->back() != g)
+			continue;   // 그린 길(화면·outcome_paths) = 그 끝 골대 칸만
 		const int d = manhattan(p.pos, g);
 		const int pw = act_power(s, p, U_SHOT, d);
 		const Foe f{ &s, true, p.uid, pw };
@@ -1435,9 +1437,9 @@ void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>>
 		return;
 	const Player &p = s.players[a.uid];
 	const bool kick = a.t == A_PASS || a.t == A_SHOT;
-	const V2 dest = a.t == A_SHOT ? (is_goal_of(opponent(p.team), a.dest) ? a.dest : opponent_goal(p.team)) : a.dest;
-	if ((kick && manhattan(p.pos, dest) >= LONG_PASS_MIN) || in_goal(p) || is_goal_of(p.team, dest))
-		return;   // 공중볼 · 골대를 드나드는 선수 = 길 하나 (엔진 기본 길)
+	const V2 dest = a.dest;
+	if ((a.t == A_PASS && manhattan(p.pos, dest) >= LONG_PASS_MIN) || in_goal(p) || is_goal_of(p.team, dest))
+		return;   // 공중 패스 · 골대를 드나드는 선수 = 길 하나 (엔진 기본 길)
 	std::vector<Event> *ev0 = g_events, dev;
 	g_events = &dev;
 	State def;
@@ -1456,29 +1458,39 @@ void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>>
 	}
 	std::vector<State> ends;
 	std::vector<PathKey> keys;
-	walk_paths(p.pos, dest, act_range(s, p, a.t == A_SHOT ? C_SHOT : kick ? C_KICK : C_MOVE), a.t == A_SHOT ? dest : UNSET,
-			[&](const std::vector<V2> &cur) {
-				State t;
-				std::memcpy(static_cast<void *>(&t), &s, sizeof(State));
-				g_path = &cur;
-				const bool ok = apply_action(t, a);
-				g_path = nullptr;
-				if (!ok)
-					return;
-				const PathKey k = path_key(nullptr, cur);
-				size_t i = 0;
-				while (i < ends.size() && std::memcmp(&ends[i], &t, sizeof(State)))
-					i++;
-				if (i == ends.size()) {
-					ends.push_back(t);
-					keys.push_back(k);
-					out.push_back(cur);
-				} else if (key_less(k, cur, keys[i], out[i])) {
-					keys[i] = k;
-					out[i] = cur;
-				}
-			},
-			[](int) { return false; });
+	auto add = [&](const std::vector<V2> &cur) {
+		State t;
+		std::memcpy(static_cast<void *>(&t), &s, sizeof(State));
+		g_path = &cur;
+		const bool ok = apply_action(t, a);
+		g_path = nullptr;
+		if (!ok)
+			return;
+		const PathKey k = path_key(nullptr, cur);
+		size_t i = 0;
+		while (i < ends.size() && std::memcmp(&ends[i], &t, sizeof(State)))
+			i++;
+		if (i == ends.size()) {
+			ends.push_back(t);
+			keys.push_back(k);
+			out.push_back(cur);
+		} else if (key_less(k, cur, keys[i], out[i])) {
+			keys[i] = k;
+			out[i] = cur;
+		}
+	};
+	const int rng = act_range(s, p, kick ? C_KICK : C_MOVE);
+	if (a.t == A_SHOT) {   // 슛 = 골대 두 칸 모두 (한 칸만 보면 망이 있을 때 다른 칸을 못 고른다 — 12-05 비결정 고침) · 5칸부터 = 공중 슛 길 하나
+		for (int k = 0; k < GOAL_N; k++) {
+			const V2 g = goal_tile(opponent(p.team), k);
+			if (manhattan(p.pos, g) >= LONG_PASS_MIN)
+				add(std::vector<V2>{ g });
+			else
+				walk_paths(p.pos, g, rng, g, add, [](int) { return false; });
+		}
+	} else {
+		walk_paths(p.pos, dest, rng, UNSET, add, [](int) { return false; });
+	}
 	g_events = ev0;
 	for (size_t i = 0; i < ends.size(); i++)
 		if (!std::memcmp(&ends[i], &def, sizeof(State))) {   // 기본 길의 묶음을 맨 앞으로 — 대표도 기본 길 그대로
