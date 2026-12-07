@@ -1254,8 +1254,16 @@ static bool do_shot(State &s, int uid) {
 }
 
 // 태세: 공 없는 선수만 제자리 · 포인트 1 · 체력 1 · 태세 중 다시 = 스탯까지 다시 채움 (12-03 묶음 15). 골대 칸(공이 있든 없든 — 12-05) · 공 쥔 골대 칸 선수의 팀 · 킥오프 차례 = 못 함 · 공 임자 버티기 없음(12-03 사용자 — 타워만 저절로)
-static bool can_stance(const State &s, const Player &p) {   // 태세 = 공 없는 팀만 (존·태클 — 12-05 ⑫ 공 가진 팀 태세 없앰) · 골대 칸 × · 킥오프 차례 ×
-	return can_act(s, p) && s.ball_team() != p.team && !kickoff_turn(s) && !is_goal(p.pos);
+// 곁 네 칸(존이 될 칸 — 골대 칸 빼고)에 공 없는 상대가 이미 서 있다 = 먼저 선 스크린 (12-07 사용자 「공 없는 상대가 곁에 있을 때만 태세 금지」 — 공 임자 곁은 그대로: 태세 = 바로 태클)
+static bool screened(const State &s, const Player &p) {
+	for (const Player &q : s.players)
+		if (q.placed() && q.team != p.team && q.uid != s.ball_owner && !is_goal(q.pos) && manhattan(q.pos, p.pos) == 1)
+			return true;
+	return false;
+}
+
+static bool can_stance(const State &s, const Player &p) {   // 태세 = 공 없는 팀만 (존·태클 — 12-05 ⑫ 공 가진 팀 태세 없앰) · 골대 칸 × · 킥오프 차례 × · 곁에 공 없는 상대 × (12-07)
+	return can_act(s, p) && s.ball_team() != p.team && !kickoff_turn(s) && !is_goal(p.pos) && !screened(s, p);
 }
 
 static bool do_stance(State &s, int uid, V2 dest) {
