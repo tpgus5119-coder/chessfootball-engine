@@ -186,7 +186,9 @@ int main(int argc, char **argv) {
 			s = pool[bsrc][0].s;   // 판 중간 시작
 			br_games++, br_kind[bsrc]++;
 		}
-		else if ((tac[0] >= 0 || tac[1] >= 0) && rt.unit() < scen_frac) {
+		bool scen_game = false;   // 상황판에서 시작한 판 — 전술 팀 승패 셈에서 뺀다 (유리·불리하게 시작)
+		if (bsrc < 0 && (tac[0] >= 0 || tac[1] >= 0) && rt.unit() < scen_frac) {
+			scen_game = true;
 			const int st = tac[0] >= 0 && tac[1] >= 0 ? int(rt.next() % 2) : tac[0] >= 0 ? 0 : 1;
 			unsigned long long sr = rt.next() | 1;
 			scen::setup(s, st, scen::tactic_kind(tac[st], sr), sr);
@@ -271,7 +273,7 @@ int main(int argc, char **argv) {
 		}
 		const int win = s.phase == GAME_OVER ? s.winner : -1;   // 상한에 걸려 안 끝난 판은 비김
 		for (int k = 0; k < 2; k++)
-			if (tac[k] >= 0 && tac[1 - k] < 0 && !vs_league)   // 전술 팀 대 전술 없는 팀 (같은 망) 성적
+			if (tac[k] >= 0 && tac[1 - k] < 0 && !vs_league && !scen_game)   // 전술 팀 대 전술 없는 팀 (같은 망) 성적
 				tac_games[tac[k]]++, tac_win[tac[k]] += win == k, tac_loss[tac[k]] += win == 1 - k;
 		capped += s.turn_count >= TURN_CAP;   // 차례 상한으로 끝난 판
 		(win == HOME ? home : win == AWAY ? away : draws)++;
