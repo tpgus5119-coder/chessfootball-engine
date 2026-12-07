@@ -388,7 +388,7 @@ static bool do_place(State &s, int slot, V2 t) {
 
 static void refresh_if_stuck(State &s);
 
-// 골 뒤: 두 팀 모두 경기 시작 대형 · 공·가담·태세를 비우고 실점한 팀이 공을 갖고 먼저 킥오프
+// 골 뒤: 두 팀 모두 경기 시작 대형 · 공·가담·태세를 비우고 경기 시작처럼 — 넣은 팀이 공 없이 먼저, 실점한 팀이 그다음 차례에 킥오프 (사용자 12-07 「실점하면 공 가지고 두 번째로」 — 먼저 두면 바로 득점)
 static void restart_half(State &s, int scorer) {
 	for (Player &p : s.players) {
 		p.pos = s.half_pos[p.uid];
@@ -405,7 +405,7 @@ static void restart_half(State &s, int scorer) {
 	s.first_team = scorer;   // first_team = 공 없는 쪽 (kickoff_turn 은 그 상대 차례)
 	s.role[scorer] = R_DEF;
 	s.role[opponent(scorer)] = R_ATK;
-	s.turn_team = opponent(scorer);
+	s.turn_team = scorer;
 	wall_stand(s, scorer);   // 공 없는 팀 월 = 상시 존
 	turn_start(s, s.turn_team);
 	refresh_if_stuck(s);
