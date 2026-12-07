@@ -10,9 +10,9 @@ namespace cf {
 namespace card {
 namespace az {
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 19 = 12-05 ⑭ 엔진 삭제 (직업 11 · 입력 4126 · 수 1704) · 판 18 = 12-05 ⑬ 성장 칸 4 (2차 없음 · 입력 4490) · 판 17 = 12-05 ⑪ 피지컬 없앰 (성장 칸 6 → 5 · 입력 4610) · 판 16 = 12-05 ⑨ 차례 제한 없음 (d[3]·d[20]·d[21] 늘 0 — 칸 수 그대로라 판 15 망을 그대로 읽음) · 판 15 = 12-05 힌트 평면(이기는 길로 닿는 칸·패스·슛) · 점수 목표 · 판 14 = 12-05 작은 판 10×6 · 4대4 · 박스·키퍼 지정 없음 (자가학습 처음부터, 옛 망 이식 없음) · 판 13 = 12-04 엔진 무조건 ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 20 = 12-07 엔진 다시 (직업 12 · 입력 4250 · 수 1733 · 늘 체력 2·포인트 없이) · 판 19 = 12-05 ⑭ 엔진 삭제 (직업 11 · 입력 4126 · 수 1704) · 판 18 = 12-05 ⑬ 성장 칸 4 (2차 없음 · 입력 4490) · 판 17 = 12-05 ⑪ 피지컬 없앰 (성장 칸 6 → 5 · 입력 4610) · 판 16 = 12-05 ⑨ 차례 제한 없음 (d[3]·d[20]·d[21] 늘 0 — 칸 수 그대로라 판 15 망을 그대로 읽음) · 판 15 = 12-05 힌트 평면(이기는 길로 닿는 칸·패스·슛) · 점수 목표 · 판 14 = 12-05 작은 판 10×6 · 4대4 · 박스·키퍼 지정 없음 (자가학습 처음부터, 옛 망 이식 없음) · 판 13 = 12-04 엔진 무조건 ----------
 // 칸 번호: 판 전체 NF = 60칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 29자리 (골대 두 칸 = 한 자리)
-constexpr int NPOS = POOL_N + 1;                       // 직업 11 + 신입생 칸
+constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT;                                  // 60
 constexpr int NPL = (W / 2) * H - (GOAL_N - 1);         // 29 — 자기 진영(x 0~4) · 골대 한 자리
 constexpr int OFF_PIECE = 0;                           // (rel·NPOS + slot)·NF + 칸
@@ -32,7 +32,7 @@ constexpr int OFF_HREACH = OFF_AUT + 2 * NF;     // 이동·드리블로 닿는 
 constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
 constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 골대: rel·NF + 골대 두 칸
 constexpr int SPARSE = OFF_HSHOT + 2 * NF;
-static_assert(NF == 60 && NPL == 29 && SPARSE == 4126, "입력 칸 수 (판 19 · 12-05 ⑭ 엔진 삭제 — 직업 11 · 엔진 값 칸 없앰) — tools/az/train.py CF_MODE=card 와 같게");
+static_assert(NF == 60 && NPL == 29 && SPARSE == 4250, "입력 칸 수 (판 20 · 12-07 엔진 다시 — 직업 12) — tools/az/train.py CF_MODE=card 와 같게");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 256;   // 판 15 — 힌트 평면으로 160 → 256 (넘치면 거울이 어긋남 · 시험이 최대를 본다)
 
@@ -56,7 +56,7 @@ constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태�
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;      // 자기 골대로 들어감: me
 constexpr int NA = OFF_GKIN + PER_TEAM;
-static_assert(NREL == 112 && NA == 1704, "수 칸 수 (판 14 — 12-05 작은 판 4대4) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+static_assert(NREL == 112 && NA == 1733, "수 칸 수 (판 14 — 12-05 작은 판 4대4) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------

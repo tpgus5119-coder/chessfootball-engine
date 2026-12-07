@@ -13,7 +13,7 @@ namespace card {
 std::vector<Event> *g_events = nullptr;
 const std::vector<V2> *g_path = nullptr;
 
-static const int DRAFT_POOL[CARD_POOL_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER };   // 칸 번호 = 망 입력 자리 (12-04 킥 합침 — 마에스트로·매지션 뺌)
+static const int DRAFT_POOL[CARD_POOL_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER, ENGINE };   // 칸 번호 = 망 입력 자리 (12-04 킥 합침 — 마에스트로·매지션 뺌)
 
 int pool_slot(int position) {
 	for (int k = 0; k < CARD_POOL_N; k++)
@@ -41,7 +41,7 @@ int family_of(int pos) {
 		case CANNON: case STRIKER: case TOWER: return ST_KICK;   // 계열 (12-05 ⑭): 킥 = 캐논·포처·타워
 		case SPRINTER: case TRICKSTER: case TITAN: return ST_DRIBBLE;   // 무브 = 스프린터·트릭스터·타이탄
 		case HUNTER: case WALL: case MARKER: return ST_DEF;   // 디펜스 = 헌터·월·마커
-		case MULTI: case BOOSTER: return ST_STAM;   // 체력 = 멀티·부스터
+		case MULTI: case BOOSTER: case ENGINE: return ST_STAM;   // 체력 = 멀티·부스터·엔진 (12-07)
 		default: return -1;
 	}
 }
@@ -119,7 +119,9 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 }
 
 // 체력 쓰기 — 행동·태세마다 1 (부스터 곁 −1) · 쓴 선수는 그 차례 끝에 회복 없음
-static bool spent_out(const Player &p) { return MATCH_STAMINA && stam(p) < 1; }   // 체력 0 = 행동 불가 (경기 안 체력이 켜졌을 때만)
+static bool spent_out(const Player &p) { return MATCH_STAMINA && stam(p) < 1; }
+// 엔진 (12-07 사용자 「늘 체력 2 소모 · 액션 포인트 0 소모 · 체력이 2보다 적으면 행동 못 함 · 부스터 예외 없음」): 모든 행동 = 체력 2(부스터 곁 1) · 포인트 안 씀
+static bool cant_act(const Player &p) { return MATCH_STAMINA && stam(p) < (p.position == ENGINE ? 2 : 1); }   // 체력 0 = 행동 불가 (경기 안 체력이 켜졌을 때만)
 
 // 부스터: 행동을 시작할 때 곁(4방향)에 우리 부스터가 있으면 그 행동 체력 −1 — 공·태세와 상관없이 늘 켜짐
 static bool boosted(const State &s, const Player &p) {
@@ -480,7 +482,7 @@ void end_turn(State &s) {
 static bool any_action(const State &s) {
 	const bool ko = kickoff_turn(s);
 	for (const Player &p : s.players) {
-		if (p.team != s.turn_team || !p.placed() || ko || spent_out(p))
+		if (p.team != s.turn_team || !p.placed() || ko || cant_act(p))
 			continue;
 		for (const V2 &d : DIRS) {
 			const V2 t = p.pos + d;
@@ -1039,7 +1041,7 @@ static bool tackle_if_adjacent(State &s, int uid) {   // 곁에 상대 공 임�
 static bool keeper_locked(const State &s, const Player &p) { return s.keeper == p.team && s.ball_owner >= 0; }
 
 static bool can_act(const State &s, const Player &p) {
-	if (!(s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= 1 && !spent_out(p) && !(keeper_locked(s, p) && p.uid != s.ball_owner)))
+	if (!(s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= 1 && !cant_act(p) && !(keeper_locked(s, p) && p.uid != s.ball_owner)))
 		return false;   // 한 선수가 여러 번 행동해도 된다 · 체력 0 = 행동 불가
 	return true;
 }
@@ -1055,7 +1057,10 @@ static void pay_point(State &s, int uid, bool keep = false) {
 	g_multi = p.position == MULTI && p.fat <= 0 ? uid : -1;   // 멀티 판정 = 체력 쓰기 전
 	if (s.keeper == p.team)
 		s.keeper = -1;   // 공을 쥔 골대 칸 선수(그 팀에서 혼자 행동할 수 있음)가 행동 = 공을 손에서 뗌 (킥·드리블 — 12-05 ⑤)
-	s.pts -= 1, tire(s, uid);
+	if (p.position == ENGINE)
+		tire(s, uid, 2);   // 엔진 = 체력 2 · 포인트 없음
+	else
+		s.pts -= 1, tire(s, uid);
 	if (!keep)
 		release(p);
 }

@@ -1057,8 +1057,8 @@ static inline unsigned long long xs(unsigned long long &r) {
 void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
 	// 커리어와 같은 꼴: 직업 12 · 성장 5단계(grow_steps) · 선수단 5명(core/career.gd SQUAD) 중 선발 4명 무작위 (12-05 — 키퍼 지정 없음)
-	constexpr int JOBS_N = 11;
-	static const int POOL[JOBS_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER };
+	constexpr int JOBS_N = 12;
+	static const int POOL[JOBS_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER, ENGINE };
 	constexpr int SQ = PER_TEAM + 1;
 	int pos[SQ], bonus[SQ][GROW_K] = {};
 	int used = 0;
