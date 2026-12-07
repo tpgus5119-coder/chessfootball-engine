@@ -1172,7 +1172,84 @@ void place_forms(State &s, const Form f[2]) {
 	}
 }
 
-void random_prematch(State &s, unsigned long long r) {
+// 대형 한 벌의 킥오프 가치 (team 기준) — both = 동전 두 경우 평균 (게임: 배치 때 선공을 모름) · 아니면 tmpl 의 동전 그대로 (자가학습)
+static float form_value(const State &tmpl, int team, const Form &fm, const Form &opp_form, bool both, const Net &net, int &evals) {
+	float v = 0.0f;
+	int k = 0;
+	for (int first = 0; first < 2; first++) {
+		if (!both && first != tmpl.first_team)
+			continue;
+		State s = tmpl;
+		if (both) {
+			s.first_team = s.opener = s.turn_team = first;
+			s.role[first] = R_DEF;
+			s.role[opponent(first)] = R_ATK;
+		}
+		Form f2[2];
+		f2[team] = fm, f2[opponent(team)] = opp_form;
+		place_forms(s, f2);
+		if (s.phase != PLAY)
+			continue;
+		v += state_value(s, team, &net);
+		k++, evals++;
+	}
+	return k ? v / float(k) : -2.0f;
+}
+
+// **배치를 망이 찾는다** (12-07 사용자 「대형과 어디에 누구를, 누구끼리 가까이」): 후보 대형(forms + 무작위 sampled) × 네 선수 자리 바꿈 24 가지 →
+// 가장 좋은 것에서 한 명씩 다른 칸으로 옮겨 보는 언덕 오르기(sweeps 바퀴 · 나아지지 않으면 멈춤). 값 = 킥오프 국면 가치 머리
+Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms0, int sampled, int sweeps, bool both,
+		unsigned long long seed, const Net &net, float *v_out, int *evals_out) {
+	std::vector<Form> forms = forms0;
+	unsigned long long r = seed ? seed : 0x9E3779B97F4A7C15ull;
+	for (int i = 0; i < sampled; i++)
+		forms.push_back(random_form(r));
+	if (forms.empty())
+		forms.push_back(CAREER_FORMS[0]);
+	Form best = forms[0];
+	float bv = -3.0f;
+	int evals = 0;
+	for (const Form &fm : forms) {
+		int ix[PER_TEAM];
+		for (int i = 0; i < PER_TEAM; i++)
+			ix[i] = i;
+		do {
+			Form c;
+			for (int i = 0; i < PER_TEAM; i++)
+				c.t[i] = fm.t[ix[i]];
+			const float v = form_value(tmpl, team, c, opp_form, both, net, evals);
+			if (v > bv)
+				bv = v, best = c;
+		} while (std::next_permutation(ix, ix + PER_TEAM));
+	}
+	for (int sw = 0; sw < sweeps; sw++) {
+		bool moved = false;
+		for (int i = 0; i < PER_TEAM; i++)
+			for (int x = 0; x < W / 2; x++)
+				for (int y = 0; y < H; y++) {
+					const V2 t{ x, y };
+					bool bad = !form_tile_ok(t);
+					for (int j = 0; j < PER_TEAM; j++)
+						bad = bad || best.t[j] == t;
+					if (bad)
+						continue;
+					Form c = best;
+					c.t[i] = t;
+					const float v = form_value(tmpl, team, c, opp_form, both, net, evals);
+					if (v > bv)
+						bv = v, best = c, moved = true;
+				}
+		if (!moved)
+			break;
+	}
+	if (v_out)
+		*v_out = bv;
+	if (evals_out)
+		*evals_out += evals;
+	return best;
+}
+
+void random_prematch(State &s, unsigned long long r, const Net *net) {
 	if (xs(r) % 4 != 0)   // 75 % 무작위 선수단 · 25 % 드래프트 판 (직업도 배치 수로 고름 — 무작위)
 		for (int t = 0; t < 2; t++)
 			random_lineup(s, t, xs(r));
@@ -1188,6 +1265,16 @@ void random_prematch(State &s, unsigned long long r) {
 		}
 		return;
 	}
+	if (net && net->loaded()) {   // 팀마다 40 % 는 망이 찾은 배치 (12-07 — 게임이 실제로 쓰는 배치에서 판을 두어 가치가 스스로 바로잡힌다). 먼저 고른 팀 = 상대의 원래 대형을 보고 · 나중 팀 = 먼저 팀이 고른 것을 보고
+		const int t0 = int(xs(r) % 2);
+		for (int k = 0; k < 2; k++) {
+			const int t = k ? opponent(t0) : t0;
+			if (xs(r) % 5 >= 2)
+				continue;
+			const std::vector<Form> cand(CAREER_FORMS, CAREER_FORMS + 3);
+			f[t] = search_form(s, t, f[opponent(t)], cand, 3, 2, false, xs(r), *net, nullptr, nullptr);
+		}
+	}
 	place_forms(s, f);
 }
 
@@ -1197,52 +1284,26 @@ LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], co
 	n = std::max(0, std::min(n, PER_TEAM + 1));
 	if (n < PER_TEAM)
 		return best;
-	std::vector<Form> forms = forms0;
-	unsigned long long r = seed ? seed : 0x9E3779B97F4A7C15ull;
-	for (int i = 0; i < sampled; i++)
-		forms.push_back(random_form(r));
-	if (forms.empty())
-		forms.push_back(CAREER_FORMS[0]);
-	const int opp = opponent(team);
 	for (int skip = n == PER_TEAM ? -1 : 0; skip < (n == PER_TEAM ? 0 : n); skip++) {   // 쉬는 한 명 (5명이면)
 		int st[PER_TEAM], m = 0;
 		for (int i = 0; i < n; i++)
 			if (i != skip)
 				st[m++] = i;
-		for (int lead = 0; lead < PER_TEAM; lead++) {   // 대형 첫 칸(기본 대형 = 골대)에 설 선수 — 나머지는 선수단 순
-			int ord[PER_TEAM], p5[PER_TEAM], b5[PER_TEAM][GROW_K], s5[PER_TEAM];
-			ord[0] = st[lead];
-			for (int i = 0, k = 1; i < PER_TEAM; i++)
-				if (i != lead)
-					ord[k++] = st[i];
-			for (int i = 0; i < PER_TEAM; i++) {
-				p5[i] = pos[ord[i]];
-				std::memcpy(b5[i], bonus[ord[i]], sizeof(b5[i]));
-				s5[i] = stam ? stam[ord[i]] : 99;
-			}
-			for (const Form &fm : forms) {
-				float v = 0.0f;
-				for (int first = 0; first < 2; first++) {   // 동전 두 경우 평균
-					State s = tmpl;
-					set_lineup(s, team, p5, b5);
-					set_stamina(s, team, s5);
-					s.first_team = s.opener = s.turn_team = first;
-					s.role[first] = R_DEF;
-					s.role[opponent(first)] = R_ATK;
-					Form f2[2];
-					f2[team] = fm, f2[opp] = opp_form;
-					place_forms(s, f2);
-					if (s.phase != PLAY)
-						continue;
-					v += state_value(s, team, &net) * 0.5f;
-					best.evals++;
-				}
-				if (v > best.v) {
-					best.v = v;
-					std::memcpy(best.starters, ord, sizeof(ord));
-					best.form = fm;
-				}
-			}
+		int p5[PER_TEAM], b5[PER_TEAM][GROW_K], s5[PER_TEAM];
+		for (int i = 0; i < PER_TEAM; i++) {
+			p5[i] = pos[st[i]];
+			std::memcpy(b5[i], bonus[st[i]], sizeof(b5[i]));
+			s5[i] = stam ? stam[st[i]] : 99;
+		}
+		State s = tmpl;
+		set_lineup(s, team, p5, b5);
+		set_stamina(s, team, s5);
+		float v = -2.0f;
+		const Form fm = search_form(s, team, opp_form, forms0, sampled, 6, true, seed, net, &v, &best.evals);   // 대형 × 자리 바꿈 × 언덕 오르기
+		if (v > best.v) {
+			best.v = v;
+			std::memcpy(best.starters, st, sizeof(st));
+			best.form = fm;
 		}
 	}
 	return best;

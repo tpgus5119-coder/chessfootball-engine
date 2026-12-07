@@ -153,17 +153,22 @@ extern const Form CAREER_FORMS[3];   // core/career.gd DEFAULT_FORM · FORM_PRES
 Form random_form(unsigned long long &r);   // 자기 진영 박스 밖 서로 다른 네 칸
 void place_forms(State &s, const Form f[2]);   // 배치 단계를 두 팀 대형으로 끝낸다
 // 경기 전 무작위 (자가학습·아레나): 75 % 무작위 선수단(4명) · 대형 = 75 % 무작위 · 25 % 커리어 셋 중 하나
-void random_prematch(State &s, unsigned long long r);
+// net 을 주면 (자가학습) 팀마다 40 % 는 그 망이 찾은 배치 (search_form — 12-07)
+void random_prematch(State &s, unsigned long long r, const Net *net = nullptr);
 
 // ---------- 경기 전 결정 (망 가치 머리) ----------
-// tmpl = new_match + 상대 set_lineup(+ 체력) 까지 한 판 (배치 전). 선수단 n(≤ 5)명에서 선발 4 × 대형(forms + 무작위 sampled 개)을
-// 킥오프 국면 가치(동전 두 경우 평균)로 잰다. stam = 선수단 체력 (nullptr = 가득) · opp_form = 상대 대형
+// tmpl = new_match + 상대 set_lineup(+ 체력) 까지 한 판 (배치 전). 선수단 n(≤ 5)명에서 선발 4 × 배치(search_form)를
+// 킥오프 국면 가치(동전 두 경우 평균)로 잰다. 선발 순서는 선수단 순 그대로 — 누가 어느 칸인지는 form 이 담는다. stam = 선수단 체력 (nullptr = 가득) · opp_form = 상대 대형
 struct LineupPick {
 	int starters[PER_TEAM] = {};   // 선수단 번호 4 (set_lineup 순서 = 대형 순서)
 	Form form{};
 	float v = -2.0f;
 	int evals = 0;
 };
+// 배치 탐색 (12-07): tmpl = 두 팀 선수단이 정해진 배치 전 판. 후보 대형(forms + 무작위 sampled) × 자리 바꿈 24 → 한 명씩 옮기는 언덕 오르기 sweeps 바퀴.
+// both = 동전 두 경우 평균. 돌려준 대형의 칸 i = team 의 i 번째 선수 자리 (공격 +x 좌표)
+Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms, int sampled, int sweeps, bool both,
+		unsigned long long seed, const Net &net, float *v_out, int *evals_out);
 LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_K], const int *stam, const Form &opp_form,
 		const std::vector<Form> &forms, int sampled, unsigned long long seed, const Net &net);
 
