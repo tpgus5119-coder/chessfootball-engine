@@ -422,6 +422,9 @@ void CardNative::ai_style(int team, float poss, float ctr, float press, float ho
 void CardNative::ai_tactic(int team, int tac) {   // 전술 대본 (card_tactic.cpp): tac 0 게겐 · 1 티키 · 2 카테 · −1 끔 — 덤(ai_style)과 같은 팀에 건다
 	style_team = team;
 	style.tac = tac >= 0 && tac < ck::az::TAC_N ? tac : -1;
+	ck::az::g_team_tac[0] = ck::az::g_team_tac[1] = -1;   // 망 입력의 전술 칸 (12-07 전술 자가학습) — 전술 팀만
+	if (team == 0 || team == 1)
+		ck::az::g_team_tac[team] = style.tac;
 	style.eps = style.tac >= 0 ? ck::az::tac_eps(style.tac) : 0.0f;
 }
 

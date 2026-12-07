@@ -34,8 +34,9 @@ enum { PASS, FWD, WIDE, LEN, RUN, RWIDE, RDIST, REST, PRESS, TACKLE, LINE, MARK,
 // 실측 후보 막대 (12-07 사용자 「실제 축구에서 가져올 수 있는 대로 · 없는 것도 넣어서 다 재라」) — 기본값은 덤 없음(지금 게임과 같다). 재서 남길 것만 남긴다
 //   0 드리블 길이(−1 = 막대 4 와 같이 · 0 1칸 ~ 10 5칸)  1 앞뒤 간격(0 촘촘 · 10 벌림)  2 수비 폭(0 가운데로 좁힘 · 10 측면까지)  3 슛 거리(0 가까이서만 · 10 멀리서도)
 //   4 안전 ↔ 모험(0 상대 없는 데로 · 10 상대 곁으로도)  5 역압박 인원(막 뺏겼을 때 더 달려드는 0·1·2명)  6 역습(0 뺏어도 천천히 · 10 곧장 길게 — 5 = 지금)
-float XS[TAC_N][X_N] = { { -1, 5, 5, 5, 5, 1, 5, 5 }, { -1, 5, 5, 5, 5, 1, 5, 5 }, { -1, 5, 5, 5, 5, 1, 5, 5 } };
-enum { X_DLEN, X_GAP, X_DWIDE, X_SHOT, X_RISK, X_CPRESS, X_CTR, X_DGAP };
+float XS[TAC_N][X_N] = { { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 5, 5, 5, 1, 5, 5, 1, 1 } };   // 카테나치오 = 앞에 한 명 남김 · 마크는 제 자리 안에서만 (12-07 실측 — 깊이 3.4 → 3.1 · 긴 패스 2배)
+enum { X_DLEN, X_GAP, X_DWIDE, X_SHOT, X_RISK, X_CPRESS, X_CTR, X_DGAP, X_OUT, X_MZONE };   // 8 앞에 남는 인원(0·1 — 가장 앞 선수가 수비 때도 깊이 5~7 에 남고, 뺏으면 그에게 길게) · 9 마크는 제 자리 안에서만(1)
+constexpr int DANGER_D = 3;   // 위험 지대 = 우리 골대 앞 깊이 3 안 (슛 평균 거리 2칸 + 한 걸음)
 constexpr float EPS = 0.06f;   // 허용 폭 (유저 막대 아님)
 
 // ---------- 직업 역할 (문서 5절 — 자리 깊이 · 임무) ----------
@@ -221,6 +222,8 @@ float holder(const State &s, const Sit &x, const float *S, int tac, const Player
 				b += 1.5f;   // 뺏은 뒤 첫 공은 연결 직업에게 (역할표)
 			if ((x.counter || x.first_pass) && (rr.f & (R_RUN | R_OUTLET)) && gain > 0)
 				b += (me.f & R_LINK) ? 2.0f : 1.5f;   // 역습·뺏은 뒤 첫 공 = 앞의 침투 선수에게 · 연결이 차면 더 (12-07 — 옛 식은 연결이 찰 때만이라, 연결 직업이 없던 표에서는 한 번도 안 걸렸다)
+			if (X[X_OUT] >= 1 && gain >= 3 && rank_of(x.deep, x.nn, r) == x.nn - 1)
+				b += x.first_pass || x.counter ? 3.0f : 1.0f;   // 앞에 남은 선수에게 길게 (뺏은 직후·역습이면 더)
 			if ((rr.f & R_FIN) && depth(x.team, a.dest) >= 6)
 				b += 0.8f;   // 슛 자리의 마무리 선수에게
 		}
@@ -280,14 +283,21 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	const int closer = manhattan(p.pos, x.ball) - manhattan(a.dest, x.ball);
 	const int rk = rank_of(x.near, x.nn, p.uid);
 	// 9 달려드는 인원 = 0·1·2명 (막 뺏긴 차례엔 +1 — 역압박) · 10 태클 세기
-	const int n = int(S[PRESS]) + (x.lost_now && S[PRESS] >= 1 ? int(XS[tac][X_CPRESS]) : 0);   // 0·1·2명
+	const bool danger = x.ball_d <= DANGER_D;   // 위험 = 상대 공이 우리 골대 앞 — 어느 전술이든 가까운 둘이 막으러 간다 (12-07 사용자 「만사를 제쳐두고 수비하러」)
+	const int n = std::max(danger ? 2 : 0, int(S[PRESS]) + (x.lost_now && S[PRESS] >= 1 ? int(XS[tac][X_CPRESS]) : 0));   // 0·1·2명
+	const bool out = XS[tac][X_OUT] >= 1 && x.nn >= 3 && rank_of(x.deep, x.nn, p.uid) == x.nn - 1 && !is_goal_of(x.team, p.pos);   // 가장 앞 선수 = 앞에 남는다
+	if (out) {
+		if (a.t == A_MOVE)
+			return 0.4f * float(zone_gap(depth(x.team, p.pos), 5, 7) - zone_gap(dd, 5, 7)) + (foes_next(s, x.team, a.dest) == 0 ? 0.2f : 0.0f);
+		return 0.0f;
+	}
 	const bool presser = !(me.f & R_OUTLET) && !(has_arch(p) && (me.f & R_REST)) && (rk < n || ((me.f & R_PRESS1) && S[PRESS] >= 1 && manhattan(p.pos, x.ball) <= 3));
 	if (presser) {
-		const float tk = std::max(2.0f, S[TACKLE]);   // 하 = 따라만 감 (그래도 달려드는 선수는 공 쪽으로)
+		const float tk = std::max(danger ? 8.0f : 2.0f, S[TACKLE]);   // 하 = 따라만 감 (그래도 달려드는 선수는 공 쪽으로)
 		if (a.t == A_MOVE)
 			return 0.25f * tk * std::max(-2, std::min(3, closer));
 		if (a.t == A_STANCE)   // 태세 = 이어서 다가가 태클 (+1) · 14 세기
-			return manhattan(p.pos, x.ball) <= 3 ? 0.3f * S[TACKLE] + 0.5f + (S[STRONG] - 5) * 0.3f : 0.0f;
+			return manhattan(p.pos, x.ball) <= 3 ? 0.3f * tk + 0.5f + (S[STRONG] - 5) * 0.3f : 0.0f;
 		return 0.0f;
 	}
 	// 자리 지키는 선수: 11 라인 + 역할 자리 · 12 마크(사람이면 위험한 상대 곁, 지역이면 자리)
@@ -296,7 +306,7 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	if (a.t == A_MOVE) {
 		float b = 0.25f * float(zone_gap(depth(x.team, p.pos), lo, hi) - zone_gap(dd, lo, hi));   // 11 라인 — 12-07: 마크 막대와 떼어 늘 같은 무게 (옛 (10 − 마크) × 0.04 는 사람 마크 팀에서 0 에 가까워 카테가 내려앉지 않았다 — 실측 수비 깊이 3.3 = 전술 없음)
 		const int k = rank_of(x.deep, x.nn, p.uid);   // 사람 마크: 우리 골대에 가까운 순서대로 위험한 상대에게 하나씩
-		if (k < x.nf) {
+		if (k < x.nf && !(XS[tac][X_MZONE] >= 1 && dd > hi + 1)) {
 			const V2 f = s.players[x.foe[k]].pos;
 			b += ((me.f & R_MARK) ? std::max(S[MARK], 9.0f) : S[MARK]) * 0.06f * float(manhattan(p.pos, f) - manhattan(a.dest, f));
 		}

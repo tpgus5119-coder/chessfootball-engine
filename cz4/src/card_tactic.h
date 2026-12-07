@@ -14,7 +14,7 @@ constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테�
 constexpr int SL_N = 15;    // 막대 수 (문서 번호 1~15 = 칸 0~14 — 역할별 13 + 「강하게」 + 15 골대 지킴(12-05))
 float tac_slider(int tac, int i);              // 0~10 (7 = 1~3칸 · 8·9 = 0~2명)
 void set_tac_slider(int tac, int i, float v);  // 화면·측정이 고친다 (기본값 = 문서 3절)
-constexpr int X_N = 8;      // 실측 후보 막대 (드리블 길이 · 공 있을 때 앞뒤 간격 · 수비 폭 · 슛 거리 · 안전↔모험 · 역압박 인원 · 역습 · 공 없을 때 앞뒤 간격) — 기본값 = 덤 없음
+constexpr int X_N = 10;      // 실측 후보 막대 (드리블 길이 · 공 있을 때 앞뒤 간격 · 수비 폭 · 슛 거리 · 안전↔모험 · 역압박 인원 · 역습 · 공 없을 때 앞뒤 간격) — 기본값 = 덤 없음
 float tac_extra(int tac, int i);
 void set_tac_extra(int tac, int i, float v);
 float tac_eps(int tac);

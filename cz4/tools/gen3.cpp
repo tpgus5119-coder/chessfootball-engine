@@ -8,6 +8,7 @@
 //   학습 방법: 위아래 거울은 학습기가 한다(국면마다 정확한지 표시 — game 맨 위 비트) · 표본 무게 = 정책 놀람(풀탐색만) · 판 중간 시작 CF_BRANCH(기본 0.15) · 앞 12수 정책 표본 · 가치 목표 λ 0.7 · 보조 목표(공 얻음·잃음·골)
 //   stderr 끝 줄 #gen3 …
 #include "../src/card_az.h"
+#include "../src/card_tactic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -142,6 +143,11 @@ int main(int argc, char **argv) {
 		league_frac = atof(argv[9]);
 	}
 	const double branch_frac = envf("CF_BRANCH", 0.15);   // CF_KO 는 옛것 (토너먼트·연장 없음 — 12-05 ⑨ 최종)
+	// 전술 자가학습 (12-07 사용자 「각 전술로 자가학습 — 지금 망을 바탕으로」): 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic — 직업 역할표 끔)대로 둔다.
+	//   망 입력 전술 칸(g_team_tac) 켬 · 허용 폭 CF_TAC_EPS · 정책 목표 = 개선 정책과 실제 둔 수를 CF_TAC_PI 로 섞음 · 리그 상대(옛 단)는 전술 없음. 대본이 링크 안 됐으면 꺼짐
+	const double tac_frac = az::g_tac_score ? envf("CF_TAC", 0.3) : 0.0, tac_eps = envf("CF_TAC_EPS", 0.15), tac_pi = envf("CF_TAC_PI", 0.5);
+	az::set_job_roles(false);
+	long long tac_games[3] = {}, tac_win[3] = {}, tac_loss[3] = {};
 	constexpr double LAMBDA = 0.7, MISS_V = 1.0;   // 가치 목표 λ · 「가치가 크게 틀림」 문턱
 	std::vector<az::Rec> fout;
 	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {};
@@ -153,6 +159,12 @@ int main(int argc, char **argv) {
 		Rng rng(seed * 1000003ull + g);
 		const bool vs_league = league_frac > 0.0 && rng.unit() < league_frac;
 		const int learner = rng.next() % 2 ? AWAY : HOME;
+		Rng rt(seed * 7368787ull + g * 31ull + 5);
+		int tac[2] = { -1, -1 };
+		for (int t = 0; t < 2; t++)
+			if (rt.unit() < tac_frac && !(vs_league && t != learner))
+				tac[t] = int(rt.next() % 3);
+		az::g_team_tac[0] = tac[0], az::g_team_tac[1] = tac[1];
 		int bsrc = -1;
 		if (branch_frac > 0.0 && rb.unit() < branch_frac) {
 			int cand[3], nc = 0;
@@ -183,12 +195,18 @@ int main(int argc, char **argv) {
 			const bool mine = !vs_league || s.turn_team == learner;
 			az::Params p;
 			p.sims = sims, p.seed = rng.next(), p.dirichlet_eps = mine ? 0.25 : 0.0, p.top_m = 16;
+			const int mt = tac[s.turn_team];
+			if (mt >= 0 && s.phase == cf::PLAY)
+				p.style_team = s.turn_team, p.style.tac = mt, p.style.eps = float(tac_eps);
 			az::Result r = az::search(s, mine ? fnet : fonet, p);
 			if (!r.found) {
 				end_turn(s);
 				continue;
 			}
 			Action a = r.action;
+			if (mt >= 0 && s.phase == cf::PLAY && tac_pi > 0.0)   // 전술 팀의 정책 목표 = 개선 정책 × (1 − tac_pi) + 대본이 고른 수 × tac_pi
+				for (size_t i = 0; i < r.acts.size(); i++)
+					r.policy[i] = float(r.policy[i] * (1.0 - tac_pi) + (r.acts[i].t == a.t && r.acts[i].uid == a.uid && r.acts[i].dest == a.dest ? tac_pi : 0.0));
 			if (ply < 12) {
 				double u = rng.unit();
 				for (size_t i = 0; i < r.acts.size(); i++)
@@ -242,6 +260,9 @@ int main(int argc, char **argv) {
 				keep(s, 2);
 		}
 		const int win = s.phase == GAME_OVER ? s.winner : -1;   // 상한에 걸려 안 끝난 판은 비김
+		for (int k = 0; k < 2; k++)
+			if (tac[k] >= 0 && tac[1 - k] < 0 && !vs_league)   // 전술 팀 대 전술 없는 팀 (같은 망) 성적
+				tac_games[tac[k]]++, tac_win[tac[k]] += win == k, tac_loss[tac[k]] += win == 1 - k;
 		capped += s.turn_count >= TURN_CAP;   // 차례 상한으로 끝난 판
 		(win == HOME ? home : win == AWAY ? away : draws)++;
 		if (vs_league)
@@ -264,7 +285,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld\n",
-			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2]);
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld\n",
+			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2],
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2]);
 	return 0;
 }

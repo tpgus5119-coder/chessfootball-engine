@@ -148,7 +148,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[0] = s.phase == PLACEMENT;
 	d[1] = s.phase == PLAY;
 	d[2] = float(s.hold) / 5.0f;
-	d[3] = 0.0f;   // 빈 칸 (옛 남은 차례 비율 — 차례 제한 없음 · 12-05 ⑨ 최종)
+	d[3] = g_team_tac[team] == 0;   // 우리 팀 전술 = 게겐프레싱 (12-07 — 옛 빈 칸 · d[20] 티키타카 · d[21] 카테나치오)
 	d[4] = float(s.goals[team]) / 2.0f;
 	d[5] = float(s.goals[opp]) / 2.0f;
 	d[6] = float(s.pts) / float(POINTS_PER_TURN);
@@ -165,8 +165,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[17] = float(s.gdmg[opp]) / 5.0f;
 	d[18] = s.keeper == team;   // 골대 칸 선수가 막아 공을 쥔 팀 — 우리 · 상대
 	d[19] = s.keeper == opp;
-	d[20] = 0.0f;   // 빈 칸 (옛 연장 중 · 토너먼트 — 12-05 ⑨ 최종 없앰)
-	d[21] = 0.0f;
+	d[20] = g_team_tac[team] == 1;
+	d[21] = g_team_tac[team] == 2;
 	d[22] = s.goalie(team) >= 0;   // 골대 칸에 선수가 있다 (비면 닿는 슛 = 골) — 우리 · 상대
 	d[23] = s.goalie(opp) >= 0;
 	d[24] = 0.0f;   // 빈 칸 (옛 키퍼 롱킥 힘 — 기보 크기 그대로 두려고 남김)
@@ -668,6 +668,7 @@ static void evaluate(const Net &net, const State &s, const std::vector<Action> &
 	}
 }
 
+int g_team_tac[2] = { -1, -1 };
 float (*g_tac_score)(const State &s, const Action &a, const Style &st) = nullptr;
 float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st) = nullptr;
 

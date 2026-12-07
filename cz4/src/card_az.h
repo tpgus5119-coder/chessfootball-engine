@@ -105,6 +105,7 @@ struct Style {
 	float eps = 0.0f;  // 허용 폭: 뿌리에서 탐색 값이 최선 − eps 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
 	bool on() const { return poss != 0.0f || ctr != 0.0f || press != 0.0f || hold != 0.0f || tac >= 0; }
 };
+extern int g_team_tac[2];   // 팀마다 지금 두는 전술 (−1 없음 · 0 게겐 · 1 티키 · 2 카테) — 망 입력 d[3]·d[20]·d[21] (12-07 전술 자가학습: 망이 전술별로 두는 법·값을 따로 배운다 · 경기·기보 도구가 판마다 채움)
 extern float (*g_tac_score)(const State &s, const Action &a, const Style &st);   // card_tactic.cpp 가 채운다 (없으면 대본 없음 — 자가학습 gen3 은 링크하지 않음)
 // 시작 대형이 그 전술에 맞는 정도 (card_tactic.cpp — 없으면 대본 없음). f 의 칸 i = team 의 i 번째 선수 자리(공격 +x 좌표)
 extern float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st);

@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: build
-        run: c++ -O3 -std=c++17 -march=native -ffp-contract=off cz4/tools/gen3.cpp cz4/src/card.cpp cz4/src/card_az.cpp -o gen3
+        run: c++ -O3 -std=c++17 -march=native -ffp-contract=off cz4/tools/gen3.cpp cz4/src/card.cpp cz4/src/card_az.cpp cz4/src/card_tactic.cpp -o gen3
       - name: champion
         env:
           GH_TOKEN: ${{ github.token }}
