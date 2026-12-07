@@ -669,6 +669,7 @@ static void evaluate(const Net &net, const State &s, const std::vector<Action> &
 }
 
 float (*g_tac_score)(const State &s, const Action &a, const Style &st) = nullptr;
+float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st) = nullptr;
 
 // ---------- 팀 성격 덤 ----------
 // 크기는 logit 단위 — 망 정책의 수 사이 logit 차가 보통 몇 단위라 덤 1 안팎은 「비슷한 수 중에서 고르는 버릇」 정도다 (값과 측정: ui/card_match.gd STYLE_W 설명)
@@ -1199,7 +1200,7 @@ static float form_value(const State &tmpl, int team, const Form &fm, const Form 
 // **배치를 망이 찾는다** (12-07 사용자 「대형과 어디에 누구를, 누구끼리 가까이」): 후보 대형(forms + 무작위 sampled) × 네 선수 자리 바꿈 24 가지 →
 // 가장 좋은 것에서 한 명씩 다른 칸으로 옮겨 보는 언덕 오르기(sweeps 바퀴 · 나아지지 않으면 멈춤). 값 = 킥오프 국면 가치 머리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms0, int sampled, int sweeps, bool both,
-		unsigned long long seed, const Net &net, float *v_out, int *evals_out) {
+		unsigned long long seed, const Net &net, float *v_out, int *evals_out, const Style *st) {
 	std::vector<Form> forms = forms0;
 	unsigned long long r = seed ? seed : 0x9E3779B97F4A7C15ull;
 	for (int i = 0; i < sampled; i++)
@@ -1242,6 +1243,42 @@ Form search_form(const State &tmpl, int team, const Form &opp_form, const std::v
 		if (!moved)
 			break;
 	}
+	if (st && st->tac >= 0 && g_tac_form) {   // 전술 대형: 값이 최선 − eps 안에서 대형 점수가 오르는 쪽으로 한 명씩 옮기거나 둘을 맞바꾼다
+		const float floor_v = bv - st->eps;
+		float bf = g_tac_form(tmpl, team, best.t, *st);
+		for (int sw = 0; sw < std::max(sweeps, 4); sw++) {
+			bool moved = false;
+			auto consider = [&](const Form &c) {
+				const float fc = g_tac_form(tmpl, team, c.t, *st);
+				if (fc <= bf + 1e-6f)
+					return;
+				const float v = form_value(tmpl, team, c, opp_form, both, net, evals);
+				if (v >= floor_v)
+					bf = fc, bv = v, best = c, moved = true;
+			};
+			for (int i = 0; i < PER_TEAM; i++) {
+				for (int x = 0; x < W / 2; x++)
+					for (int y = 0; y < H; y++) {
+						const V2 t{ x, y };
+						bool bad = !form_tile_ok(t);
+						for (int j = 0; j < PER_TEAM; j++)
+							bad = bad || best.t[j] == t;
+						if (bad)
+							continue;
+						Form c = best;
+						c.t[i] = t;
+						consider(c);
+					}
+				for (int j = i + 1; j < PER_TEAM; j++) {
+					Form c = best;
+					std::swap(c.t[i], c.t[j]);
+					consider(c);
+				}
+			}
+			if (!moved)
+				break;
+		}
+	}
 	if (v_out)
 		*v_out = bv;
 	if (evals_out)
@@ -1279,7 +1316,7 @@ void random_prematch(State &s, unsigned long long r, const Net *net) {
 }
 
 LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_K], const int *stam, const Form &opp_form,
-		const std::vector<Form> &forms0, int sampled, unsigned long long seed, const Net &net) {
+		const std::vector<Form> &forms0, int sampled, unsigned long long seed, const Net &net, const Style *style) {
 	LineupPick best;
 	n = std::max(0, std::min(n, PER_TEAM + 1));
 	if (n < PER_TEAM)
@@ -1299,7 +1336,7 @@ LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], co
 		set_lineup(s, team, p5, b5);
 		set_stamina(s, team, s5);
 		float v = -2.0f;
-		const Form fm = search_form(s, team, opp_form, forms0, sampled, 6, true, seed, net, &v, &best.evals);   // 대형 × 자리 바꿈 × 언덕 오르기
+		const Form fm = search_form(s, team, opp_form, forms0, sampled, 6, true, seed, net, &v, &best.evals, style);   // 대형 × 자리 바꿈 × 언덕 오르기
 		if (v > best.v) {
 			best.v = v;
 			std::memcpy(best.starters, st, sizeof(st));

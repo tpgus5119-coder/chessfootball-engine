@@ -25,9 +25,9 @@ namespace {
 // 모두          14 「강하게」(0 아낌 · 10 자주 — 포인트 2개를 한 선수에: 공 임자 = 패스·슛·드리블 +1 · 공 없는 선수 = 디펜스 +1, 11-22 밤)
 //               15 골대 지킴(0 골대 칸 비움 · 10 늘 한 명 세움 — 12-05 사용자 · 기본 5 = 덤 없음)
 //                      1  2  3  4  5  6  7  8  9 10 11 12 13 14 15
-float SL[TAC_N][SL_N] = { { 5, 9, 2, 5, 8, 2, 2, 0, 2, 9, 8, 5, 2, 2, 5 },    // 게겐프레싱 — 앞으로·침투·가운데로 · 남는 수비 0 · 둘이 달려들어 세게 · 높은 라인
-                          { 9, 3, 8, 2, 2, 8, 1, 1, 1, 5, 5, 2, 5, 5, 5 },    // 티키타카 — 늘 패스·옆뒤로·측면 벌림·짧게 · 1칸 곁으로 받으러 옴 · 지역
-                          { 2, 6, 5, 8, 5, 5, 3, 2, 0, 2, 1, 8, 8, 8, 5 } };  // 카테나치오 — 드리블 운반·길게 · 3칸 멀리서 받음 · 남는 수비 2 · 내려앉아 제자리 존 · 사람 마크
+float SL[TAC_N][SL_N] = { { 5, 9, 2, 5, 8, 2, 2, 0, 2, 9, 8, 5, 2, 2, 1 },    // 게겐프레싱 — 앞으로·침투·가운데로 · 남는 수비 0 · 둘이 달려들어 세게 · 높은 라인
+                          { 9, 3, 8, 2, 2, 8, 1, 1, 1, 5, 5, 2, 5, 5, 3 },    // 티키타카 — 늘 패스·옆뒤로·측면 벌림·짧게 · 1칸 곁으로 받으러 옴 · 지역
+                          { 2, 6, 5, 8, 5, 5, 3, 2, 0, 2, 1, 8, 8, 8, 9 } };  // 카테나치오 — 드리블 운반·길게 · 3칸 멀리서 받음 · 남는 수비 2 · 내려앉아 제자리 존 · 사람 마크
 constexpr float SL_LO[SL_N] = { 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };    // 막대마다 범위 (7 = 칸 · 8·9 = 명)
 constexpr float SL_HI[SL_N] = { 10, 10, 10, 10, 10, 10, 3, 2, 2, 10, 10, 10, 10, 10, 10 };
 enum { PASS, FWD, WIDE, LEN, RUN, RWIDE, RDIST, REST, PRESS, TACKLE, LINE, MARK, ZONE, STRONG, KEEP };
@@ -248,7 +248,7 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	const int line = int(std::lround(S[LINE] * 0.7f));
 	const int lo = (me.f & R_OUTLET) ? me.d0 : std::max(0, std::min(me.d0, line) + (line - me.d0) / 2), hi = (me.f & R_OUTLET) ? me.d1 : std::max(lo, std::max(me.d1, line) + (line - me.d1) / 2);
 	if (a.t == A_MOVE) {
-		float b = (10.0f - S[MARK]) * 0.04f * float(zone_gap(depth(x.team, p.pos), lo, hi) - zone_gap(dd, lo, hi));
+		float b = 0.25f * float(zone_gap(depth(x.team, p.pos), lo, hi) - zone_gap(dd, lo, hi));   // 11 라인 — 12-07: 마크 막대와 떼어 늘 같은 무게 (옛 (10 − 마크) × 0.04 는 사람 마크 팀에서 0 에 가까워 카테가 내려앉지 않았다 — 실측 수비 깊이 3.3 = 전술 없음)
 		const int k = rank_of(x.deep, x.nn, p.uid);   // 사람 마크: 우리 골대에 가까운 순서대로 위험한 상대에게 하나씩
 		if (k < x.nf) {
 			const V2 f = s.players[x.foe[k]].pos;
@@ -288,8 +288,35 @@ float score(const State &s, const Action &a, const Style &st) {
 	return b + keep_goal(s, S, p, a);
 }
 
+// 시작 대형 점수 (12-07 사용자 「전술마다 어떤 선수가 어디에 — 골키퍼가 없어도 · 다 최전방이어도」): 경기 중 대본과 같은 막대로
+//   11 라인 + 직업 역할 깊이(수비 때 자리 d0~d1 — defend 와 같은 식 · 자기 진영이라 깊이 4 까지) · 15 골대 지킴 · 6 측면(가운데 두 줄 ↔ 바깥 줄) · 8 남는 수비
+float form_score(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st) {
+	if (st.tac < 0 || st.tac >= TAC_N)
+		return 0.0f;
+	const float *S = SL[st.tac];
+	const int line = int(std::lround(S[LINE] * 0.7f)), top = W / 2 - 1;
+	float b = 0.0f;
+	int keep = 0, deepn = 0;
+	for (int i = 0; i < PER_TEAM; i++) {
+		const Player &p = tmpl.players[team * PER_TEAM + i];
+		const Role &me = role_of(st.tac, p);
+		const V2 t = tiles[i];   // 공격 +x 좌표 = 깊이
+		if (t.x == 0 && t.y >= GOAL_Y0 && t.y < GOAL_Y0 + GOAL_N) {
+			keep++;
+			continue;
+		}
+		const int lo = std::min(top, std::max(0, std::min(me.d0, line) + (line - me.d0) / 2)), hi = std::min(top, std::max(lo, std::max(me.d1, line) + (line - me.d1) / 2));
+		b -= float(zone_gap(t.x, lo, hi));
+		b += (t.y <= 1 || t.y >= H - 2) ? (S[RWIDE] - 5) * 0.06f : -(S[RWIDE] - 5) * 0.06f;
+		deepn += t.x <= 1;
+	}
+	b += (S[KEEP] - 5.0f) * 0.3f * (keep ? 1.0f : -1.0f);
+	b -= 0.5f * float(std::max(0, int(S[REST]) - deepn - keep));   // 남는 수비 n명은 뒤에
+	return b;
+}
+
 struct Reg {
-	Reg() { g_tac_score = score; }
+	Reg() { g_tac_score = score, g_tac_form = form_score; }
 } reg;
 
 } // namespace

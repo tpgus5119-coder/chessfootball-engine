@@ -106,6 +106,8 @@ struct Style {
 	bool on() const { return poss != 0.0f || ctr != 0.0f || press != 0.0f || hold != 0.0f || tac >= 0; }
 };
 extern float (*g_tac_score)(const State &s, const Action &a, const Style &st);   // card_tactic.cpp 가 채운다 (없으면 대본 없음 — 자가학습 gen3 은 링크하지 않음)
+// 시작 대형이 그 전술에 맞는 정도 (card_tactic.cpp — 없으면 대본 없음). f 의 칸 i = team 의 i 번째 선수 자리(공격 +x 좌표)
+extern float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st);
 float style_bias(const State &s, const Action &a, const Style &st);   // 그 수의 logit 덤 (s.turn_team 이 두는 수)
 
 struct Params {
@@ -167,10 +169,11 @@ struct LineupPick {
 };
 // 배치 탐색 (12-07): tmpl = 두 팀 선수단이 정해진 배치 전 판. 후보 대형(forms + 무작위 sampled) × 자리 바꿈 24 → 한 명씩 옮기는 언덕 오르기 sweeps 바퀴.
 // both = 동전 두 경우 평균. 돌려준 대형의 칸 i = team 의 i 번째 선수 자리 (공격 +x 좌표)
+// st = 전술 (12-07 「전술마다 시작 대형」): 값이 최선 − st->eps 안인 배치 가운데 그 전술 대형 점수(g_tac_form)가 가장 높은 것 — 경기 중 전술 대본과 같은 원리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms, int sampled, int sweeps, bool both,
-		unsigned long long seed, const Net &net, float *v_out, int *evals_out);
+		unsigned long long seed, const Net &net, float *v_out, int *evals_out, const Style *st = nullptr);
 LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_K], const int *stam, const Form &opp_form,
-		const std::vector<Form> &forms, int sampled, unsigned long long seed, const Net &net);
+		const std::vector<Form> &forms, int sampled, unsigned long long seed, const Net &net, const Style *st = nullptr);
 
 // 길 고르기용 상태 가치 — card::value_path 의 PathValue (ctx = const Net *, 망이 안 읽혔으면 휴리스틱 값). team 에 좋을수록 큼
 float state_value(const State &s, int team, const void *ctx);

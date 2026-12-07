@@ -121,7 +121,7 @@ Dictionary CardNative::choose_lineup(int team, PackedInt32Array positions, Packe
 	std::vector<ck::az::Form> fs;
 	for (int at = 0; at + 2 * cf::PER_TEAM <= forms.size(); at += 2 * cf::PER_TEAM)
 		fs.push_back(form_of(forms, at));
-	const ck::az::LineupPick pk = ck::az::choose_lineup(state, team, n, pos, b, st, form_of(opp_form, 0), fs, std::max(0, sampled), (unsigned long long)(seed) * 2654435761ull + 1, g_card_net);
+	const ck::az::LineupPick pk = ck::az::choose_lineup(state, team, n, pos, b, st, form_of(opp_form, 0), fs, std::max(0, sampled), (unsigned long long)(seed) * 2654435761ull + 1, g_card_net, style_team == team && style.tac >= 0 ? &style : nullptr);   // 전술 팀 = 그 전술 시작 대형 (ai_tactic 을 먼저 부른다)
 	if (pk.evals == 0)
 		return out;
 	PackedInt32Array sv, fv;
