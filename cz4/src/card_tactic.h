@@ -20,8 +20,13 @@ void set_tac_extra(int tac, int i, float v);
 float tac_eps(int tac);
 // 개인 역할 (12-07): 선수(uid)마다 공 없을 때 깊이 d0~d1(d0 < 0 = 골대 칸) · 우리 공일 때 깊이 a0~a1 · 임무 비트. clear_roles = 직업 기본 역할로
 enum : unsigned { DUTY_PRESS = 1, DUTY_MARK = 2, DUTY_RUN = 4, DUTY_FIN = 8, DUTY_CARRY = 16, DUTY_LINK = 32, DUTY_STAY = 128 };   // 압박 · 마크 · 침투 · 마무리 · 운반 · 연결 · 수비 때 앞에 남기
-void set_role(int uid, int d0, int d1, int a0, int a1, unsigned duty);
+void set_role(int uid, int d0, int d1, int a0, int a1, unsigned duty, int dy = -1, int ay = -1);   // dy·ay = 줄(가로 칸 y — 공 없을 때·우리 공일 때 · −1 없음)
 void clear_roles();
+// 개인 역할 모형 (12-08 — tools/cz/rolem_fit.py 가 맞춘 덧셈 모형 · 값 순서 = 그 파일 w_<전술>.txt): 모형이 있으면 auto_roles 가
+//   그 팀 선수 넷(직업)에게 가장 점수 높은 시작 자리(29자리에서 넷 — 57만 가지 모두)·공격 때 올라갈 칸·임무를 정해 set_role 하고 대형 칸(우리 골대 쪽 x = 0)을 돌려준다
+bool set_role_model(int tac, const std::vector<float> &w);
+bool auto_roles(const State &s, int team, int tac, V2 tiles[PER_TEAM]);
+void set_arch_pull(float v);   // 측정용 — 개인 역할 자리로 끄는 힘 (칸마다 · 기본 0.6)
 void set_job_roles(bool on);   // 측정용 — 끄면 직업 역할표 없이(모두 중원) 막대만                        // 허용 폭 (유저 막대 아님 — 0.06)
 
 // 게임 AI 되풀이 피하기 (12-05 — 규칙 아님 · 차례 제한이 없어 같은 판을 돌면 경기가 안 끝난다):

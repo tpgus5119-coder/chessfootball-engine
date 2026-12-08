@@ -41,6 +41,7 @@ float XS[TAC_N][X_N] = { { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 5, 5, 5, 1,
 enum { X_DLEN, X_GAP, X_DWIDE, X_SHOT, X_RISK, X_CPRESS, X_CTR, X_DGAP, X_OUT, X_MZONE };   // 8 앞에 남는 인원(0·1 — 가장 앞 선수가 수비 때도 깊이 5~7 에 남고, 뺏으면 그에게 길게) · 9 마크는 제 자리 안에서만(1)
 constexpr int DANGER_D = 3;   // 위험 지대 = 우리 골대 앞 깊이 3 안 (슛 평균 거리 2칸 + 한 걸음)
 constexpr float EPS = 0.06f;   // 허용 폭 (유저 막대 아님)
+float ARCH_PULL = 0.6f;   // 개인 역할 자리로 끄는 힘 (칸마다) — 측정 도구가 바꿔 본다 (set_arch_pull)
 
 // ---------- 직업 역할 (문서 5절 — 자리 깊이 · 임무) ----------
 enum : unsigned { R_PRESS1 = 1, R_MARK = 2, R_RUN = 4, R_FIN = 8, R_CARRY = 16, R_LINK = 32, R_REST = 64, R_OUTLET = 128, R_KEEP = 256 };
@@ -48,6 +49,7 @@ struct Role {
 	int d0, d1;   // 공 없을 때 깊이 (막대 11 라인이 이 위에서 옮긴다)
 	int a0, a1;   // 우리 공일 때 깊이
 	unsigned f;
+	int dy = -1, ay = -1;   // 개인 역할의 줄(가로 칸 y 0~5 — 공 없을 때 · 우리 공일 때 · −1 = 없음) — 12-08 사용자 「누가 누구 곁에 · 위아래·좌우·대각까지 모든 위치」
 };
 constexpr int JOB_N = 15;
 Role ROLE[TAC_N][JOB_N];
@@ -82,6 +84,8 @@ void set_roles() {
 	put(2, CANNON, { 3, 4, 5, 7, R_FIN });
 	put(2, STRIKER, { 3, 4, 6, 8, R_FIN });
 	put(2, TRICKSTER, { 3, 4, 4, 7, R_CARRY });
+	for (int j : { ENGINE, CANNON, MULTI })   // 12-08 사용자 「역습 베스트 = 엔진 무료 이동 후 무료 패스 · 롱패서·멀티 5칸 롱패스」 — 뺏은 뒤 첫 공은 이 셋에게
+		ROLE[2][j].f |= R_LINK;
 }
 struct Init {
 	Init() { set_roles(); }
@@ -197,6 +201,27 @@ int gap_delta(const State &s, int team, const Player &p, V2 dest) {
 	return (hi1 < 0 ? 0 : hi1 - lo1) - (hi0 < 0 ? 0 : hi0 - lo0);
 }
 
+// 앞에서 기다리는 선수 (12-08): 개인 역할이 있으면 「앞에 남기」 임무를 받은 선수 · 없으면 막대 「앞에 남는 인원」 ≥ 1 일 때 가장 앞 선수. 골대 칸 선수는 아님 · 없으면 −1
+int waiter(const State &s, const Sit &x, int tac) {
+	bool arch = false;
+	for (int i = 0; i < x.nn; i++) {
+		const Player &q = s.players[x.deep[i]];
+		if (has_arch(q)) {
+			arch = true;
+			if ((g_role[q.uid].f & R_OUTLET) && !is_goal_of(x.team, q.pos))
+				return q.uid;
+		}
+	}
+	if (arch || XS[tac][X_OUT] < 1 || x.nn < 3 || is_goal_of(x.team, s.players[x.deep[x.nn - 1]].pos))
+		return -1;
+	return x.deep[x.nn - 1];
+}
+inline float out_mode(const State &s, int uid, int tac) { return uid >= 0 && has_arch(s.players[uid]) ? 2.0f : XS[tac][X_OUT]; }
+// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 엔진은 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-08 사용자 「엔진으로 무료 이동 후 무료 패스」 — 이동·패스 체력 2+2)
+int deliver_range(const State &s, const Player &hp) {
+	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && stam(hp) >= 4 ? move_stat(hp) : 0);
+}
+
 // 공 가진 선수 (막대 1~4 · 역습이면 앞으로·길게가 더 세짐)
 float holder(const State &s, const Sit &x, const float *S, int tac, const Player &p, const Action &a) {
 	const int gain = depth(x.team, a.dest) - depth(x.team, p.pos);
@@ -225,11 +250,12 @@ float holder(const State &s, const Sit &x, const float *S, int tac, const Player
 				b += 1.5f;   // 뺏은 뒤 첫 공은 연결 직업에게 (역할표)
 			if ((x.counter || x.first_pass) && (rr.f & (R_RUN | R_OUTLET)) && gain > 0)
 				b += (me.f & R_LINK) ? 2.0f : 1.5f;   // 역습·뺏은 뒤 첫 공 = 앞의 침투 선수에게 · 연결이 차면 더 (12-07 — 옛 식은 연결이 찰 때만이라, 연결 직업이 없던 표에서는 한 번도 안 걸렸다)
-			const bool to_out = rank_of(x.deep, x.nn, r) == x.nn - 1;
-			if (X[X_OUT] >= 2) {   // 상대 골대 곁에서 기다리는 선수에게 = 닿는 대로 곧장 (12-07 사용자 「최대한 빠르게 공을 넘겨줘라」) · 안 닿으면 그쪽으로 더 가까운 동료에게
-				const V2 o = s.players[x.deep[x.nn - 1]].pos;
+			const int wt = waiter(s, x, tac);
+			const bool to_out = wt >= 0 && r == wt;
+			if (wt >= 0 && wt != p.uid && out_mode(s, wt, tac) >= 2) {   // 앞에서 기다리는 선수에게 = 닿는 대로 곧장 (12-07 사용자 「최대한 빠르게 공을 넘겨줘라」) · 안 닿으면 그쪽으로 더 가까운 동료에게
+				const V2 o = s.players[wt].pos;
 				b += to_out ? 4.0f : 0.5f * float(std::max(0, manhattan(p.pos, o) - manhattan(a.dest, o) - 1));
-			} else if (X[X_OUT] >= 1 && gain >= 3 && to_out)
+			} else if (wt >= 0 && gain >= 3 && to_out)
 				b += x.first_pass || x.counter ? 3.0f : 1.0f;   // 앞에 남은 선수에게 길게 (뺏은 직후·역습이면 더)
 			if ((rr.f & R_FIN) && depth(x.team, a.dest) >= 6)
 				b += 0.8f;   // 슛 자리의 마무리 선수에게
@@ -241,8 +267,8 @@ float holder(const State &s, const Sit &x, const float *S, int tac, const Player
 		common(manhattan(p.pos, a.dest));
 		if (me.f & R_CARRY)
 			b += 0.3f * std::max(0, gain);
-		if (X[X_OUT] >= 2 && x.nn >= 3 && x.deep[x.nn - 1] != p.uid) {   // 기다리는 선수에게 찰 수 있는 데까지만 몰고 간다
-			const V2 o = s.players[x.deep[x.nn - 1]].pos;
+		if (const int wt = waiter(s, x, tac); wt >= 0 && wt != p.uid && out_mode(s, wt, tac) >= 2) {   // 기다리는 선수에게 찰 수 있는 데까지만 몰고 간다
+			const V2 o = s.players[wt].pos;
 			b += 0.4f * float(manhattan(p.pos, o) - manhattan(a.dest, o));
 		}
 		return b;
@@ -276,9 +302,10 @@ float wait_spot(int team, V2 ball, int rng, V2 t) {
 float runner(const State &s, const Sit &x, const float *S, int tac, const Player &p, const Action &a) {
 	if (a.t != A_MOVE || s.ball_owner < 0)
 		return 0.0f;
-	if (XS[tac][X_OUT] >= 2 && x.nn >= 3 && x.deep[x.nn - 1] == p.uid) {   // 앞에서 기다리는 선수 — 공 임자의 패스가 닿는 범위 안 가장 앞
+	const int wt = waiter(s, x, tac);
+	if (wt == p.uid && out_mode(s, wt, tac) >= 2) {   // 앞에서 기다리는 선수 — 공 임자의 패스가 닿는 범위 안 가장 앞
 		const Player &hp = s.players[s.ball_owner];
-		const int rng = act_range(s, hp, C_KICK);
+		const int rng = deliver_range(s, hp);
 		return wait_spot(x.team, hp.pos, rng, a.dest) - wait_spot(x.team, hp.pos, rng, p.pos);
 	}
 	const Role &me = role_of(tac, p);
@@ -290,10 +317,13 @@ float runner(const State &s, const Sit &x, const float *S, int tac, const Player
 	if (has_arch(p) && (me.f & R_REST) && dd > me.a1)
 		b -= 0.8f;   // 뒤에 남는 역할은 제 자리 위로 안 올라간다 (개인 역할)
 	b += wide(a.dest) ? (S[RWIDE] - 5) * 0.12f : (a.dest.y == 3 ? -(S[RWIDE] - 5) * 0.08f : 0.0f);   // 6 움직이는 방향 중앙·측면
+	if (has_arch(p) && me.ay >= 0)
+		b += ARCH_PULL * float(std::abs(p.pos.y - me.ay) - std::abs(a.dest.y - me.ay));   // 개인 역할 줄
 	const int rest = int(S[REST]);   // 0·1·2명
 	if (rank_of(x.deep, x.nn, p.uid) < rest && dd > 3)
 		b -= 0.8f;   // 8 남는 수비 (우리 골대에 가까운 n명은 깊이 3 안)
-	b += 0.2f * float(zone_gap(depth(x.team, p.pos), me.a0, me.a1) - zone_gap(dd, me.a0, me.a1));
+	const float pull = has_arch(p) ? ARCH_PULL : 0.2f;   // 개인 역할 자리는 세게 (12-08 실측: 0.2 면 정한 자리에서 평균 4~7칸 떨어짐)
+	b += pull * float(zone_gap(depth(x.team, p.pos), me.a0, me.a1) - zone_gap(dd, me.a0, me.a1));
 	b += (XS[tac][X_GAP] - 5) * 0.15f * float(gap_delta(s, x.team, p, a.dest));   // 공 있을 때 앞뒤 간격 (후보)
 	return b;
 }
@@ -307,9 +337,9 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	// 9 달려드는 인원 = 0·1·2명 (막 뺏긴 차례엔 +1 — 역압박) · 10 태클 세기
 	const bool danger = x.ball_d <= DANGER_D;   // 위험 = 상대 공이 우리 골대 앞 — 어느 전술이든 가까운 둘이 막으러 간다 (12-07 사용자 「만사를 제쳐두고 수비하러」)
 	const int n = std::max(danger ? 2 : 0, int(S[PRESS]) + (x.lost_now && S[PRESS] >= 1 ? int(XS[tac][X_CPRESS]) : 0));   // 0·1·2명
-	const bool out = XS[tac][X_OUT] >= 1 && x.nn >= 3 && rank_of(x.deep, x.nn, p.uid) == x.nn - 1 && !is_goal_of(x.team, p.pos);   // 가장 앞 선수 = 앞에 남는다
+	const bool out = waiter(s, x, tac) == p.uid;   // 앞에 남는 선수 (막대 「앞에 남는 인원」이면 가장 앞 선수 · 개인 역할이면 「앞에 남기」 임무)
 	if (out) {
-		if (a.t == A_MOVE && XS[tac][X_OUT] >= 2)   // 2 = 뺏으면 바로 받게, 공에서 패스 닿는 범위(기본 킥 범위) 안 가장 앞에서 기다린다 (12-07 사용자)
+		if (a.t == A_MOVE && out_mode(s, p.uid, tac) >= 2)   // 2 = 뺏으면 바로 받게, 공에서 패스 닿는 범위(기본 킥 범위) 안 가장 앞에서 기다린다 (12-07 사용자)
 			return wait_spot(x.team, x.ball, KICK_RANGE, a.dest) - wait_spot(x.team, x.ball, KICK_RANGE, p.pos);
 		if (a.t == A_MOVE)
 			return 0.4f * float(zone_gap(depth(x.team, p.pos), 5, 7) - zone_gap(dd, 5, 7)) + (foes_next(s, x.team, a.dest) == 0 ? 0.2f : 0.0f);
@@ -326,9 +356,10 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	}
 	// 자리 지키는 선수: 11 라인 + 역할 자리 · 12 마크(사람이면 위험한 상대 곁, 지역이면 자리)
 	const int line = int(std::lround(S[LINE] * 0.7f));
-	const int lo = (me.f & R_OUTLET) ? me.d0 : std::max(0, std::min(me.d0, line) + (line - me.d0) / 2), hi = (me.f & R_OUTLET) ? me.d1 : std::max(lo, std::max(me.d1, line) + (line - me.d1) / 2);
+	const bool fixed = (me.f & R_OUTLET) || has_arch(p);   // 개인 역할 자리는 라인 막대로 안 옮긴다 (측정이 자리 자체를 정한다)
+	const int lo = fixed ? me.d0 : std::max(0, std::min(me.d0, line) + (line - me.d0) / 2), hi = fixed ? me.d1 : std::max(lo, std::max(me.d1, line) + (line - me.d1) / 2);
 	if (a.t == A_MOVE) {
-		float b = 0.25f * float(zone_gap(depth(x.team, p.pos), lo, hi) - zone_gap(dd, lo, hi));   // 11 라인 — 12-07: 마크 막대와 떼어 늘 같은 무게 (옛 (10 − 마크) × 0.04 는 사람 마크 팀에서 0 에 가까워 카테가 내려앉지 않았다 — 실측 수비 깊이 3.3 = 전술 없음)
+		float b = (has_arch(p) ? ARCH_PULL : 0.25f) * float(zone_gap(depth(x.team, p.pos), lo, hi) - zone_gap(dd, lo, hi));   // 11 라인 — 12-07: 마크 막대와 떼어 늘 같은 무게 (옛 (10 − 마크) × 0.04 는 사람 마크 팀에서 0 에 가까워 카테가 내려앉지 않았다 — 실측 수비 깊이 3.3 = 전술 없음)
 		const int k = rank_of(x.deep, x.nn, p.uid);   // 사람 마크: 우리 골대에 가까운 순서대로 위험한 상대에게 하나씩
 		if (k < x.nf && !(XS[tac][X_MZONE] >= 1 && dd > hi + 1)) {
 			const V2 f = s.players[x.foe[k]].pos;
@@ -338,6 +369,8 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 		b += wide(a.dest) ? (XS[tac][X_DWIDE] - 5) * 0.12f : ((a.dest.y == H / 2 - 1 || a.dest.y == H / 2) ? -(XS[tac][X_DWIDE] - 5) * 0.08f : 0.0f);   // 수비 폭 (후보)
 		if (closer > 0 && S[ZONE] > 5)
 			b -= (S[ZONE] - 5) * 0.1f;   // 13 존 세우기 상 = 공으로 끌려가지 않음 (내려앉아 기다리면 상대가 들어온다)
+		if (has_arch(p) && me.dy >= 0)
+			b += ARCH_PULL * float(std::abs(p.pos.y - me.dy) - std::abs(a.dest.y - me.dy));   // 개인 역할 줄
 		return b;
 	}
 	if (a.t == A_STANCE)   // 13 존 세우기 — 높을수록 제자리에서 존을 세워 인터셉트
@@ -399,8 +432,11 @@ float form_score(const State &tmpl, int team, const V2 tiles[PER_TEAM], const St
 			keep++;
 			continue;
 		}
-		const int lo = std::min(top, std::max(0, std::min(me.d0, line) + (line - me.d0) / 2)), hi = std::min(top, std::max(lo, std::max(me.d1, line) + (line - me.d1) / 2));
+		const bool fixed = has_arch(p);
+		const int lo = std::min(top, fixed ? me.d0 : std::max(0, std::min(me.d0, line) + (line - me.d0) / 2)), hi = std::min(top, fixed ? std::max(lo, me.d1) : std::max(lo, std::max(me.d1, line) + (line - me.d1) / 2));
 		b -= float(zone_gap(t.x, lo, hi));
+		if (fixed && me.dy >= 0)
+			b -= 0.5f * float(std::abs(t.y - me.dy));
 		b += (t.y <= 1 || t.y >= H - 2) ? (S[RWIDE] - 5) * 0.06f : -(S[RWIDE] - 5) * 0.06f;
 		deepn += t.x <= 1;
 	}
@@ -416,15 +452,114 @@ struct Reg {
 
 } // namespace
 
-void set_role(int uid, int d0, int d1, int a0, int a1, unsigned duty) {
+// ---------- 개인 역할 모형 (12-08 사용자 「모든 선수 조합 · 모든 위치 · 근처에 누가 위아래·좌우·대각 — 모든 전술에서」) ----------
+// tools/cz/rolem 실측 → tools/cz/rolem_fit.py 덧셈 모형: 상수 · 직업 12 · 직업×시작 자리 16(골대 + 깊이 5 × 줄 셋) · 직업×공격 때 올라가는 칸 6 · 직업×임무 7 ·
+//   직업 짝 66 · 직업 짝×시작 자리 관계 7(앞에 붙음 · 뒤에 붙음 · 옆에 붙음 · 앞 대각 · 뒤 대각 · 2칸 · 3칸+). 순서·번호는 rolem_fit.py 와 같다
+namespace {
+constexpr int MJ = 12, MC = 16, MP = MJ * (MJ - 1) / 2, MR = 7, MS = 29;
+constexpr int O_JOB = 1, O_JS = O_JOB + MJ, O_JSH = O_JS + MJ * MC, O_JD = O_JSH + MJ * 6, O_P = O_JD + MJ * 7, O_PR = O_P + MP, M_N = O_PR + MP * MR;
+constexpr int MJOB[MJ] = { CANNON, TOWER, TRICKSTER, TITAN, MARKER, HUNTER, MULTI, WALL, STRIKER, SPRINTER, BOOSTER, ENGINE };   // 직업 번호 오름차순 = rolem_fit JS
+constexpr unsigned MDUTY[7] = { DUTY_PRESS, DUTY_MARK, DUTY_RUN, DUTY_FIN, DUTY_CARRY, DUTY_LINK, DUTY_STAY };
+std::vector<float> g_model[TAC_N];
+int mjob(int pos) {
+	for (int i = 0; i < MJ; i++)
+		if (MJOB[i] == pos)
+			return i;
+	return -1;
+}
+V2 mspot(int k) {   // 시작 자리 29 = (0,2) 골대 + 칸 28 (x 0~4 × y 0~5 · (0,3) 뺌) — 우리 골대 쪽 x = 0
+	const int c = k >= 3 ? k + 1 : k;
+	return V2{ c / 6, c % 6 };
+}
+int mclass(V2 t) { return t.x == 0 && t.y == GOAL_Y0 ? 0 : 1 + t.x * 3 + std::min(t.y, H - 1 - t.y); }
+int mrel(V2 a, V2 b) {   // a 가 b 에 대해
+	const int dd = a.x - b.x, dy = std::abs(a.y - b.y), m = std::abs(dd) + dy;
+	if (m == 1)
+		return dd == 1 ? 0 : dd == -1 ? 1 : 2;
+	if (m == 2 && std::abs(dd) == 1 && dy == 1)
+		return dd == 1 ? 3 : 4;
+	return m == 2 ? 5 : 6;
+}
+int mpair(int a, int b) { return a * (2 * MJ - a - 1) / 2 + (b - a - 1); }   // a < b — itertools.combinations 순서
+} // namespace
+
+bool set_role_model(int tac, const std::vector<float> &w) {
+	if (tac < 0 || tac >= TAC_N || (!w.empty() && int(w.size()) != M_N))
+		return false;
+	g_model[tac] = w;
+	return true;
+}
+
+bool auto_roles(const State &s, int team, int tac, V2 tiles[PER_TEAM]) {
+	if (tac < 0 || tac >= TAC_N || g_model[tac].empty() || s.team_n != PER_TEAM)
+		return false;
+	const float *w = g_model[tac].data();
+	int j[PER_TEAM];
+	for (int i = 0; i < PER_TEAM; i++)
+		if ((j[i] = mjob(s.players[team * PER_TEAM + i].position)) < 0)
+			return false;
+	float U[PER_TEAM][MS], P[PER_TEAM][PER_TEAM][MR];
+	int rl[MS][MS];
+	for (int a = 0; a < MS; a++)
+		for (int b = 0; b < MS; b++)
+			rl[a][b] = mrel(mspot(a), mspot(b));
+	for (int i = 0; i < PER_TEAM; i++) {
+		for (int k = 0; k < MS; k++)
+			U[i][k] = w[O_JS + j[i] * MC + mclass(mspot(k))];
+		for (int q = i + 1; q < PER_TEAM; q++) {
+			const bool sw = j[i] > j[q];   // 모형은 작은 직업 번호 쪽에서 본 관계
+			const int pi = sw ? mpair(j[q], j[i]) : mpair(j[i], j[q]);
+			for (int r = 0; r < MR; r++)   // P[i][q][r] = i 가 q 에 대해 r 일 때 — 뒤집힌 짝이면 관계도 뒤집어 읽는다 (앞↔뒤 · 앞 대각↔뒤 대각)
+				P[i][q][r] = w[O_PR + pi * MR + (sw ? (r == 0 ? 1 : r == 1 ? 0 : r == 3 ? 4 : r == 4 ? 3 : r) : r)];
+		}
+	}
+	float best = -1e30f;
+	int bk[PER_TEAM] = { 0, 1, 2, 3 };
+	for (int a = 0; a < MS; a++)
+		for (int b = 0; b < MS; b++) {
+			if (b == a)
+				continue;
+			const float vab = U[0][a] + U[1][b] + P[0][1][rl[a][b]];
+			for (int c = 0; c < MS; c++) {
+				if (c == a || c == b)
+					continue;
+				const float vc = vab + U[2][c] + P[0][2][rl[a][c]] + P[1][2][rl[b][c]];
+				for (int d = 0; d < MS; d++) {
+					if (d == a || d == b || d == c)
+						continue;
+					const float v = vc + U[3][d] + P[0][3][rl[a][d]] + P[1][3][rl[b][d]] + P[2][3][rl[c][d]];
+					if (v > best)
+						best = v, bk[0] = a, bk[1] = b, bk[2] = c, bk[3] = d;
+				}
+			}
+		}
+	for (int i = 0; i < PER_TEAM; i++) {
+		const V2 t = mspot(bk[i]);
+		tiles[i] = t;
+		int sh = 0;
+		for (int k = 1; k < 6; k++)
+			if (w[O_JSH + j[i] * 6 + k] > w[O_JSH + j[i] * 6 + sh])
+				sh = k;
+		unsigned duty = 0;
+		for (int b = 0; b < 7; b++)
+			if (w[O_JD + j[i] * 7 + b] > 0.0f)
+				duty |= MDUTY[b];
+		const bool keep = mclass(t) == 0;
+		set_role(team * PER_TEAM + i, keep ? -1 : t.x, keep ? -1 : t.x, std::min(W - 1, keep ? sh : t.x + sh), std::min(W - 1, keep ? sh : t.x + sh), duty, keep ? -1 : t.y, t.y);
+	}
+	return true;
+}
+
+void set_role(int uid, int d0, int d1, int a0, int a1, unsigned duty, int dy, int ay) {
 	if (uid < 0 || uid >= PLAYERS)
 		return;
-	g_role[uid] = Role{ d0, d1, a0, a1, duty | (d0 < 0 ? unsigned(R_KEEP | R_REST) : 0u) };   // d0 < 0 = 골대 칸
+	g_role[uid] = Role{ d0, d1, a0, a1, duty | (d0 < 0 ? unsigned(R_KEEP | R_REST) : 0u), dy, ay };   // d0 < 0 = 골대 칸
 	if (d0 < 0)
 		g_role[uid].d0 = g_role[uid].d1 = 0;
 	g_role_on[uid] = true;
 }
 void set_job_roles(bool on) { g_no_job_role = !on; }
+void set_arch_pull(float v) { ARCH_PULL = v; }
 void clear_roles() {
 	for (bool &a : g_role_on)
 		a = false;
