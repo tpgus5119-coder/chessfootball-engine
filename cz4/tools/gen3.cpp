@@ -155,7 +155,8 @@ int main(int argc, char **argv) {
 	long long tac_games[3] = {}, tac_win[3] = {}, tac_loss[3] = {};
 	constexpr double LAMBDA = 0.7, MISS_V = 1.0;   // 가치 목표 λ · 「가치가 크게 틀림」 문턱
 	std::vector<az::Rec> fout;
-	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {};
+	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {}, place_games = 0;
+	const double place_frac = envf("CF_PLACE_SEARCH", 0.0);   // 배치를 탐색해 배우는 판 몫 (12-08)
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
 	Snap pool[3][1];
@@ -181,13 +182,22 @@ int main(int argc, char **argv) {
 		}
 		State s;
 		new_match(s, rng.next() % 2 ? AWAY : HOME);   // 동전
-		az::random_prematch(s, rng.next(), &fnet);   // 팀마다 40 % 는 지금 망이 찾은 배치 (12-07)
+		// 배치도 탐색으로 배움 (12-08 사용자 「어떤 선수를 어디에 누구와 — AI 가 스스로 마스터」): CF_PLACE_SEARCH 몫의 판은
+		//   선수단만 정하고(75 % 무작위 선수단 · 25 % 드래프트 = 직업도 배치 수로) 배치 단계를 경기 수처럼 탐색해 두고 기록한다 (정책 = 어느 선수를 어느 칸에)
+		const bool place_search = bsrc < 0 && rng.unit() < place_frac;
+		if (place_search) {
+			if (rng.next() % 4 != 0)
+				for (int t = 0; t < 2; t++)
+					az::random_lineup(s, t, rng.next());
+			place_games++;
+		} else
+			az::random_prematch(s, rng.next(), &fnet);   // 팀마다 40 % 는 지금 망이 찾은 배치 (12-07)
 		if (bsrc >= 0) {
 			s = pool[bsrc][0].s;   // 판 중간 시작
 			br_games++, br_kind[bsrc]++;
 		}
 		bool scen_game = false;   // 상황판에서 시작한 판 — 전술 팀 승패 셈에서 뺀다 (유리·불리하게 시작)
-		if (bsrc < 0 && (tac[0] >= 0 || tac[1] >= 0) && rt.unit() < scen_frac) {
+		if (bsrc < 0 && !place_search && (tac[0] >= 0 || tac[1] >= 0) && rt.unit() < scen_frac) {
 			scen_game = true;
 			const int st = tac[0] >= 0 && tac[1] >= 0 ? int(rt.next() % 2) : tac[0] >= 0 ? 0 : 1;
 			unsigned long long sr = rt.next() | 1;
@@ -199,7 +209,7 @@ int main(int argc, char **argv) {
 		std::vector<float> trk, qv;
 		std::vector<size_t> pend;
 		std::vector<State> hist;
-		int guard = 0, ply = 0;
+		int guard = 0, ply = 0, play_ply = 0;
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
 		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
 			const bool full = rng.unit() < full_frac;
@@ -219,7 +229,7 @@ int main(int argc, char **argv) {
 			if (mt >= 0 && s.phase == cf::PLAY && tac_pi > 0.0)   // 전술 팀의 정책 목표 = 개선 정책 × (1 − tac_pi) + 대본이 고른 수 × tac_pi
 				for (size_t i = 0; i < r.acts.size(); i++)
 					r.policy[i] = float(r.policy[i] * (1.0 - tac_pi) + (r.acts[i].t == a.t && r.acts[i].uid == a.uid && r.acts[i].dest == a.dest ? tac_pi : 0.0));
-			if (ply < 12) {
+			if (s.phase != cf::PLAY || play_ply < 12) {   // 배치 수는 모두 · 경기 수는 처음 12개를 방문 비율로 뽑음 (여러 배치를 겪게)
 				double u = rng.unit();
 				for (size_t i = 0; i < r.acts.size(); i++)
 					if ((u -= r.policy[i]) <= 0.0) {
@@ -227,7 +237,7 @@ int main(int argc, char **argv) {
 						break;
 					}
 			}
-			if (mine && s.phase == cf::PLAY) {
+			if (mine && (s.phase == cf::PLAY || s.phase == cf::PLACEMENT)) {
 				const bool exact = az::mirror_exact(s);
 				az::Rec frec;
 				fill_flat(frec, s, r.acts, r.policy, full);
@@ -245,6 +255,7 @@ int main(int argc, char **argv) {
 			nodes += sims;
 			shots += a.t == A_SHOT;
 			const int b0 = s.phase == cf::PLAY ? s.ball_team() : -1, gh0 = s.goals[HOME], ga0 = s.goals[AWAY];
+			play_ply += s.phase == cf::PLAY;
 			apply_action(s, a);
 			ply++;
 			const bool scored = s.goals[HOME] != gh0 || s.goals[AWAY] != ga0;
@@ -297,8 +308,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2],
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2]);
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games);
 	return 0;
 }
