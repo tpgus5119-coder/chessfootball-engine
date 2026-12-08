@@ -672,42 +672,6 @@ int g_team_tac[2] = { -1, -1 };
 float (*g_tac_score)(const State &s, const Action &a, const Style &st) = nullptr;
 float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st) = nullptr;
 
-// ---------- 팀 성격 덤 ----------
-// 크기는 logit 단위 — 망 정책의 수 사이 logit 차가 보통 몇 단위라 덤 1 안팎은 「비슷한 수 중에서 고르는 버릇」 정도다 (값과 측정: ui/card_match.gd STYLE_W 설명)
-float style_bias(const State &s, const Action &a, const Style &st) {
-	if (s.phase != PLAY || a.uid < 0 || a.uid >= PLAYERS)
-		return 0.0f;
-	const int team = s.turn_team;
-	const int fwd = forward_dir(team);
-	const Player &p = s.players[a.uid];
-	if (p.team != team || p.pos == UNPLACED)
-		return 0.0f;
-	const V2 ball = s.ball_owner >= 0 ? s.players[s.ball_owner].pos : UNPLACED;
-	const int gain = (a.dest.x - p.pos.x) * fwd;   // 앞으로 간 칸
-	float b = 0.0f;
-	if (s.ball_team() == team) {   // 공격
-		if (a.t == A_PASS) {
-			const int d = manhattan(p.pos, a.dest);
-			b += st.poss * (d <= 2 ? 1.0f : 0.0f);                             // 지공: 짧은 패스 (긴 킥을 깎으면 슛 길이 막혀 약해짐 — 측정 11-12)
-			b += st.ctr * (d >= 3 ? 1.0f : -0.5f) + st.ctr * 0.25f * float(std::max(0, gain));   // 역습: 긴 킥·앞으로
-		} else if (a.t == A_DRIBBLE) {
-			b += st.ctr * 0.4f * float(std::max(-1, std::min(3, gain)));         // 역습: 빠른 전진
-		} else if (a.t == A_MOVE && a.uid != s.ball_owner) {
-			b += st.poss * 0.3f * float(std::max(0, std::min(2, gain)));         // 지공: 가담 (공 없는 동료가 올라감)
-		}
-	} else if (ball != UNPLACED) {   // 수비
-		if (a.t == A_MOVE) {
-			const int closer = manhattan(p.pos, ball) - manhattan(a.dest, ball);
-			b += st.press * 0.5f * float(std::max(-2, std::min(3, closer)));     // 전방압박: 공 쪽으로
-			const bool own_now = is_own_half(team, p.pos), own_after = is_own_half(team, a.dest);
-			b += st.hold * (own_after ? (own_now ? 0.0f : 1.0f) : -1.0f);       // 지키는 수비: 자기 진영으로 · 넘어가지 않기
-		} else if (a.t == A_STANCE) {
-			b += st.hold * (is_own_half(team, p.pos) ? 0.5f : 0.0f);           // 제자리에서 태세
-		}
-	}
-	return b;
-}
-
 // ---------- 탐색 ----------
 namespace {
 
@@ -781,9 +745,6 @@ struct Tree {
 			evaluate(net, s, nd.acts, e);
 			nd.v = e.v;   // s.turn_team(= mover) 관점
 			nd.logits = std::move(e.logits);
-			if (nd.mover == p.style_team && p.style.on())
-				for (size_t i = 0; i < nd.acts.size(); i++)
-					nd.logits[i] += style_bias(s, nd.acts[i], p.style);
 			nd.child.assign(nd.acts.size(), -1);
 			nd.n.assign(nd.acts.size(), 0);
 			nd.w.assign(nd.acts.size(), 0.0);

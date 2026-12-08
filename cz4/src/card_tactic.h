@@ -1,5 +1,5 @@
 #pragma once
-// 전술 대본 막대 — 값과 뜻 = docs/전술_대본_2026-11-22.md 3절.
+// 전술 대본 막대 16개 — 값과 뜻 = card_tactic.cpp 머리 (12-08 막대 한 벌)
 // 규칙 지문 밖 파일 (자가학습 gen3 은 링크하지 않는다).
 #include <cstdint>
 #include <vector>
@@ -11,13 +11,9 @@ namespace card {
 namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
-constexpr int SL_N = 15;    // 막대 수 (문서 번호 1~15 = 칸 0~14 — 역할별 13 + 「강하게」 + 15 골대 지킴(12-05))
-float tac_slider(int tac, int i);              // 0~10 (7 = 1~3칸 · 8·9 = 0~2명)
+constexpr int SL_N = 16;    // 막대 수 (번호 1~16 = 칸 0~15 — 12-08 막대 한 벌: 공 가진 4 · 공 없는 4 · 수비 6 · 모두 2)
+float tac_slider(int tac, int i);              // 0~10 (7 = 1~3칸 · 8 = 0~2명 · 9 = 0~5칸 · 10 = 0·1명)
 void set_tac_slider(int tac, int i, float v);  // 화면·측정이 고친다 (기본값 = 문서 3절)
-constexpr int X_N = 10;      // 실측 후보 막대 (드리블 길이 · 공 있을 때 앞뒤 간격 · 수비 폭 · 슛 거리 · 안전↔모험 · 역압박 인원 · 역습 · 공 없을 때 앞뒤 간격) — 기본값 = 덤 없음
-float tac_extra(int tac, int i);
-void set_tac_extra(int tac, int i, float v);
-void set_wait(int d, float y);   // 카테 대기 자리 (측정용)
 float tac_eps(int tac);
 
 // 게임 AI 되풀이 피하기 (12-05 — 규칙 아님 · 차례 제한이 없어 같은 판을 돌면 경기가 안 끝난다):
