@@ -36,7 +36,7 @@ enum { PASS, FWD, WIDE, LEN, RUN, RWIDE, RDIST, REST, PRESS, TACKLE, LINE, MARK,
 // 실측 후보 막대 (12-07 사용자 「실제 축구에서 가져올 수 있는 대로 · 없는 것도 넣어서 다 재라」) — 기본값은 덤 없음(지금 게임과 같다). 재서 남길 것만 남긴다
 //   0 드리블 길이(−1 = 막대 4 와 같이 · 0 1칸 ~ 10 5칸)  1 앞뒤 간격(0 촘촘 · 10 벌림)  2 수비 폭(0 가운데로 좁힘 · 10 측면까지)  3 슛 거리(0 가까이서만 · 10 멀리서도)
 //   4 안전 ↔ 모험(0 상대 없는 데로 · 10 상대 곁으로도)  5 역압박 인원(막 뺏겼을 때 더 달려드는 0·1·2명)  6 역습(0 뺏어도 천천히 · 10 곧장 길게 — 5 = 지금)
-float XS[TAC_N][X_N] = { { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 0, 5, 5, 1, 5, 5, 0, 1 } };   // 카테나치오 = 모두 내려섬 (12-08 사용자 「모두 수비로 내려 있다가 뺏어서 빠른 역습」 — 옛 앞에 남김 2 · 실측 수비 깊이 2.57→2.52 · 뺏음 0.80→0.96 · 승점 같음) · 옛: 앞에 한 명 남김 · 마크는 제 자리 안에서만 (12-07 실측 — 깊이 3.4 → 3.1 · 긴 패스 2배)
+float XS[TAC_N][X_N] = { { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 0, 5, 5, 1, 5, 5, 3, 1 } };   // 카테나치오 = 셋은 깊이 3 안으로 내려서고 한 명만 우리 진영 맨 앞(깊이 4) 가운데에서 기다림 (12-08 사용자 「앞에 한 명 · 패스 범위 안 · 내 진영 최전방」 — 계산: 깊이 0~3 에서 뺏으면 64 % 닿음 · 상대 골대 5칸 / 실측 같은 시드 600판: 모두 내려섬 대비 +0.4 ±3.1 · 공 따라 대기(옛 2) −0.6 ±3.0) · 옛: 앞에 한 명 남김 · 마크는 제 자리 안에서만 (12-07 실측 — 깊이 3.4 → 3.1 · 긴 패스 2배)
 // 12-07 사용자 「한 명을 골대 바로 곁에 대기 · 최대한 빠르게 넘겨라」: 카테 앞에 남는 인원 8 = 2 (처음엔 상대 골대 곁 대기 → 같은 날 「패스 닿는 범위 내에서」로 고침 · 닿는 대로 그에게). 실측 240·400판: 깊은 수비 실점 62 → 56 % · 온 경기 승률 34 → 35 % (그대로 — 패스 4칸이라 닿는 차례 7 %)
 enum { X_DLEN, X_GAP, X_DWIDE, X_SHOT, X_RISK, X_CPRESS, X_CTR, X_DGAP, X_OUT, X_MZONE };   // 8 앞에 남는 인원(0·1 — 가장 앞 선수가 수비 때도 깊이 5~7 에 남고, 뺏으면 그에게 길게) · 9 마크는 제 자리 안에서만(1)
 constexpr int DANGER_D = 3;   // 위험 지대 = 우리 골대 앞 깊이 3 안 (슛 평균 거리 2칸 + 한 걸음)
@@ -80,10 +80,10 @@ void set_roles() {
 	put(2, HUNTER, { 2, 3, 2, 4, R_PRESS1 });
 	put(2, MARKER, { 1, 3, 2, 3, R_MARK });
 	put(2, TITAN, { 1, 2, 1, 3, R_REST });
-	put(2, SPRINTER, { 4, 5, 6, 9, R_RUN | R_OUTLET });
-	put(2, CANNON, { 3, 4, 5, 7, R_FIN });
-	put(2, STRIKER, { 3, 4, 6, 8, R_FIN });
-	put(2, TRICKSTER, { 3, 4, 4, 7, R_CARRY });
+	put(2, SPRINTER, { 2, 3, 6, 9, R_RUN });   // 12-08 사용자 「카테 = 모두 내려섬」 — 옛 수비 깊이 4~5 · 앞에 남는 선수(R_OUTLET) 없앰 · 뺏으면 뛰어나감
+	put(2, CANNON, { 2, 3, 5, 7, R_FIN });
+	put(2, STRIKER, { 2, 3, 6, 8, R_FIN });
+	put(2, TRICKSTER, { 2, 3, 4, 7, R_CARRY });
 	for (int j : { ENGINE, CANNON, MULTI })   // 12-08 사용자 「역습 베스트 = 엔진 무료 이동 후 무료 패스 · 롱패서·멀티 5칸 롱패스」 — 뺏은 뒤 첫 공은 이 셋에게
 		ROLE[2][j].f |= R_LINK;
 }
@@ -339,6 +339,10 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	const int n = std::max(danger ? 2 : 0, int(S[PRESS]) + (x.lost_now && S[PRESS] >= 1 ? int(XS[tac][X_CPRESS]) : 0));   // 0·1·2명
 	const bool out = waiter(s, x, tac) == p.uid;   // 앞에 남는 선수 (막대 「앞에 남는 인원」이면 가장 앞 선수 · 개인 역할이면 「앞에 남기」 임무)
 	if (out) {
+		if (a.t == A_MOVE && out_mode(s, p.uid, tac) >= 3) {   // 3 = 우리 진영 맨 앞(깊이 4) 가운데에 서서 기다림 — 어디서 뺏든 닿기 쉽고 바로 나감 (12-08 사용자)
+			auto far = [&](V2 t) { return float(std::abs(depth(x.team, t) - 4)) + std::fabs(float(t.y) - 2.5f); };
+			return 0.5f * (far(p.pos) - far(a.dest));
+		}
 		if (a.t == A_MOVE && out_mode(s, p.uid, tac) >= 2)   // 2 = 뺏으면 바로 받게, 공에서 패스 닿는 범위(기본 킥 범위) 안 가장 앞에서 기다린다 (12-07 사용자)
 			return wait_spot(x.team, x.ball, KICK_RANGE, a.dest) - wait_spot(x.team, x.ball, KICK_RANGE, p.pos);
 		if (a.t == A_MOVE)
