@@ -21,6 +21,10 @@ using namespace cf::card;
 using cf::AWAY;
 using cf::GAME_OVER;
 using cf::HOME;
+using cf::PER_TEAM;
+using cf::PLAYERS;
+using cf::V2;
+using cf::W;
 
 namespace {
 
@@ -157,6 +161,12 @@ int main(int argc, char **argv) {
 	std::vector<az::Rec> fout;
 	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {}, place_games = 0;
 	const double place_frac = envf("CF_PLACE_SEARCH", 0.0);   // 배치를 탐색해 배우는 판 몫 (12-08)
+	// 전술 목표 보상 무게 CF_TAC_GOAL (12-08) — 판 끝 가치 목표에 전술 목표 점수를 더한다 (대본·막대는 기본틀로 그대로)
+	const double style_w = envf("CF_TAC_GOAL", 0.0);
+	FILE *style_dump = getenv("CF_STYLE_DUMP") ? fopen(getenv("CF_STYLE_DUMP"), "a") : nullptr;
+	double sty_sum[3] = {}, sty_n[3] = {};
+	// 정규화 [평균, 폭] — 전술 없는 판 실측 (CF_STYLE_DUMP · 12-08): 상대 진영 뺏음 · 빨리 되찾음 비율 · 점유 · 패스 이어짐 · 실점 · 평균 깊이 · 뺏고 바로 슛
+	static const double SN[9][2] = { { 0.41, 0.83 }, { 0.21, 0.38 }, { 0.47, 0.26 }, { 1.15, 1.72 }, { 1.31, 0.77 }, { 3.11, 0.70 }, { 0.09, 0.30 }, { 2.09, 0.86 }, { 3.53, 0.74 } };   // + 7 패스 거리 · 8 선수끼리 거리 (666 팀·판)   // 688 팀·판 (망 12-08 13시)
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
 	Snap pool[3][1];
@@ -210,6 +220,10 @@ int main(int argc, char **argv) {
 		std::vector<size_t> pend;
 		std::vector<State> hist;
 		int guard = 0, ply = 0, play_ply = 0;
+		// 전술 목표 통계 (12-08 사용자 「전술마다 해야 할 일만 정해 주면 AI 가 스스로」 — AlphaStar 식 조건 보상): 팀마다
+		//   [0 우리 차례 시작 수 · 1 공 가진 차례 · 2 상대 진영에서 뺏음 · 3 잃음 · 4 잃고 4차례 안에 되찾음 · 5 패스 이어짐 · 6 진영 깊이 합(×4명) · 7 뺏고 4차례 안 슛 · 8 뺏음]
+		double stt[2][11] = {};   // + 9 이어진 패스 거리 합 · 10 우리 선수끼리 평균 거리 합 (차례 시작마다)
+		int lost_at[2] = { -100, -100 }, won_at[2] = { -100, -100 }, last_tc2 = -1;
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
 		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
 			const bool full = rng.unit() < full_frac;
@@ -218,7 +232,7 @@ int main(int argc, char **argv) {
 			az::Params p;
 			p.sims = sims, p.seed = rng.next(), p.dirichlet_eps = mine ? 0.25 : 0.0, p.top_m = 16;
 			const int mt = tac[s.turn_team];
-			if (mt >= 0 && s.phase == cf::PLAY)
+			if (mt >= 0 && s.phase == cf::PLAY)   // 전술 막대·대본 = 기본틀 (사용자 12-08 「그래도 막대라는 기본틀이 있는 게 맞다」) — 목표 보상과 함께
 				p.style_team = s.turn_team, p.style.tac = mt, p.style.eps = float(s.ball_team() == s.turn_team ? tac_eps_atk : tac_eps);
 			az::Result r = az::search(s, mine ? fnet : fonet, p);
 			if (!r.found) {
@@ -256,6 +270,27 @@ int main(int argc, char **argv) {
 			shots += a.t == A_SHOT;
 			const int b0 = s.phase == cf::PLAY ? s.ball_team() : -1, gh0 = s.goals[HOME], ga0 = s.goals[AWAY];
 			play_ply += s.phase == cf::PLAY;
+			if (s.phase == cf::PLAY && s.turn_count != last_tc2) {   // 차례 시작
+				last_tc2 = s.turn_count;
+				const int tm = s.turn_team;
+				stt[tm][0]++, stt[tm][1] += s.ball_team() == tm;
+				for (int i = 0; i < PER_TEAM; i++) {
+					const Player &q = s.players[tm * PER_TEAM + i];
+					if (q.placed())
+						stt[tm][6] += tm == HOME ? q.pos.x : W - 1 - q.pos.x;
+				}
+				double ds = 0.0;
+				int dn = 0;
+				for (int i = 0; i < PER_TEAM; i++)
+					for (int j = i + 1; j < PER_TEAM; j++) {
+						const Player &u = s.players[tm * PER_TEAM + i], &v = s.players[tm * PER_TEAM + j];
+						if (u.placed() && v.placed())
+							ds += std::abs(u.pos.x - v.pos.x) + std::abs(u.pos.y - v.pos.y), dn++;
+					}
+				stt[tm][10] += dn ? ds / dn : 0.0;
+			}
+			const int puid = a.uid, pteam = a.uid >= 0 && a.uid < PLAYERS ? s.players[a.uid].team : -1;
+			const V2 pfrom = pteam >= 0 ? s.players[a.uid].pos : V2{ 0, 0 };
 			apply_action(s, a);
 			ply++;
 			const bool scored = s.goals[HOME] != gh0 || s.goals[AWAY] != ga0;
@@ -265,6 +300,19 @@ int main(int argc, char **argv) {
 				gain = s.goals[HOME] != gh0 ? HOME : AWAY, mag = 1.0f;
 			else if (s.phase == cf::PLAY && b0 >= 0 && s.ball_team() >= 0 && s.ball_team() != b0)
 				gain = s.ball_team();
+			if (s.phase == cf::PLAY) {
+				if (!scored && gain >= 0) {   // 뺏음 (골 아님)
+					const int lo = 1 - gain;
+					const V2 bp = s.players[s.ball_owner].pos;
+					stt[gain][8]++, stt[gain][2] += (gain == HOME ? bp.x : W - 1 - bp.x) >= W / 2;
+					stt[gain][4] += s.turn_count - lost_at[gain] <= 4;
+					stt[lo][3]++, lost_at[lo] = s.turn_count, won_at[gain] = s.turn_count;
+				}
+				if (a.t == A_PASS && pteam >= 0 && s.ball_owner >= 0 && s.ball_owner != puid && s.players[s.ball_owner].team == pteam)
+					stt[pteam][5]++, stt[pteam][9] += std::abs(a.dest.x - pfrom.x) + std::abs(a.dest.y - pfrom.y);
+				if (a.t == A_SHOT && pteam >= 0 && s.turn_count - won_at[pteam] <= 4)
+					stt[pteam][7]++;
+			}
 			if (gain >= 0) {
 				for (size_t q : pend)
 					trk[q] = mover[q] == gain ? mag : -mag;
@@ -292,9 +340,32 @@ int main(int argc, char **argv) {
 			lg_win += win == learner, lg_loss += win != -1 && win != learner;
 		goals += s.goals[0] + s.goals[1];
 		moves += (long long)mover.size();
+		double sty[2] = { 0.0, 0.0 };   // 전술 목표 점수 −1~1 (전술 없는 팀 = 0)
+		for (int k = 0; k < 2; k++) {
+			if (tac[k] < 0 || style_w <= 0.0 || bsrc >= 0)
+				continue;
+			const double n = std::max(1.0, stt[k][0]), cn = s.goals[1 - k];
+			auto sq = [](double x, double mu, double sd) { return std::tanh((x - mu) / sd); };
+			const double poss = stt[k][1] / n, hi = stt[k][2], fast = stt[k][4] / std::max(1.0, stt[k][3]), pas = stt[k][5], dep = stt[k][6] / (n * PER_TEAM), ctr = stt[k][7];
+			if (tac[k] == 0)   // 게겐: 상대 진영에서 뺏음 · 잃고 빨리 되찾음
+				sty[k] = 0.5 * (sq(hi, SN[0][0], SN[0][1]) + sq(fast, SN[1][0], SN[1][1]));
+			else if (tac[k] == 1) {   // 티키 (사용자 12-08 「공 오래 · 짧은 패스로 안전하게 옆뒤로 · 서로 가까이」 + 수비 = 잃으면 바로 되찾기 — 과르디올라 바르사 6초 규칙): 점유 · 패스 이어짐 · 짧은 패스 · 가까이 · 빨리 되찾음
+				const double plen = stt[k][5] > 0 ? stt[k][9] / stt[k][5] : SN[7][0], spread = stt[k][10] / n;
+				sty[k] = (sq(poss, SN[2][0], SN[2][1]) + sq(pas, SN[3][0], SN[3][1]) + sq(-plen, -SN[7][0], SN[7][1]) + sq(-spread, -SN[8][0], SN[8][1]) + sq(fast, SN[1][0], SN[1][1])) / 5.0;
+			}
+			else   // 카테: 실점 적게 · 우리 진영 깊이 · 뺏고 바로 슛
+				sty[k] = (sq(-cn, -SN[4][0], SN[4][1]) + sq(-dep, -SN[5][0], SN[5][1]) + sq(ctr, SN[6][0], SN[6][1])) / 3.0;
+			sty_sum[tac[k]] += sty[k], sty_n[tac[k]]++;
+		}
+		if (style_dump && bsrc < 0)
+			for (int k = 0; k < 2; k++)
+				fprintf(style_dump, "%d %d %d %.4f %.0f %.4f %.0f %.4f %.0f %d %d %.3f %.3f\n", tac[k], tac[1 - k], scen_game ? 1 : 0, stt[k][1] / std::max(1.0, stt[k][0]), stt[k][2],
+						stt[k][4] / std::max(1.0, stt[k][3]), stt[k][5], stt[k][6] / (std::max(1.0, stt[k][0]) * PER_TEAM), stt[k][7], s.goals[1 - k], win == k ? 1 : win == -1 ? 0 : -1,
+						stt[k][5] > 0 ? stt[k][9] / stt[k][5] : -1.0, stt[k][10] / std::max(1.0, stt[k][0]));
 		for (size_t i = 0; i < mover.size(); i++) {
 			const int me = mover[i];
 			double z = win == -1 ? 0.0 : (win == me ? 1.0 : -1.0);
+			z = std::max(-1.0, std::min(1.0, z + style_w * (sty[me] - sty[cf::opponent(me)])));   // 영합: 상대 몫은 우리 목표의 반대
 			az::Rec &r = fout[r0 + i];
 			r.z = float(LAMBDA * z + (1.0 - LAMBDA) * r.q), r.aux = trk[i];
 			r.sd = float(std::max(-1.0, std::min(1.0, (s.goals[me] - s.goals[cf::opponent(me)]) / 2.0)));   // 점수 목표 = 최종 골 차 / 2 (2골이면 끝 — 정규는 ±1·±2)
@@ -308,8 +379,10 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld sty0=%.3f sty1=%.3f sty2=%.3f\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2],
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games);
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, sty_sum[0] / std::max(1.0, sty_n[0]), sty_sum[1] / std::max(1.0, sty_n[1]), sty_sum[2] / std::max(1.0, sty_n[2]));
+	if (style_dump)
+		fclose(style_dump);
 	return 0;
 }

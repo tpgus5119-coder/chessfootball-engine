@@ -169,8 +169,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[21] = g_team_tac[team] == 2;
 	d[22] = s.goalie(team) >= 0;   // 골대 칸에 선수가 있다 (비면 닿는 슛 = 골) — 우리 · 상대
 	d[23] = s.goalie(opp) >= 0;
-	d[24] = 0.0f;   // 빈 칸 (옛 키퍼 롱킥 힘 — 기보 크기 그대로 두려고 남김)
-	d[25] = 0.0f;
+	d[24] = g_team_tac[opp] == 0 || g_team_tac[opp] == 2;   // 상대 전술 두 칸 (게겐 10 · 티키 01 · 카테 11 — 12-08 전술 목표 보상: 상대 몫 = 우리 목표의 반대라 상대 전술을 알아야 함 · 옛 빈 칸)
+	d[25] = g_team_tac[opp] == 1 || g_team_tac[opp] == 2;
 }
 
 // 상대 칸 번호: (dx, dy) 맨해튼 1~RREL → 0~NREL−1 (−1 = 범위 밖)

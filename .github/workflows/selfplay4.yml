@@ -45,6 +45,9 @@ jobs:
           CF_BRANCH: "0.3"
           CF_KO: "0.5"
           CF_MODE: "card"
+          CF_TAC: "0.3"
+          CF_TAC_GOAL: "0.3"
+          CF_PLACE_SEARCH: "0.5"
         run: |
           N=$(nproc)
           NET=flat:champion4.bin
