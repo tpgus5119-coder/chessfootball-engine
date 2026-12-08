@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
 	FILE *style_dump = getenv("CF_STYLE_DUMP") ? fopen(getenv("CF_STYLE_DUMP"), "a") : nullptr;
 	double sty_sum[3] = {}, sty_n[3] = {};
 	// 정규화 [평균, 폭] — 전술 없는 판 실측 (CF_STYLE_DUMP · 12-08): 상대 진영 뺏음 · 빨리 되찾음 비율 · 점유 · 패스 이어짐 · 실점 · 평균 깊이 · 뺏고 바로 슛
-	static const double SN[9][2] = { { 0.41, 0.83 }, { 0.21, 0.38 }, { 0.47, 0.26 }, { 1.15, 1.72 }, { 1.31, 0.77 }, { 3.11, 0.70 }, { 0.09, 0.30 }, { 2.09, 0.86 }, { 3.53, 0.74 } };   // + 7 패스 거리 · 8 선수끼리 거리 (666 팀·판)   // 688 팀·판 (망 12-08 13시)
+	static const double SN[11][2] = { { 0.41, 0.83 }, { 0.21, 0.38 }, { 0.47, 0.26 }, { 1.15, 1.72 }, { 1.31, 0.77 }, { 3.11, 0.70 }, { 0.09, 0.30 }, { 2.09, 0.86 }, { 3.53, 0.74 }, { 0.053, 0.234 }, { 0.016, 0.126 } };   // + 7 패스 거리 · 8 선수끼리 거리 (666 팀·판) · 9 높이 뺏고 슛 · 10 낮게 뺏고 슛 (436 팀·판)   // 688 팀·판 (망 12-08 13시)
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
 	Snap pool[3][1];
@@ -222,8 +222,8 @@ int main(int argc, char **argv) {
 		int guard = 0, ply = 0, play_ply = 0;
 		// 전술 목표 통계 (12-08 사용자 「전술마다 해야 할 일만 정해 주면 AI 가 스스로」 — AlphaStar 식 조건 보상): 팀마다
 		//   [0 우리 차례 시작 수 · 1 공 가진 차례 · 2 상대 진영에서 뺏음 · 3 잃음 · 4 잃고 4차례 안에 되찾음 · 5 패스 이어짐 · 6 진영 깊이 합(×4명) · 7 뺏고 4차례 안 슛 · 8 뺏음]
-		double stt[2][11] = {};   // + 9 이어진 패스 거리 합 · 10 우리 선수끼리 평균 거리 합 (차례 시작마다)
-		int lost_at[2] = { -100, -100 }, won_at[2] = { -100, -100 }, last_tc2 = -1;
+		double stt[2][13] = {};   // + 9 이어진 패스 거리 합 · 10 우리 선수끼리 평균 거리 합 (차례 시작마다)
+		int lost_at[2] = { -100, -100 }, won_at[2] = { -100, -100 }, won_hi_at[2] = { -100, -100 }, last_tc2 = -1;   // + 11 뺏고 4차례 안 긴 패스(5칸+) · 12 상대 진영에서 뺏고 4차례 안 슛
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
 		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
 			const bool full = rng.unit() < full_frac;
@@ -304,14 +304,21 @@ int main(int argc, char **argv) {
 				if (!scored && gain >= 0) {   // 뺏음 (골 아님)
 					const int lo = 1 - gain;
 					const V2 bp = s.players[s.ball_owner].pos;
-					stt[gain][8]++, stt[gain][2] += (gain == HOME ? bp.x : W - 1 - bp.x) >= W / 2;
+					const bool hi_win = (gain == HOME ? bp.x : W - 1 - bp.x) >= W / 2;
+					stt[gain][8]++, stt[gain][2] += hi_win;
+					if (hi_win)
+						won_hi_at[gain] = s.turn_count;
 					stt[gain][4] += s.turn_count - lost_at[gain] <= 4;
 					stt[lo][3]++, lost_at[lo] = s.turn_count, won_at[gain] = s.turn_count;
 				}
 				if (a.t == A_PASS && pteam >= 0 && s.ball_owner >= 0 && s.ball_owner != puid && s.players[s.ball_owner].team == pteam)
 					stt[pteam][5]++, stt[pteam][9] += std::abs(a.dest.x - pfrom.x) + std::abs(a.dest.y - pfrom.y);
+				if (a.t == A_PASS && pteam >= 0 && std::abs(a.dest.x - pfrom.x) + std::abs(a.dest.y - pfrom.y) >= 5 && s.turn_count - won_at[pteam] <= 4)
+					stt[pteam][11]++;
 				if (a.t == A_SHOT && pteam >= 0 && s.turn_count - won_at[pteam] <= 4)
 					stt[pteam][7]++;
+				if (a.t == A_SHOT && pteam >= 0 && s.turn_count - won_hi_at[pteam] <= 4)
+					stt[pteam][12]++;
 			}
 			if (gain >= 0) {
 				for (size_t q : pend)
@@ -347,21 +354,22 @@ int main(int argc, char **argv) {
 			const double n = std::max(1.0, stt[k][0]), cn = s.goals[1 - k];
 			auto sq = [](double x, double mu, double sd) { return std::tanh((x - mu) / sd); };
 			const double poss = stt[k][1] / n, hi = stt[k][2], fast = stt[k][4] / std::max(1.0, stt[k][3]), pas = stt[k][5], dep = stt[k][6] / (n * PER_TEAM), ctr = stt[k][7];
-			if (tac[k] == 0)   // 게겐: 상대 진영에서 뺏음 · 잃고 빨리 되찾음
-				sty[k] = 0.5 * (sq(hi, SN[0][0], SN[0][1]) + sq(fast, SN[1][0], SN[1][1]));
+			// 세 전술이 겹치지 않게 (사용자 12-08 「바로 뺏기가 게겐과 같잖아 — 분명하게 달라야」): 어디서 막나 · 어떻게 뺏나 · 어떻게 치나가 서로 다름
+			if (tac[k] == 0)   // 게겐 (클롭): 높은 라인 · 상대 진영에서 뺏음 · 높이 뺏고 바로 슛
+				sty[k] = (sq(hi, SN[0][0], SN[0][1]) + sq(stt[k][12], SN[9][0], SN[9][1]) + sq(dep, SN[5][0], SN[5][1])) / 3.0;
 			else if (tac[k] == 1) {   // 티키 (사용자 12-08 「공 오래 · 짧은 패스로 안전하게 옆뒤로 · 서로 가까이」 + 수비 = 잃으면 바로 되찾기 — 과르디올라 바르사 6초 규칙): 점유 · 패스 이어짐 · 짧은 패스 · 가까이 · 빨리 되찾음
 				const double plen = stt[k][5] > 0 ? stt[k][9] / stt[k][5] : SN[7][0], spread = stt[k][10] / n;
-				sty[k] = (sq(poss, SN[2][0], SN[2][1]) + sq(pas, SN[3][0], SN[3][1]) + sq(-plen, -SN[7][0], SN[7][1]) + sq(-spread, -SN[8][0], SN[8][1]) + sq(fast, SN[1][0], SN[1][1])) / 5.0;
+				sty[k] = (sq(poss, SN[2][0], SN[2][1]) + sq(pas, SN[3][0], SN[3][1]) + sq(-plen, -SN[7][0], SN[7][1]) + sq(-spread, -SN[8][0], SN[8][1])) / 4.0;   // 수비는 공을 오래 가져 막음 (크루이프 「공이 우리에게 있으면 상대는 못 넣는다」) — 되찾기는 게겐 몫
 			}
-			else   // 카테: 실점 적게 · 우리 진영 깊이 · 뺏고 바로 슛
-				sty[k] = (sq(-cn, -SN[4][0], SN[4][1]) + sq(-dep, -SN[5][0], SN[5][1]) + sq(ctr, SN[6][0], SN[6][1])) / 3.0;
+			else   // 카테 (에레라 인테르): 실점 적게 · 내려섬 · 우리 진영에서 뺏고 바로 슛(역습)
+				sty[k] = (sq(-cn, -SN[4][0], SN[4][1]) + sq(-dep, -SN[5][0], SN[5][1]) + sq(stt[k][7] - stt[k][12], SN[10][0], SN[10][1])) / 3.0;
 			sty_sum[tac[k]] += sty[k], sty_n[tac[k]]++;
 		}
 		if (style_dump && bsrc < 0)
 			for (int k = 0; k < 2; k++)
-				fprintf(style_dump, "%d %d %d %.4f %.0f %.4f %.0f %.4f %.0f %d %d %.3f %.3f\n", tac[k], tac[1 - k], scen_game ? 1 : 0, stt[k][1] / std::max(1.0, stt[k][0]), stt[k][2],
+				fprintf(style_dump, "%d %d %d %.4f %.0f %.4f %.0f %.4f %.0f %d %d %.3f %.3f %.0f %.0f %.0f\n", tac[k], tac[1 - k], scen_game ? 1 : 0, stt[k][1] / std::max(1.0, stt[k][0]), stt[k][2],
 						stt[k][4] / std::max(1.0, stt[k][3]), stt[k][5], stt[k][6] / (std::max(1.0, stt[k][0]) * PER_TEAM), stt[k][7], s.goals[1 - k], win == k ? 1 : win == -1 ? 0 : -1,
-						stt[k][5] > 0 ? stt[k][9] / stt[k][5] : -1.0, stt[k][10] / std::max(1.0, stt[k][0]));
+						stt[k][5] > 0 ? stt[k][9] / stt[k][5] : -1.0, stt[k][10] / std::max(1.0, stt[k][0]), stt[k][8], stt[k][11], stt[k][12]);
 		for (size_t i = 0; i < mover.size(); i++) {
 			const int me = mover[i];
 			double z = win == -1 ? 0.0 : (win == me ? 1.0 : -1.0);
