@@ -51,7 +51,7 @@ struct Role {
 	unsigned f;
 	int dy = -1, ay = -1;   // 개인 역할의 줄(가로 칸 y 0~5 — 공 없을 때 · 우리 공일 때 · −1 = 없음) — 12-08 사용자 「누가 누구 곁에 · 위아래·좌우·대각까지 모든 위치」
 };
-constexpr int JOB_N = 15;
+constexpr int JOB_N = 16;   // 직업 번호 0~15 (15 = 엔진 — 12-08 15 로 두어 ROLE[.][ENGINE] 이 표 밖을 써서 측정·사다리 도구가 죽었다)
 Role ROLE[TAC_N][JOB_N];
 const Role MID{ 3, 5, 4, 6, 0 };   // 유망주·역할표 밖 = 중원
 
