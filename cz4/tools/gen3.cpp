@@ -222,7 +222,7 @@ int main(int argc, char **argv) {
 		int guard = 0, ply = 0, play_ply = 0;
 		// 전술 목표 통계 (12-08 사용자 「전술마다 해야 할 일만 정해 주면 AI 가 스스로」 — AlphaStar 식 조건 보상): 팀마다
 		//   [0 우리 차례 시작 수 · 1 공 가진 차례 · 2 상대 진영에서 뺏음 · 3 잃음 · 4 잃고 4차례 안에 되찾음 · 5 패스 이어짐 · 6 진영 깊이 합(×4명) · 7 뺏고 4차례 안 슛 · 8 뺏음]
-		double stt[2][13] = {};   // + 9 이어진 패스 거리 합 · 10 우리 선수끼리 평균 거리 합 (차례 시작마다)
+		double stt[2][15] = {};   // + 13 공 없을 때 깊이 합 · 14 공 없는 차례 수   // + 9 이어진 패스 거리 합 · 10 우리 선수끼리 평균 거리 합 (차례 시작마다)
 		int lost_at[2] = { -100, -100 }, won_at[2] = { -100, -100 }, won_hi_at[2] = { -100, -100 }, last_tc2 = -1;   // + 11 뺏고 4차례 안 긴 패스(5칸+) · 12 상대 진영에서 뺏고 4차례 안 슛
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
 		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
@@ -278,7 +278,10 @@ int main(int argc, char **argv) {
 					const Player &q = s.players[tm * PER_TEAM + i];
 					if (q.placed())
 						stt[tm][6] += tm == HOME ? q.pos.x : W - 1 - q.pos.x;
+					if (q.placed() && s.ball_team() != tm)
+						stt[tm][13] += tm == HOME ? q.pos.x : W - 1 - q.pos.x;
 				}
+				stt[tm][14] += s.ball_team() != tm;
 				double ds = 0.0;
 				int dn = 0;
 				for (int i = 0; i < PER_TEAM; i++)
@@ -367,9 +370,9 @@ int main(int argc, char **argv) {
 		}
 		if (style_dump && bsrc < 0)
 			for (int k = 0; k < 2; k++)
-				fprintf(style_dump, "%d %d %d %.4f %.0f %.4f %.0f %.4f %.0f %d %d %.3f %.3f %.0f %.0f %.0f\n", tac[k], tac[1 - k], scen_game ? 1 : 0, stt[k][1] / std::max(1.0, stt[k][0]), stt[k][2],
+				fprintf(style_dump, "%d %d %d %.4f %.0f %.4f %.0f %.4f %.0f %d %d %.3f %.3f %.0f %.0f %.0f %.3f\n", tac[k], tac[1 - k], scen_game ? 1 : 0, stt[k][1] / std::max(1.0, stt[k][0]), stt[k][2],
 						stt[k][4] / std::max(1.0, stt[k][3]), stt[k][5], stt[k][6] / (std::max(1.0, stt[k][0]) * PER_TEAM), stt[k][7], s.goals[1 - k], win == k ? 1 : win == -1 ? 0 : -1,
-						stt[k][5] > 0 ? stt[k][9] / stt[k][5] : -1.0, stt[k][10] / std::max(1.0, stt[k][0]), stt[k][8], stt[k][11], stt[k][12]);
+						stt[k][5] > 0 ? stt[k][9] / stt[k][5] : -1.0, stt[k][10] / std::max(1.0, stt[k][0]), stt[k][8], stt[k][11], stt[k][12], stt[k][13] / (std::max(1.0, stt[k][14]) * PER_TEAM));
 		for (size_t i = 0; i < mover.size(); i++) {
 			const int me = mover[i];
 			double z = win == -1 ? 0.0 : (win == me ? 1.0 : -1.0);
