@@ -148,14 +148,13 @@ int main(int argc, char **argv) {
 		league_frac = atof(argv[9]);
 	}
 	const double branch_frac = envf("CF_BRANCH", 0.15);   // CF_KO 는 옛것 (토너먼트·연장 없음 — 12-05 ⑨ 최종)
-	// 전술 자가학습 (12-07 사용자 「각 전술로 자가학습 — 지금 망을 바탕으로」): 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic — 직업 역할표 끔)대로 둔다.
+	// 전술 자가학습 (12-07 사용자 「각 전술로 자가학습 — 지금 망을 바탕으로」): 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic — 12-08 개인 역할 지움 · 팀 자리만)대로 둔다.
 	//   망 입력 전술 칸(g_team_tac) 켬 · 허용 폭 CF_TAC_EPS · 정책 목표 = 개선 정책과 실제 둔 수를 CF_TAC_PI 로 섞음 · 리그 상대(옛 단)는 전술 없음. 대본이 링크 안 됐으면 꺼짐
 	const double tac_frac = az::g_tac_score ? envf("CF_TAC", 0.3) : 0.0, tac_eps = envf("CF_TAC_EPS", 0.15), tac_pi = envf("CF_TAC_PI", 0.5);
 	// 전술 상황판 (12-07 사용자 「며칠 기다리지 말고 임의로 그 상황이 되게 세팅」): 전술 팀이 있는 판의 CF_SCEN 은 그 전술이 드러나는 자리(scen.h)에서 시작
 	const double scen_frac = envf("CF_SCEN", 0.5);
 	// 공 가진 차례의 허용 폭은 따로 좁게 (12-07 온 경기 실측 240판: 공격도 0.15 면 뺏김 1.10 → 1.95 · 승률 게겐 38 % — 공격 0.06 이면 47 %)
 	const double tac_eps_atk = envf("CF_TAC_EPS_ATK", 0.06);
-	az::set_job_roles(false);
 	long long tac_games[3] = {}, tac_win[3] = {}, tac_loss[3] = {};
 	constexpr double LAMBDA = 0.7, MISS_V = 1.0;   // 가치 목표 λ · 「가치가 크게 틀림」 문턱
 	std::vector<az::Rec> fout;
