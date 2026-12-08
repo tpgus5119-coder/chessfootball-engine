@@ -17,6 +17,7 @@ void set_tac_slider(int tac, int i, float v);  // 화면·측정이 고친다 (�
 constexpr int X_N = 10;      // 실측 후보 막대 (드리블 길이 · 공 있을 때 앞뒤 간격 · 수비 폭 · 슛 거리 · 안전↔모험 · 역압박 인원 · 역습 · 공 없을 때 앞뒤 간격) — 기본값 = 덤 없음
 float tac_extra(int tac, int i);
 void set_tac_extra(int tac, int i, float v);
+void set_wait(int d, float y);   // 카테 대기 자리 (측정용)
 float tac_eps(int tac);
 // 개인 역할 (12-07): 선수(uid)마다 공 없을 때 깊이 d0~d1(d0 < 0 = 골대 칸) · 우리 공일 때 깊이 a0~a1 · 임무 비트. clear_roles = 직업 기본 역할로
 enum : unsigned { DUTY_PRESS = 1, DUTY_MARK = 2, DUTY_RUN = 4, DUTY_FIN = 8, DUTY_CARRY = 16, DUTY_LINK = 32, DUTY_STAY = 128 };   // 압박 · 마크 · 침투 · 마무리 · 운반 · 연결 · 수비 때 앞에 남기

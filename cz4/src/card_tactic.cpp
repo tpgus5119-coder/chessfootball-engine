@@ -41,6 +41,8 @@ float XS[TAC_N][X_N] = { { -1, 5, 5, 5, 5, 1, 5, 5, 0, 0 }, { -1, 5, 5, 5, 5, 1,
 enum { X_DLEN, X_GAP, X_DWIDE, X_SHOT, X_RISK, X_CPRESS, X_CTR, X_DGAP, X_OUT, X_MZONE };   // 8 앞에 남는 인원(0·1 — 가장 앞 선수가 수비 때도 깊이 5~7 에 남고, 뺏으면 그에게 길게) · 9 마크는 제 자리 안에서만(1)
 constexpr int DANGER_D = 3;   // 위험 지대 = 우리 골대 앞 깊이 3 안 (슛 평균 거리 2칸 + 한 걸음)
 constexpr float EPS = 0.06f;   // 허용 폭 (유저 막대 아님)
+int WAIT_D = 4;          // 카테 대기 자리 깊이 (모드 3) — 측정 도구가 바꿔 본다 (set_wait)
+float WAIT_Y = 2.5f;     // 그 줄 (2.5 = 가운데)
 float ARCH_PULL = 0.6f;   // 개인 역할 자리로 끄는 힘 (칸마다) — 측정 도구가 바꿔 본다 (set_arch_pull)
 
 // ---------- 직업 역할 (문서 5절 — 자리 깊이 · 임무) ----------
@@ -340,7 +342,7 @@ float defend(const State &s, const Sit &x, const float *S, int tac, const Player
 	const bool out = waiter(s, x, tac) == p.uid;   // 앞에 남는 선수 (막대 「앞에 남는 인원」이면 가장 앞 선수 · 개인 역할이면 「앞에 남기」 임무)
 	if (out) {
 		if (a.t == A_MOVE && out_mode(s, p.uid, tac) >= 3) {   // 3 = 우리 진영 맨 앞(깊이 4) 가운데에 서서 기다림 — 어디서 뺏든 닿기 쉽고 바로 나감 (12-08 사용자)
-			auto far = [&](V2 t) { return float(std::abs(depth(x.team, t) - 4)) + std::fabs(float(t.y) - 2.5f); };
+			auto far = [&](V2 t) { return float(std::abs(depth(x.team, t) - WAIT_D)) + std::fabs(float(t.y) - WAIT_Y); };
 			return 0.5f * (far(p.pos) - far(a.dest));
 		}
 		if (a.t == A_MOVE && out_mode(s, p.uid, tac) >= 2)   // 2 = 뺏으면 바로 받게, 공에서 패스 닿는 범위(기본 킥 범위) 안 가장 앞에서 기다린다 (12-07 사용자)
@@ -579,6 +581,7 @@ void set_tac_extra(int tac, int i, float v) {
 	if (tac >= 0 && tac < TAC_N && i >= 0 && i < X_N)
 		XS[tac][i] = v;
 }
+void set_wait(int d, float y) { WAIT_D = d, WAIT_Y = y; }
 float tac_eps(int tac) { return tac >= 0 && tac < TAC_N ? EPS : 0.0f; }
 
 uint32_t pos_key(const State &s) {
