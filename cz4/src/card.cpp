@@ -120,8 +120,8 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 
 // 체력 쓰기 — 행동·태세마다 1 (부스터 곁 −1) · 쓴 선수는 그 차례 끝에 회복 없음
 static bool spent_out(const Player &p) { return MATCH_STAMINA && stam(p) < 1; }
-// 엔진 (12-07 사용자 「늘 체력 2 소모 · 액션 포인트 0 소모 · 체력이 2보다 적으면 행동 못 함 · 부스터 예외 없음」): 모든 행동 = 체력 2(부스터 곁 1) · 포인트 안 씀
-static bool cant_act(const Player &p) { return MATCH_STAMINA && stam(p) < (p.position == ENGINE ? 2 : 1); }   // 체력 0 = 행동 불가 (경기 안 체력이 켜졌을 때만)
+// 엔진 (12-07 사용자 「포인트 0 소모 · 부스터 예외 없음」 · 12-08 「3체력 소모로」): 모든 행동 = 체력 ENGINE_COST(부스터 곁 −1) · 포인트 안 씀 · 체력이 그보다 적으면 행동 못 함
+static bool cant_act(const Player &p) { return MATCH_STAMINA && stam(p) < (p.position == ENGINE ? ENGINE_COST : 1); }   // 체력 0 = 행동 불가 (경기 안 체력이 켜졌을 때만)
 
 // 부스터: 행동을 시작할 때 곁(4방향)에 우리 부스터가 있으면 그 행동 체력 −1 — 공·태세와 상관없이 늘 켜짐
 static bool boosted(const State &s, const Player &p) {
@@ -1058,7 +1058,7 @@ static void pay_point(State &s, int uid, bool keep = false) {
 	if (s.keeper == p.team)
 		s.keeper = -1;   // 공을 쥔 골대 칸 선수(그 팀에서 혼자 행동할 수 있음)가 행동 = 공을 손에서 뗌 (킥·드리블 — 12-05 ⑤)
 	if (p.position == ENGINE)
-		tire(s, uid, 2);   // 엔진 = 체력 2 · 포인트 없음
+		tire(s, uid, ENGINE_COST);   // 엔진 = 체력 3 · 포인트 없음 (12-08)
 	else
 		s.pts -= 1, tire(s, uid);
 	if (!keep)

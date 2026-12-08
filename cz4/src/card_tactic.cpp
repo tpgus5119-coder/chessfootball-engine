@@ -217,9 +217,9 @@ int waiter(const State &s, const Sit &x, int tac) {
 	return x.deep[x.nn - 1];
 }
 inline float out_mode(const State &s, int uid, int tac) { return uid >= 0 && has_arch(s.players[uid]) ? 2.0f : XS[tac][X_OUT]; }
-// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 엔진은 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-08 사용자 「엔진으로 무료 이동 후 무료 패스」 — 이동·패스 체력 2+2)
+// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 엔진은 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-08 사용자 「엔진으로 무료 이동 후 무료 패스」 — 이동·패스 체력 둘 몫 — 12-08 부터 3+3)
 int deliver_range(const State &s, const Player &hp) {
-	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && stam(hp) >= 4 ? move_stat(hp) : 0);
+	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && stam(hp) >= 2 * ENGINE_COST ? move_stat(hp) : 0);
 }
 
 // 공 가진 선수 (막대 1~4 · 역습이면 앞으로·길게가 더 세짐)
