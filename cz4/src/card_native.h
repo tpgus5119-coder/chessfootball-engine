@@ -50,7 +50,6 @@ public:
 	bool ai_load(const PackedByteArray &bytes);
 	bool ai_ready() const;
 	PackedInt32Array ai_pick(int sims, int seed, int exclude_uid = -1) const;   // exclude_uid = 그 선수 수는 빼고 (선수 모드 동료)
-	void ai_style(int team, float poss, float ctr, float press, float hold);   // 팀 성격 덤 — team −1 = 끔
 	void ai_tactic(int team, int tac);                     // 전술 대본 — 막대 = docs/전술_대본_2026-11-22.md 3절
 	float tac_slider(int tac, int i) const;                // 막대 0~13 (문서 번호 −1) · 값 0~10
 	void set_tac_slider(int tac, int i, float v);

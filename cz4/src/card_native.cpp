@@ -48,7 +48,6 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("ai_load", "bytes"), &CardNative::ai_load);
 	ClassDB::bind_method(D_METHOD("ai_ready"), &CardNative::ai_ready);
 	ClassDB::bind_method(D_METHOD("ai_pick", "sims", "seed", "exclude_uid"), &CardNative::ai_pick, DEFVAL(-1));
-	ClassDB::bind_method(D_METHOD("ai_style", "team", "poss", "ctr", "press", "hold"), &CardNative::ai_style);
 	ClassDB::bind_method(D_METHOD("ai_tactic", "team", "tac"), &CardNative::ai_tactic);
 	ClassDB::bind_method(D_METHOD("tac_slider", "tac", "i"), &CardNative::tac_slider);
 	ClassDB::bind_method(D_METHOD("set_tac_slider", "tac", "i", "v"), &CardNative::set_tac_slider);
@@ -411,15 +410,7 @@ static ck::Action draft_vary(const ck::State &s, const ck::az::Result &r, unsign
 	return r.acts[ok.back()];
 }
 
-void CardNative::ai_style(int team, float poss, float ctr, float press, float hold) {
-	style_team = team;
-	style.poss = poss;
-	style.ctr = ctr;
-	style.press = press;
-	style.hold = hold;
-}
-
-void CardNative::ai_tactic(int team, int tac) {   // 전술 대본 (card_tactic.cpp): tac 0 게겐 · 1 티키 · 2 카테 · −1 끔 — 덤(ai_style)과 같은 팀에 건다
+void CardNative::ai_tactic(int team, int tac) {   // 전술 대본 (card_tactic.cpp): tac 0 게겐 · 1 티키 · 2 카테 · −1 끔 — 그 팀에만
 	style_team = team;
 	style.tac = tac >= 0 && tac < ck::az::TAC_N ? tac : -1;
 	ck::az::g_team_tac[0] = ck::az::g_team_tac[1] = -1;   // 망 입력의 전술 칸 (12-07 전술 자가학습) — 전술 팀만
