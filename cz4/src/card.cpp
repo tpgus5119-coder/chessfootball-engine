@@ -348,10 +348,11 @@ static void wall_stand(State &s, int team) {
 	}
 }
 
-static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 2 · 우리 팀 모든 선수 체력 +1 (12-05 ⑬) · 태세는 안 풀린다 · 월 상시 존 다시 채움
+static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 2 · 우리 팀 태세 아닌 선수 체력 +1 (12-05 ⑬ · 12-09) · 태세는 안 풀린다 · 월 상시 존 다시 채움
 	for (Player &p : s.players) {
 		p.acted = 0;   // 행동 표시는 그 차례 안에서만
-		if (MATCH_STAMINA && p.team == team && p.position >= 0 && s.tturn[team] > 0)   // 경기 첫 차례는 회복 없음 — 홈에서 보던 체력 그대로 시작 (12-09 사용자)
+		if (MATCH_STAMINA && p.team == team && p.position >= 0 && s.tturn[team] > 0   // 경기 첫 차례는 회복 없음 — 홈에서 보던 체력 그대로 시작 (12-09 사용자)
+				&& !(p.tai && !p.aut))   // 태세 중이면 회복 없음 (12-09 사용자 「태세 하고 있는 동안 체력 1 회복 못 얻도록」) — 월 상시 존(aut)은 태세를 켠 게 아니라 회복함
 			p.fat = std::max(0, p.fat - REST_TURN);
 	}
 	wall_stand(s, team);
