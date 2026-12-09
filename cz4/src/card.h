@@ -14,7 +14,7 @@ namespace cf {
 namespace card {
 
 constexpr int WIN_GOALS = 2;          // 먼저 2골이면 승리 (12-05 ⑨)
-constexpr int TURN_CAP = 200;         // 두 팀 합 200차례(팀당 100)가 되면 끝 — 골 많은 팀 승 · 같으면 무승부 (12-05 ⑨ 최종 · 망 입력엔 남은 차례를 안 넣는다 — 시간 끌기 방지)
+constexpr int TURN_CAP = 100;         // 두 팀 합 100차례(팀당 50)가 되면 끝 — 골 많은 팀 승 · 같으면 게임은 골든골·자가학습은 무승부 (12-09 사용자 「합 100」 — 옛 200 · 12-05 ⑨ · 망 입력엔 남은 차례를 안 넣는다 — 시간 끌기 방지)
 enum CardType { C_KICK = 0, C_MOVE = 1, C_DEF = 2, C_SHOT = 3 };   // act_range 의 범위 종류 — C_KICK = 패스 · C_SHOT = 슛 (12-04 킥 합침 뒤 범위는 같다)
 enum Role { R_ATK = 0, R_DEF = 1 };   // 공 가진 팀 = 공격
 constexpr int CARD_POOL_N = 12;       // 직업 11 (12-05 ⑭ 엔진 삭제 · 12-04 킥 합침 — 마에스트로·매지션 없앰)
@@ -72,7 +72,8 @@ struct State {
 	int poss_turn = 0;                     // 공 임자 팀이 바뀐 때의 turn_count (전술 대본만 — 규칙엔 안 쓴다)
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][CARD_POOL_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다)
-	unsigned char spare[4] = {};  // 채움 바이트 없음: rep 8×12 + 4 = 100 (4 배수 — 옛 knockout·ot 자리 · 12-05 ⑨ 최종에서 없앰)
+	unsigned char golden = 0;     // 1 = 실제 게임: 200차례 끝에 같으면 골든골(다음 골이 이김) · 0 = 자가학습: 무승부 (12-09 사용자 「무승부는 자가학습 때만」)
+	unsigned char spare[3] = {};  // 채움 바이트 없음: rep 8×12 + 4 = 100 (4 배수 — 옛 knockout·ot 자리 · 12-05 ⑨ 최종에서 없앰)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)

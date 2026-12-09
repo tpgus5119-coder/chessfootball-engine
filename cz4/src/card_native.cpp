@@ -67,6 +67,7 @@ void CardNative::note() {
 
 void CardNative::new_match(int first) {
 	ck::new_match(state, first);
+	state.golden = 1;   // 게임은 무승부 없음 — 골든골 (자가학습은 ck 를 바로 써서 0)
 	last_events.clear();
 	seen.clear();
 	goal_mark = 0, goal_sum = 0;

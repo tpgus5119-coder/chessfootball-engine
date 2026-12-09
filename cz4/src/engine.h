@@ -31,7 +31,7 @@ enum Phase { PLACEMENT = 0, PLAY = 1, GAME_OVER = 2 };
 // 빈 번호 11·12 = 옛 매지션·마에스트로 (12-04 킥 합침 — 옛 저장은 core/career.gd 가 포처·캐논으로 옮긴다)
 enum Pos { PROSPECT = 0, CANNON = 1, TOWER = 2, TRICKSTER = 3, TITAN = 4, MARKER = 5,
 	HUNTER = 6, MULTI = 7, WALL = 8, STRIKER = 9, SPRINTER = 10, BOOSTER = 14, ENGINE = 15 };   // 15 = 엔진 (12-07 다시 — 늘 체력 ENGINE_COST·포인트 없이)
-constexpr int ENGINE_COST = 3;   // 엔진 행동 하나 = 체력 3 · 포인트 0 · 체력 3 미만이면 못 함 (12-08 사용자 「엔진 3체력 소모로 바꿔라」 — 옛 2)
+constexpr int ENGINE_COST = 2;   // 엔진 행동 하나 = 체력 2 · 포인트 0 · 체력 2 미만이면 못 함 (12-09 사용자 「엔진 2소모로 — 3은 너무 쓰레기」 · 12-08 의 3 되돌림)
 
 inline bool in_bounds(V2 t) { return t.x >= 0 && t.x < W && t.y >= 0 && t.y < H; }
 inline int idx(V2 t) { return t.y * W + t.x; } // in_bounds 전제

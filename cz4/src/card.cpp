@@ -120,7 +120,7 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 
 // 체력 쓰기 — 행동·태세마다 1 (부스터 곁 −1) · 쓴 선수는 그 차례 끝에 회복 없음
 static bool spent_out(const Player &p) { return MATCH_STAMINA && stam(p) < 1; }
-// 엔진 (12-07 사용자 「포인트 0 소모 · 부스터 예외 없음」 · 12-08 「3체력 소모로」): 모든 행동 = 체력 ENGINE_COST(부스터 곁 −1) · 포인트 안 씀 · 체력이 그보다 적으면 행동 못 함
+// 엔진 (12-07 사용자 「포인트 0 소모 · 부스터 예외 없음」 · 12-08 「3체력 소모로」 · 12-09 다시 2): 모든 행동 = 체력 ENGINE_COST(부스터 곁 −1) · 포인트 안 씀 · 체력이 그보다 적으면 행동 못 함
 static bool cant_act(const Player &p) { return MATCH_STAMINA && stam(p) < (p.position == ENGINE ? ENGINE_COST : 1); }   // 체력 0 = 행동 불가 (경기 안 체력이 켜졌을 때만)
 
 // 부스터: 행동을 시작할 때 곁(4방향)에 우리 부스터가 있으면 그 행동 체력 −1 — 공·태세와 상관없이 늘 켜짐
@@ -249,8 +249,12 @@ int act_power(const State &s, const Player &p, int use, int dist) {
 }
 
 // 범위 = 기본 + 전문 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — +1) · 마커 곁 −1
+// 1차 성장(킥·무브) = 힘 +1 · 범위 +1 (12-09 사용자 「범위도 +1 — 캐논·스나이퍼·타워가 롱킥」) — 그 계열 직업(전직 = 1차를 지남) · 1차로 그 계열을 고른 신입생
+// 무브도 같은 꼴 (12-09 사용자 「무브도 범위 +1 · 디펜스·체력은 스탯 +1 만」) — st = ST_KICK·ST_DRIBBLE
+static int grown(const Player &p, int st) { return family_of(p.position) == st || (p.position == PROSPECT && p.bonus[st] >= 1) ? 1 : 0; }
+
 int act_range(const State &s, const Player &p, int want) {
-	int r = want == C_MOVE ? MOVE_RANGE + lv_if(p, SPRINTER) : KICK_RANGE + lv_if(p, CANNON);
+	int r = want == C_MOVE ? MOVE_RANGE + lv_if(p, SPRINTER) + grown(p, ST_DRIBBLE) : KICK_RANGE + lv_if(p, CANNON) + grown(p, ST_KICK);
 	r += multi_bonus(p);   // 멀티
 	if (marked(s, p))
 		r -= 1;
@@ -446,7 +450,7 @@ void set_trial(State &s, int team_n) {
 
 // ---------- 시간 ----------
 
-// 경기 끝 = 먼저 2골 넣은 팀 승 · 또는 두 팀 합 TURN_CAP 차례가 되면 골 많은 팀 승 · 같으면 무승부(winner −1) — 연장 없음 (12-05 ⑨ 최종 · 실제 게임·학습 같은 규칙)
+// 경기 끝 = 먼저 2골 넣은 팀 승 · 또는 두 팀 합 TURN_CAP 차례가 되면 골 많은 팀 승 · 같으면 게임은 골든골(s.golden), 자가학습만 무승부(winner −1) (12-09 사용자)
 static bool clock(State &s) {
 	for (int t = 0; t < 2; t++)
 		if (s.goals[t] >= WIN_GOALS) {
@@ -455,6 +459,8 @@ static bool clock(State &s) {
 			return true;
 		}
 	if (s.turn_count < TURN_CAP)
+		return false;
+	if (s.golden && s.goals[HOME] == s.goals[AWAY])   // 골든골 — 같으면 계속, 다음 골이 나는 순간(do_shot → clock) 끝
 		return false;
 	s.phase = GAME_OVER;
 	s.winner = s.goals[HOME] != s.goals[AWAY] ? (s.goals[HOME] > s.goals[AWAY] ? HOME : AWAY) : -1;
@@ -1090,7 +1096,7 @@ static void pay_point(State &s, int uid, bool keep = false) {
 	if (s.keeper == p.team)
 		s.keeper = -1;   // 공을 쥔 골대 칸 선수(그 팀에서 혼자 행동할 수 있음)가 행동 = 공을 손에서 뗌 (킥·드리블 — 12-05 ⑤)
 	if (p.position == ENGINE)
-		tire(s, uid, ENGINE_COST);   // 엔진 = 체력 3 · 포인트 없음 (12-08)
+		tire(s, uid, ENGINE_COST);   // 엔진 = 체력 2 · 포인트 없음 (12-09)
 	else
 		s.pts -= 1, tire(s, uid);
 	if (!keep)
