@@ -113,7 +113,7 @@ int rest_n(const Sit &x, const float *S) {
 }
 // 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 엔진은 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다
 int deliver_range(const State &s, const Player &hp) {
-	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && stam(hp) >= 2 * ENGINE_COST ? move_stat(hp) : 0);
+	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && stam(hp) >= 2 * ENGINE_COST ? move_stat(s, hp) : 0);
 }
 
 // 공 가진 선수 (막대 1~3 · 10 이면 앞 선수에게 곧장)

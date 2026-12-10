@@ -105,7 +105,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		}
 		addp(in, OFF_PIECE + (rel * NPOS + sl) * NF, q, team);
 		if (q.tai && s.ball_owner != q.uid)
-			addp(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, q.stance - 1))) * NF, q, team);   // 태세 수치 0~1·2·3·4+
+			addp(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, stance_now(s, q) - 1))) * NF, q, team);   // 태세 수치 0~1·2·3·4+
 		if (s.ball_owner == q.uid)
 			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
@@ -146,7 +146,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	float *d = in.dense;
 	d[0] = s.phase == PLACEMENT;
 	d[1] = s.phase == PLAY;
-	d[2] = float(s.hold) / 5.0f;
+	d[2] = float(hold_now(s)) / 5.0f;   // 지금 버티는 힘 (포위 −1)
 	d[3] = g_team_tac[team] == 0;   // 우리 팀 전술 = 게겐프레싱 (d[20] 티키타카 · d[21] 카테나치오)
 	d[4] = float(s.goals[team]) / 2.0f;
 	d[5] = float(s.goals[opp]) / 2.0f;

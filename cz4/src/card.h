@@ -94,7 +94,11 @@ int zone_tiles(const State &s, const Player &p, V2 out[4]);
 enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
 int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리
 int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
-int move_stat(const Player &p);   // 무브 수치 (거리 전)
+int move_stat(const State &s, const Player &p);   // 무브 수치 (거리 전 · 포위 −1)
+// 포위 (spec 2.4): 상하좌우 네 면이 모두 막힘(판 밖·적·아군) = 킥·무브·디펜스 −1 · 킥·무브 범위 −1 — 저장 없이 그 순간 판에서 (act_power·act_range 가 깎는다)
+bool surrounded(const State &s, const Player &p);
+int stance_now(const State &s, const Player &p);   // 지금 태세 힘 = 적어 둔 태세 힘(Player.stance — 포위를 빼고 적힘) − 포위
+int hold_now(const State &s);                      // 지금 버티는 힘 = 적어 둔 힘(State.hold — 포위를 빼고 적힘) − 공 임자 포위
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
