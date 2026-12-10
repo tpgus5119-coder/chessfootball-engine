@@ -1,6 +1,6 @@
 #pragma once
-// 전술 대본 막대 16개 — 값과 뜻 = card_tactic.cpp 머리 (12-08 막대 한 벌)
-// 규칙 지문 밖 파일 (자가학습 gen3 은 링크하지 않는다).
+// 전술 대본 막대 10개 — 값과 뜻 = card_tactic.cpp 머리
+// 막대 표는 여기 한 곳뿐 — 커리어(core/career.gd)는 전술 번호만 넘긴다. 허용 폭 = card_az.h TAC_EPS 하나 (게임·자가학습 같음)
 #include <cstdint>
 #include <vector>
 
@@ -11,17 +11,17 @@ namespace card {
 namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
-constexpr int SL_N = 16;    // 막대 수 (번호 1~16 = 칸 0~15 — 12-08 막대 한 벌: 공 가진 4 · 공 없는 4 · 수비 6 · 모두 2)
-float tac_slider(int tac, int i);              // 0~10 (7 = 1~3칸 · 8 = 0~2명 · 9 = 0~5칸 · 10 = 0·1명)
-void set_tac_slider(int tac, int i, float v);  // 화면·측정이 고친다 (기본값 = 문서 3절)
-float tac_eps(int tac);
+constexpr int SL_N = 10;    // 막대 수 (번호 1~10 = 칸 0~9)
+float tac_slider(int tac, int i);              // 0~10 (2 = 1~5칸 · 4 = 0~3명 · 6 = 0~5칸 · 10 = 0·1명)
+void set_tac_slider(int tac, int i, float v);  // 측정 도구가 고친다
 
-// 게임 AI 되풀이 피하기 (12-05 — 규칙 아님 · 차례 제한이 없어 같은 판을 돌면 경기가 안 끝난다):
+// 게임 AI 되풀이 피하기 (규칙 아님 — 같은 판을 돌며 차례만 쓰지 않게):
 // 판 열쇠 = 선수 칸 · 공 임자 · 차례 팀·포인트 · 골 · 골대 공 (차례 수·체력·태세·버티는 힘은 뺌 — 그것만 달라도 같은 판) — 차례 수가 늘 달라 state_hash 로는 되풀이가 안 잡힌다
 uint32_t pos_key(const State &s);
 // 탐색 결과 r 에서 둘 수를 고른다 — r.action 을 먼저, 아니면 개선 정책 높은 순으로, 둔 뒤 판 열쇠가 seen(이번 경기에 나온 판)에 없는 첫 수.
 // 길은 게임과 같게 고른다 (망이 읽혀 있으면 value_path). exclude_uid 선수 수는 뺀다. 모두 되풀이면 r.action (−1 이면 수 없음)
 int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &seen, const Net *net, int exclude_uid);
+bool fresh_action(const State &s, const Action &a, const std::vector<uint32_t> &seen, const Net *net);   // 이 수를 두면 처음 나오는 판인가 (길은 게임과 같게)
 
 } // namespace az
 } // namespace card

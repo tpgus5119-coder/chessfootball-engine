@@ -1,4 +1,4 @@
-// 카드 모드 알파제로 (card_az.h) — 탐색·망 읽기·전방 계산
+// 알파제로 (card_az.h) — 탐색·망 읽기·전방 계산
 #include "card_az.h"
 
 #include <algorithm>
@@ -13,19 +13,18 @@ namespace az {
 
 static inline int flip_tile(V2 t, int team) { return t.y * W + (team == AWAY ? W - 1 - t.x : t.x); }
 
-// 칸 → 입력·수 칸 번호 (뒤집은 칸 기준): 판 전체 60칸 · 자기 진영 29자리 (골대 두 칸 = 한 자리 · −1 = 그 칸 없음)
+// 칸 입력 번호 = 뒤집은 판 칸 (판 전체 60칸) · 배치 수 칸 번호 = 자기 진영 29자리 (골대 두 칸 = 한 자리 · −1 = 그 칸 없음)
 static const struct Tiles {
-	int8_t field[NT], place[NT];
+	int8_t place[NT];
 	Tiles() {
 		int np = 0;
 		for (int t = 0; t < NT; t++) {
 			const V2 v{ t % W, t / W };
-			field[t] = int8_t(t);
 			place[t] = int8_t(v.x >= W / 2 ? -1 : is_goal(v) && v != goal_tile(HOME, 0) ? place[idx(goal_tile(HOME, 0))] : np++);
 		}
 	}
 } g_tiles;
-static inline int ftile(V2 t, int team) { return in_bounds(t) ? g_tiles.field[flip_tile(t, team)] : -1; }
+static inline int ftile(V2 t, int team) { return in_bounds(t) ? flip_tile(t, team) : -1; }
 
 static inline void add(NetInput &in, int base, int f) {
 	if (f >= 0 && in.n < MAX_ACTIVE)
@@ -43,7 +42,7 @@ static inline void addp(NetInput &in, int base, const Player &q, int team) {
 	}
 }
 
-// 힌트 평면 (판 15): 팀마다 그 팀 차례의 열거 결과 — 두는 팀 = 지금 수(acts) · 다른 팀 = 차례만 넘겨 본 수 (포인트 가득).
+// 힌트 평면: 팀마다 그 팀 차례의 열거 결과 — 두는 팀 = 지금 수(acts) · 다른 팀 = 차례만 넘겨 본 수 (포인트 가득).
 // 골대 칸 목적지(골대로 들어감 · 골대 칸 동료 패스 · 슛)는 골대 두 칸 모두에 (위아래 거울 그대로)
 static void add_hints(const State &s, int team, NetInput &in, const std::vector<Action> *acts) {
 	if (s.phase != PLAY || s.turn_team < 0)
@@ -106,7 +105,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		}
 		addp(in, OFF_PIECE + (rel * NPOS + sl) * NF, q, team);
 		if (q.tai && s.ball_owner != q.uid)
-			addp(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, q.stance - 1))) * NF, q, team);   // 태세 수치 0~1·2·3·4+ (존·스크린)
+			addp(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, q.stance - 1))) * NF, q, team);   // 태세 수치 0~1·2·3·4+
 		if (s.ball_owner == q.uid)
 			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
@@ -114,8 +113,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		for (int k = 0; k < GROW_K; k++)
 			if (q.bonus[k] > 0)
 				addp(in, OFF_PSTAT + (rel * GROW_K + k) * NF, q, team);
-		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득 (멀티 판정 — 11-27 묶음 9)
-		if (q.tai)   // 태세 중 (존·버티기·스크린)
+		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득
+		if (q.tai)   // 태세(존) 중
 			addp(in, OFF_TAI + rel * NF, q, team);
 		if (q.aut)
 			addp(in, OFF_AUT + rel * NF, q, team);
@@ -134,13 +133,13 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			for (int k = 0; k < nz; k++) {
 				const int t = flip_tile(z[k], team);
 				if (!on[t])
-					on[t] = true, add(in, OFF_ZONE + r * NF, g_tiles.field[t]);
+					on[t] = true, add(in, OFF_ZONE + r * NF, t);
 			}
 		}
 	}
 	if (s.phase == PLACEMENT && !s.redeploy)
 		for (int r = 0; r < 2; r++)
-			for (int k = 0; k < CARD_POOL_N; k++)
+			for (int k = 0; k < POOL_N; k++)
 				if (!drafted[r][k])
 					add(in, OFF_BENCH + r * POOL_N, k);
 	add_hints(s, team, in, team == s.turn_team ? acts : nullptr);
@@ -148,7 +147,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[0] = s.phase == PLACEMENT;
 	d[1] = s.phase == PLAY;
 	d[2] = float(s.hold) / 5.0f;
-	d[3] = g_team_tac[team] == 0;   // 우리 팀 전술 = 게겐프레싱 (12-07 — 옛 빈 칸 · d[20] 티키타카 · d[21] 카테나치오)
+	d[3] = g_team_tac[team] == 0;   // 우리 팀 전술 = 게겐프레싱 (d[20] 티키타카 · d[21] 카테나치오)
 	d[4] = float(s.goals[team]) / 2.0f;
 	d[5] = float(s.goals[opp]) / 2.0f;
 	d[6] = float(s.pts) / float(POINTS_PER_TURN);
@@ -169,7 +168,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[21] = g_team_tac[team] == 2;
 	d[22] = s.goalie(team) >= 0;   // 골대 칸에 선수가 있다 (비면 닿는 슛 = 골) — 우리 · 상대
 	d[23] = s.goalie(opp) >= 0;
-	d[24] = g_team_tac[opp] == 0 || g_team_tac[opp] == 2;   // 상대 전술 두 칸 (게겐 10 · 티키 01 · 카테 11 — 12-08 전술 목표 보상: 상대 몫 = 우리 목표의 반대라 상대 전술을 알아야 함 · 옛 빈 칸)
+	d[24] = g_team_tac[opp] == 0 || g_team_tac[opp] == 2;   // 상대 전술 두 칸 (게겐 10 · 티키 01 · 카테 11)
 	d[25] = g_team_tac[opp] == 1 || g_team_tac[opp] == 2;
 }
 
@@ -215,7 +214,7 @@ int action_index(const State &s, const Action &a) {
 		}
 		case A_SHOT:
 			return mine ? OFF_SHOT + me : -1;
-		case A_STANCE:   // 태세 = 제자리 (누구나 — 11-26 묶음 7)
+		case A_STANCE:   // 태세 = 제자리 (공 없는 팀만)
 			return mine && a.dest == s.players[a.uid].pos ? OFF_STANCE_A + me : -1;
 		case A_PLACE: {
 			if (a.uid < 0 || a.uid > POOL_N || !in_bounds(a.dest))
@@ -238,13 +237,9 @@ static const Mirror g_mirror = [] {
 	m.glob.assign(SPARSE, -1);
 	for (int i = 0; i < SPARSE; i++)
 		m.in[i] = uint16_t(i);
-	int fl[NF], ft[NF];   // 칸 입력 번호 f → 거울 f · 판 칸(뒤집은 판 y·W + x)
+	int fl[NF];   // 칸 입력 번호 f (= 뒤집은 판 칸 y·W + x) → 거울 f
 	for (int t = 0; t < NT; t++)
-		if (g_tiles.field[t] >= 0) {
-			const V2 v{ t % W, t / W };
-			fl[g_tiles.field[t]] = g_tiles.field[(H - 1 - v.y) * W + v.x];
-			ft[g_tiles.field[t]] = t;
-		}
+		fl[t] = (H - 1 - t / W) * W + t % W;
 	struct Blk {
 		int off, n;
 	};
@@ -257,7 +252,7 @@ static const Mirror g_mirror = [] {
 				const int i = b.off + k * NF + f;
 				m.in[i] = uint16_t(b.off + k * NF + fl[f]);
 				m.plane[i] = int16_t(pl);
-				m.tile[i] = int16_t(ft[f]);
+				m.tile[i] = int16_t(f);
 			}
 	m.planes = pl;
 	int g = 0;
@@ -285,8 +280,8 @@ static const Mirror g_mirror = [] {
 }();
 const Mirror &mirror() { return g_mirror; }
 
-bool mirror_exact(const State &s) {   // 골대 안 선수가 공을 다룸(쥠 · 킥오프 차례 — 11-27 묶음 12) = 대표 칸이 한쪽이라 거울 아님
-	if (s.ball_owner < 0)   // 킥오프 팀 골대 칸 선수가 공을 다룰 수 있음 — 지금 차례든 힌트로 본 그 팀 차례든 (판 15)
+bool mirror_exact(const State &s) {   // 골대 안 선수가 공을 다룸(쥠 · 킥오프 차례) = 대표 칸이 한쪽이라 거울 아님
+	if (s.ball_owner < 0)   // 킥오프 팀 골대 칸 선수가 공을 다룰 수 있음 — 지금 차례든 힌트로 본 그 팀 차례든
 		return s.phase != PLAY || s.goalie(opponent(s.first_team)) < 0;
 	return !is_goal(s.players[s.ball_owner].pos);
 }
@@ -309,31 +304,7 @@ bool Net::load(const char *path) {
 	return load_mem(buf.data(), buf.size());
 }
 
-static float half_to_float(uint16_t h) {   // IEEE 754 반정밀도 → 단정밀도
-	const uint32_t sign = uint32_t(h & 0x8000) << 16;
-	uint32_t exp = (h >> 10) & 0x1F, man = h & 0x3FF, bits;
-	if (exp == 0) {
-		if (man == 0) {
-			bits = sign;
-		} else {   // 비정규 수
-			exp = 127 - 15 + 1;
-			while (!(man & 0x400)) {
-				man <<= 1;
-				exp--;
-			}
-			bits = sign | (exp << 23) | ((man & 0x3FF) << 13);
-		}
-	} else if (exp == 31) {
-		bits = sign | 0x7F800000 | (man << 13);
-	} else {
-		bits = sign | ((exp - 15 + 127) << 23) | (man << 13);
-	}
-	float f;
-	std::memcpy(&f, &bits, 4);
-	return f;
-}
-
-// 머리표 int 10칸: MAGIC · 판(1 fp32 · 2 fp16 · 3 w1 int8) · SPARSE · DENSE · h1 · h2 · NA · arch(0 flat · 1 ResNet) · blocks · ch
+// 머리표 int 10칸: MAGIC · 판(1 = fp32) · SPARSE · DENSE · (안 씀) · h2 · NA · arch(1 = ResNet) · blocks · ch
 bool Net::load_mem(const unsigned char *p, size_t n) {
 	size_t at = 0;
 	auto take = [&](void *dst, size_t bytes) {
@@ -343,121 +314,49 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 		at += bytes;
 		return true;
 	};
-	arch = -1;
-	int head[10];
-	if (!take(head, sizeof(head)) || head[0] != MAGIC || head[1] < 1 || head[1] > 3 || head[2] != SPARSE || head[3] != DENSE || head[6] != NA ||
-			head[5] <= 0 || head[5] > 1024 || head[7] < 0 || head[7] > 1)
-		return false;
-	const int ar = head[7];
-	if (ar == 0 && (head[4] <= 0 || head[4] > 4096))
-		return false;
-	if (ar == 1 && (head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128 || head[1] == 3))
-		return false;
-	h1 = ar == 0 ? head[4] : 0;
-	h2 = head[5];
-	na = head[6];
-	blocks = ar == 1 ? head[8] : 0;
-	ch = ar == 1 ? head[9] : 0;
-	// 판 2 = 무게를 16비트 반정밀도로 · 판 3 = 첫 층 w1 만 int8 (64칸 묶음마다 fp16 scale) + 나머지 판 2 와 같음 (게임 전용 — tools/net_q8/net_q8.py)
-	const bool half = head[1] >= 2;
-	auto takef = [&](float *dst, size_t cnt) {
-		if (!half)
-			return take(dst, 4 * cnt);
-		if (at + 2 * cnt > n)
-			return false;
-		for (size_t i = 0; i < cnt; i++, at += 2)
-			dst[i] = half_to_float(uint16_t(p[at] | (p[at + 1] << 8)));
-		return true;
-	};
 	auto takev = [&](std::vector<float> &v, size_t cnt) {
 		v.resize(cnt);
-		return takef(v.data(), cnt);
+		return take(v.data(), 4 * cnt);
 	};
-	auto take_q8 = [&](float *dst, size_t rows, int cols) {   // 판 3 w1: scale fp16 [rows × cols/64] 다음 값 int8 [rows × cols]
-		constexpr int G = 64;
-		if (cols % G != 0)
-			return false;
-		const size_t ng = rows * size_t(cols / G);
-		if (at + 2 * ng + rows * size_t(cols) > n)
-			return false;
-		const unsigned char *sc = p + at, *q8 = p + at + 2 * ng;
-		for (size_t g = 0; g < ng; g++) {
-			const float k = half_to_float(uint16_t(sc[2 * g] | (sc[2 * g + 1] << 8)));
-			for (int j = 0; j < G; j++)
-				dst[g * G + j] = k * float(int8_t(q8[g * G + j]));
-		}
-		at += 2 * ng + rows * size_t(cols);
-		return true;
-	};
-	bool ok;
-	if (ar == 0) {
-		w1.assign(size_t(SPARSE + DENSE) * h1, 0.0f);
-		ok = (head[1] == 3 ? take_q8(w1.data(), size_t(SPARSE + DENSE), h1) : takef(w1.data(), size_t(SPARSE + DENSE) * h1)) &&
-				takev(b1, h1) && takev(w2, size_t(h1) * h2) && takev(b2, h2);
-	} else {
-		const Mirror &m = mirror();
-		const size_t C = size_t(ch);
-		ok = takev(ws, size_t(m.planes) * 9 * C) && takev(wg, size_t(m.globs + DENSE) * C) && takev(bs, C);
-		c1.resize(blocks), cb1.resize(blocks), q.resize(blocks), c2.resize(blocks), cb2.resize(blocks);
-		for (int k = 0; k < blocks && ok; k++)
-			ok = takev(c1[k], 9 * C * C) && takev(cb1[k], C) && takev(q[k], C * C) && takev(c2[k], 9 * C * C) && takev(cb2[k], C);
-		ok = ok && takev(wh, C * RES_HEAD) && takev(bh, RES_HEAD) && takev(wf, (2 * C + RES_HEAD * NT) * size_t(h2)) && takev(bf, h2);
-	}
-	ok = ok && takev(wv, h2) && takef(&bv, 1) && takev(wa, h2) && takef(&ba, 1) && takev(wp, size_t(h2) * na) && takev(bp, na);
-	if (!ok)
+	ok = false;
+	int head[10];
+	if (!take(head, sizeof(head)) || head[0] != MAGIC || head[1] != 1 || head[2] != SPARSE || head[3] != DENSE || head[6] != NA ||
+			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
-	if (!(takev(wsc, h2) && takef(&bsc, 1)))   // 점수 머리 (판 15 — 없어도 됨)
-		wsc.clear(), bsc = 0.0f;
-	// 정책 머리를 **수마다 한 줄**(NA×h2)로 뒤집어 둔다 — 파일은 h2×NA라 수 하나를 셀 때 NA칸씩 건너뛰며 읽었다 (캐시 낭비)
+	h2 = head[5];
+	na = head[6];
+	blocks = head[8];
+	ch = head[9];
+	const Mirror &m = mirror();
+	const size_t C = size_t(ch);
+	bool good = takev(ws, size_t(m.planes) * 9 * C) && takev(wg, size_t(m.globs + DENSE) * C) && takev(bs, C);
+	c1.resize(blocks), cb1.resize(blocks), q.resize(blocks), c2.resize(blocks), cb2.resize(blocks);
+	for (int k = 0; k < blocks && good; k++)
+		good = takev(c1[k], 9 * C * C) && takev(cb1[k], C) && takev(q[k], C * C) && takev(c2[k], 9 * C * C) && takev(cb2[k], C);
+	good = good && takev(wh, C * RES_HEAD) && takev(bh, RES_HEAD) && takev(wf, (2 * C + RES_HEAD * NT) * size_t(h2)) && takev(bf, h2);
+	good = good && takev(wv, h2) && take(&bv, 4) && at + 4 * (size_t(h2) + 1) <= n;
+	at += 4 * (size_t(h2) + 1);   // 보조 머리 (학습 목표용)
+	good = good && takev(wp, size_t(h2) * na) && takev(bp, na);
+	if (!good)
+		return false;
+	// 정책 머리를 **수마다 한 줄**(NA×h2)로 뒤집어 둔다 — 파일 그대로(h2×NA)면 수 하나를 셀 때 NA칸씩 건너뛰며 읽는다 (캐시 낭비)
 	std::vector<float> t(wp.size());
 	for (int k = 0; k < h2; k++)
 		for (int a = 0; a < na; a++)
 			t[size_t(a) * h2 + k] = wp[size_t(k) * na + a];
 	wp.swap(t);
-	arch = ar;
+	ok = true;
 	return true;
 }
 
-static void forward_flat(const Net &net, const NetInput &in, std::vector<float> &b) {
-	static thread_local std::vector<float> a;
-	a.assign(net.b1.begin(), net.b1.end());
-	const int h1 = net.h1;
-	for (int i = 0; i < in.n; i++) {
-		const float *row = &net.w1[size_t(in.idx[i]) * h1];
-		for (int j = 0; j < h1; j++)
-			a[j] += row[j];
-	}
-	for (int k = 0; k < DENSE; k++) {
-		float v = in.dense[k];
-		if (v == 0.0f)
-			continue;
-		const float *row = &net.w1[size_t(SPARSE + k) * h1];
-		for (int j = 0; j < h1; j++)
-			a[j] += v * row[j];
-	}
-	for (int j = 0; j < h1; j++)
-		a[j] = std::min(std::max(a[j], 0.0f), 1.0f);
-	b.assign(net.b2.begin(), net.b2.end());
-	const int h2 = net.h2;
-	for (int j = 0; j < h1; j++) {
-		float v = a[j];
-		if (v == 0.0f)
-			continue;
-		const float *row = &net.w2[size_t(j) * h2];
-		for (int k = 0; k < h2; k++)
-			b[k] += v * row[k];
-	}
-	for (int k = 0; k < h2; k++)
-		b[k] = std::min(std::max(b[k], 0.0f), 1.0f);
-}
-
-// 3×3 합성곱 (0 채움): out[t][co] += Σ_k Σ_ci in[t + d_k][ci] · w[k][ci][co] — 칸 · 채널 순 배열 (안쪽 고리 = 채널 연속 → NEON 벡터)
-// 커널 k = ky·3 + kx · d = (kx − 1, ky − 1) = PyTorch conv2d(padding 1) 와 같은 뜻. 채널 수를 틀 인자로 (16·24·32·48·64 — 고리를 펼친다)
-template <int C>
-static void conv3_t(const float *in, const float *w, const float *bias, float *out) {
+// 3×3 합성곱 (0 채움): out[t][co] = bias[co] + Σ_k Σ_ci in[t + d_k][ci] · w[k][ci][co] — 칸 · 채널 순 배열 (안쪽 고리 = 채널 연속 → NEON 벡터)
+// 커널 k = ky·3 + kx · d = (kx − 1, ky − 1) = PyTorch conv2d(padding 1) 와 같은 뜻. CT = 채널 수를 틀 인자로 (고리를 펼친다) · 0 = 실행 값 Cr (최대 128)
+template <int CT>
+static void conv3_t(const float *in, const float *w, const float *bias, float *out, int Cr) {
+	const int C = CT ? CT : Cr;
 	for (int y = 0; y < H; y++)
 		for (int x = 0; x < W; x++) {
-			float o[C];
+			float o[CT ? CT : 128];
 			for (int co = 0; co < C; co++)
 				o[co] = bias[co];
 			for (int ky = 0; ky < 3; ky++) {
@@ -478,53 +377,29 @@ static void conv3_t(const float *in, const float *w, const float *bias, float *o
 					}
 				}
 			}
-			std::memcpy(out + size_t(y * W + x) * C, o, sizeof(o));
+			std::memcpy(out + size_t(y * W + x) * C, o, sizeof(float) * C);
 		}
 }
 
 static void conv3(const float *in, const float *w, const float *bias, float *out, int C) {
 	switch (C) {
-		case 16: return conv3_t<16>(in, w, bias, out);
-		case 24: return conv3_t<24>(in, w, bias, out);
-		case 32: return conv3_t<32>(in, w, bias, out);
-		case 48: return conv3_t<48>(in, w, bias, out);
-		case 64: return conv3_t<64>(in, w, bias, out);
-		default: break;
+		case 16: return conv3_t<16>(in, w, bias, out, C);
+		case 24: return conv3_t<24>(in, w, bias, out, C);
+		case 32: return conv3_t<32>(in, w, bias, out, C);
+		case 48: return conv3_t<48>(in, w, bias, out, C);
+		case 64: return conv3_t<64>(in, w, bias, out, C);
+		default: return conv3_t<0>(in, w, bias, out, C);
 	}
-	for (int t = 0; t < NT; t++)
-		std::memcpy(out + size_t(t) * C, bias, sizeof(float) * C);
-	for (int y = 0; y < H; y++)
-		for (int x = 0; x < W; x++) {
-			float *o = out + size_t(y * W + x) * C;
-			for (int ky = 0; ky < 3; ky++) {
-				const int yy = y + ky - 1;
-				if (yy < 0 || yy >= H)
-					continue;
-				for (int kx = 0; kx < 3; kx++) {
-					const int xx = x + kx - 1;
-					if (xx < 0 || xx >= W)
-						continue;
-					const float *iv = in + size_t(yy * W + xx) * C;
-					const float *wk = w + size_t(ky * 3 + kx) * C * C;
-					for (int ci = 0; ci < C; ci++) {
-						const float v = iv[ci];
-						const float *row = wk + size_t(ci) * C;
-						for (int co = 0; co < C; co++)
-							o[co] += v * row[co];
-					}
-				}
-			}
-		}
 }
 
-static void forward_res(const Net &net, const State &s, const NetInput &in, std::vector<float> &b) {
-	(void)s;
+static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
 	const Mirror &m = mirror();
 	const int C = net.ch;
 	static thread_local std::vector<float> x, u, t1, t2;
 	x.resize(size_t(NT) * C), u.resize(size_t(NT) * C), t1.resize(size_t(NT) * C), t2.resize(size_t(NT) * C);
 	// 줄기: 칸 없는 입력(+ 숫자) → 채널 덤 · 칸 입력 → 3×3 (켜진 칸 하나가 곁 9칸에 더한다)
-	std::vector<float> g(net.bs.begin(), net.bs.end());
+	static thread_local std::vector<float> g, mean, gb;
+	g.assign(net.bs.begin(), net.bs.end());
 	for (int i = 0; i < in.n; i++) {
 		const int gi = m.glob[in.idx[i]];
 		if (gi >= 0) {
@@ -563,12 +438,12 @@ static void forward_res(const Net &net, const State &s, const NetInput &in, std:
 		for (size_t i = 0; i < x.size(); i++)
 			u[i] = std::max(0.0f, x[i]);
 		conv3(u.data(), net.c1[k].data(), net.cb1[k].data(), t1.data(), C);
-		std::vector<float> mean(C, 0.0f);
+		mean.assign(C, 0.0f);
 		for (size_t i = 0; i < t1.size(); i++) {
 			t1[i] = std::max(0.0f, t1[i]);
 			mean[i % C] += t1[i];
 		}
-		std::vector<float> gb(C, 0.0f);   // 전역 평균 덤 (KataGo global pooling)
+		gb.assign(C, 0.0f);   // 전역 평균 덤 (KataGo global pooling)
 		for (int ci = 0; ci < C; ci++) {
 			const float v = mean[ci] / float(NT);
 			const float *row = &net.q[k][size_t(ci) * C];
@@ -581,12 +456,10 @@ static void forward_res(const Net &net, const State &s, const NetInput &in, std:
 		for (size_t i = 0; i < x.size(); i++)
 			x[i] += t2[i];
 	}
-	// 머리: relu → 평균·최대 (2C) + 1×1 칸 머리 4장 (RES_HEAD·NT, 판 순서 = 채널마다 칸 96)
+	// 머리: relu → 평균·최대 (2C) + 1×1 칸 머리 4장 (RES_HEAD·NT, 판 순서 = 채널마다 칸 NT)
 	const int F = 2 * C + RES_HEAD * NT;
 	static thread_local std::vector<float> f;
 	f.assign(F, 0.0f);
-	for (int c = 0; c < C; c++)
-		f[C + c] = 0.0f;
 	for (int t = 0; t < NT; t++)
 		for (int c = 0; c < C; c++) {
 			const float v = std::max(0.0f, x[size_t(t) * C + c]);
@@ -615,17 +488,9 @@ static void forward_res(const Net &net, const State &s, const NetInput &in, std:
 		b[k] = std::min(std::max(b[k], 0.0f), 1.0f);
 }
 
-static void forward(const Net &net, const State &s, const NetInput &in, std::vector<float> &b) {
-	if (net.arch == 1)
-		forward_res(net, s, in, b);
-	else
-		forward_flat(net, in, b);
-}
-
 float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *logits) {
 	static thread_local std::vector<float> b;
-	State dummy;
-	forward(net, dummy, in, b);
+	forward(net, in, b);
 	float v = net.bv;
 	for (int k = 0; k < net.h2; k++)
 		v += b[k] * net.wv[k];
@@ -650,9 +515,9 @@ static void evaluate(const Net &net, const State &s, const std::vector<Action> &
 	NetInput in;
 	net_input(s, s.turn_team, in, &acts);
 	static thread_local std::vector<float> b;
-	forward(net, s, in, b);
+	forward(net, in, b);
 	const int h2 = net.h2;
-	float v = net.bv;   // 보조 머리(wa·ba)는 학습 목표용 — 탐색엔 안 쓴다
+	float v = net.bv;
 	for (int k = 0; k < h2; k++)
 		v += b[k] * net.wv[k];
 	out.v = std::tanh(v);
@@ -678,12 +543,7 @@ namespace {
 struct Rng {
 	unsigned long long s;
 	explicit Rng(unsigned long long seed) : s(seed ? seed : 0x9E3779B97F4A7C15ull) {}
-	unsigned long long next() {
-		s ^= s >> 12;
-		s ^= s << 25;
-		s ^= s >> 27;
-		return s * 0x2545F4914F6CDD1Dull;
-	}
+	unsigned long long next() { return xs(s); }
 	double unit() { return double(next() >> 11) * (1.0 / 9007199254740992.0); }
 	double gumbel() { return -std::log(-std::log(std::max(unit(), 1e-12))); }
 	double normal() {   // Box–Muller
@@ -705,6 +565,21 @@ struct Rng {
 		}
 	}
 };
+
+// 제자리 softmax · mx = 최댓값 · sum = exp 합 (놀람 계산이 쓴다)
+void softmax(std::vector<double> &v, double &mx, double &sum) {
+	mx = -1e30, sum = 0.0;
+	for (double x : v)
+		mx = std::max(mx, x);
+	for (double &x : v)
+		sum += x = std::exp(x - mx);
+	for (double &x : v)
+		x /= sum;
+}
+void softmax(std::vector<double> &v) {
+	double mx, sum;
+	softmax(v, mx, sum);
+}
 
 struct Node {
 	State s;
@@ -763,19 +638,11 @@ struct Tree {
 
 	// 완성된 Q (Gumbel 논문 식): 방문한 수는 평균값, 안 한 수는 v_mix
 	void completed_q(const Node &nd, std::vector<double> &q) const {
-		size_t k = nd.acts.size();
-		std::vector<double> pi(k);
-		double mx = -1e30;
-		for (size_t i = 0; i < k; i++)
-			mx = std::max(mx, double(nd.logits[i]));
-		double sum = 0.0;
-		for (size_t i = 0; i < k; i++) {
-			pi[i] = std::exp(double(nd.logits[i]) - mx);
-			sum += pi[i];
-		}
+		const size_t k = nd.acts.size();
+		std::vector<double> pi(nd.logits.begin(), nd.logits.end());
+		softmax(pi);
 		double vis_pi = 0.0, vis_piq = 0.0;
 		for (size_t i = 0; i < k; i++) {
-			pi[i] /= sum;
 			if (nd.n[i] > 0) {
 				vis_pi += pi[i];
 				vis_piq += pi[i] * (nd.w[i] / nd.n[i]);
@@ -793,21 +660,12 @@ struct Tree {
 	void improved_policy(const Node &nd, std::vector<double> &pi) const {
 		std::vector<double> q;
 		completed_q(nd, q);
-		size_t k = nd.acts.size();
+		const size_t k = nd.acts.size();
 		pi.resize(k);
-		double mx = -1e30;
 		const double sc = sigma_scale(nd);
-		for (size_t i = 0; i < k; i++) {
-			pi[i] = double(nd.logits[i]) + sc * q[i];
-			mx = std::max(mx, pi[i]);
-		}
-		double sum = 0.0;
-		for (size_t i = 0; i < k; i++) {
-			pi[i] = std::exp(pi[i] - mx);
-			sum += pi[i];
-		}
 		for (size_t i = 0; i < k; i++)
-			pi[i] /= sum;
+			pi[i] = double(nd.logits[i]) + sc * q[i];
+		softmax(pi);
 	}
 
 	// 뿌리 아래: 결정론 선택 argmax(π'(a) − n(a)/(1+N))
@@ -875,7 +733,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	const int root = tree.make(s0, -1);
 	Node &r0 = tree.nodes[root];
 	if (r0.s.turn_team != s0.turn_team || r0.s.turn_count != s0.turn_count || r0.s.phase != s0.phase) {
-		res.root_v = r0.v;   // 지금 차례에 둘 수가 없다 — make 가 차례를 넘긴 국면의 수(상대 수)를 돌려주면 부른 쪽 판에선 거절돼 끝없이 돈다 (12-05 gen3 한 판 17분)
+		res.root_v = r0.v;   // 지금 차례에 둘 수가 없다 — make 가 차례를 넘긴 국면의 수(상대 수)를 돌려주면 부른 쪽 판에선 거절돼 끝없이 돈다
 		return res;          // found = false → 부른 쪽이 end_turn
 	}
 	res.acts = r0.acts;
@@ -890,18 +748,12 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		for (size_t i = 0; i < k; i++)
 			g[i] = rng.gumbel();
 	if (p.dirichlet_eps > 0.0 && k > 1) {   // 디리클레 뿌리 잡음 — 후보 고르기 점수(g)에만 섞는다 (학습 목표 π'는 r.logits 그대로)
-		std::vector<double> pr(k), dir(k);
-		double mx = -1e30, sum = 0.0, dsum = 0.0;
+		std::vector<double> pr(r0.logits.begin(), r0.logits.end()), dir(k);
+		softmax(pr);
+		double dsum = 0.0;
 		for (size_t i = 0; i < k; i++)
-			mx = std::max(mx, double(r0.logits[i]));
+			dsum += dir[i] = rng.gamma(p.dirichlet_alpha);
 		for (size_t i = 0; i < k; i++) {
-			pr[i] = std::exp(double(r0.logits[i]) - mx);
-			sum += pr[i];
-			dir[i] = rng.gamma(p.dirichlet_alpha);
-			dsum += dir[i];
-		}
-		for (size_t i = 0; i < k; i++) {
-			pr[i] /= sum;
 			dir[i] /= std::max(dsum, 1e-12);
 			double mixed = (1.0 - p.dirichlet_eps) * pr[i] + p.dirichlet_eps * dir[i];
 			g[i] += std::log(std::max(mixed, 1e-12)) - std::log(std::max(pr[i], 1e-12));
@@ -988,11 +840,9 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	tree.improved_policy(r, pi);
 	res.policy.assign(pi.begin(), pi.end());
 	{   // 정책 놀람 KL(π' ‖ softmax(logit)) — KataGo 표본 무게
-		double mx = -1e30, sum = 0.0;
-		for (size_t i = 0; i < k; i++)
-			mx = std::max(mx, double(r.logits[i]));
-		for (size_t i = 0; i < k; i++)
-			sum += std::exp(double(r.logits[i]) - mx);
+		std::vector<double> lp(r.logits.begin(), r.logits.end());
+		double mx, sum;
+		softmax(lp, mx, sum);
 		double kl = 0.0;
 		for (size_t i = 0; i < k; i++)
 			if (pi[i] > 1e-12)
@@ -1008,25 +858,15 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-
-static inline unsigned long long xs(unsigned long long &r) {
-	r ^= r >> 12;
-	r ^= r << 25;
-	r ^= r >> 27;
-	return r * 0x2545F4914F6CDD1Dull;
-}
-
 void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
-	// 커리어와 같은 꼴: 직업 12 · 성장 5단계(grow_steps) · 선수단 5명(core/career.gd SQUAD) 중 선발 4명 무작위 (12-05 — 키퍼 지정 없음)
-	constexpr int JOBS_N = 12;
-	static const int POOL[JOBS_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER, ENGINE };
+	// 커리어와 같은 꼴: 직업 12 · 성장 단계(grow_steps) · 선수단 5명(core/career.gd SQUAD) 중 선발 4명 무작위
 	constexpr int SQ = PER_TEAM + 1;
 	int pos[SQ], bonus[SQ][GROW_K] = {};
 	int used = 0;
-	const int prospects = int(next() % (SQ + 1));          // 유망주 0~5명
+	const int prospects = int(next() % (SQ + 1));          // 신입생 0~5명
 	const int level = int(next() % 4);                    // 팀 성장 정도 0~3
-	const int mono = next() % 5 == 0 ? POOL[next() % JOBS_N] : 0;   // 20 % 는 한 직업 팀
+	const int mono = next() % 5 == 0 ? DRAFT_POOL[next() % POOL_N] : 0;   // 20 % 는 한 직업 팀
 	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩 (3단계)
 	const int ace = ace_team && prospects < SQ ? prospects + int(next() % (SQ - prospects)) : -1;
 	for (int i = 0; i < SQ; i++) {
@@ -1037,12 +877,12 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		} else {
 			int k;
 			do
-				k = int(next() % JOBS_N);
+				k = int(next() % POOL_N);
 			while ((used >> k) & 1);
 			used |= 1 << k;
-			pos[i] = POOL[k];
+			pos[i] = DRAFT_POOL[k];
 		}
-		// 성장 단계 (12-05 ⑬ 사다리 3단계): 유망주 0~2 (①③) · 전직 선수 = 2 (① 전직) ~ 3 (+ ③ — level 이 높을수록) · 에이스 = 3 (만랩)
+		// 성장 단계 (사다리 3단계): 신입생 0~2 (①③) · 전직 선수 = 2 (① 전직) ~ 3 (+ ③ — level 이 높을수록) · 에이스 = 3 (만랩)
 		const int det = family_of(pos[i]) >= 0 ? family_of(pos[i]) : int(next() % STAT_N);
 		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 3) : 0) : i == ace ? 3 : std::min(3, 2 + int(next() % (level + 1)));
 		const int other = (det + 1 + int(next() % (STAT_N - 1))) % STAT_N;   // ③ = 내 계열이 아닌 셋 중 하나
@@ -1060,18 +900,32 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		std::memcpy(b5[i], bonus[idx[i]], sizeof(b5[i]));
 	}
 	set_lineup(s, team, p5, b5);
-	int sta[PER_TEAM];   // 경기 시작 체력: 절반 팀은 가득 · 절반은 선수마다 0 ~ 최대 무작위 (커리어 경기 사이 이어진 체력 — 11-25)
+	int sta[PER_TEAM];   // 경기 시작 체력: 절반 팀은 가득 · 절반은 선수마다 0 ~ 최대 무작위 (커리어 경기 사이 이어진 체력)
 	const bool tired = next() % 2;
 	for (int i = 0; i < PER_TEAM; i++)
 		sta[i] = tired ? int(next() % (stam_max(s.players[team * PER_TEAM + i]) + 1)) : 99;
 	set_stamina(s, team, sta);
 }
 
-// 판 10×6 기본 대형 셋 (12-05 — 4명 · 자기 골대 칸 = (0, 2)): _form(back_x, front_x) = [[0, 2](골대), [b, 1], [b, 4], [f, 2 또는 3]]
+// 판 10×6 기본 대형 셋 (4명 · 자기 골대 칸 = (0, 2)): _form(back_x, front_x) = [[0, 2](골대), [b, 1], [b, 4], [f, 2 또는 3]]
 // DEFAULT (2, 3) · PRESS (3, 4) · HOLD (1, 2) — core/career.gd 가 같은 값을 쓰게 맞출 것
 const Form CAREER_FORMS[3] = { { { { 0, 2 }, { 2, 1 }, { 2, 4 }, { 3, 2 } } }, { { { 0, 2 }, { 3, 1 }, { 3, 4 }, { 4, 3 } } }, { { { 0, 2 }, { 1, 1 }, { 1, 4 }, { 2, 2 } } } };
 
-static bool form_tile_ok(V2 t) { return t.x >= 0 && t.x < W / 2 && t.y >= 0 && t.y < H && (!is_goal(t) || t == goal_tile(HOME, 0)); }   // 자기 진영 어디든 · 골대 = 대표 칸
+static bool form_tile_ok(V2 t) { return is_own_half(HOME, t) && (!is_goal(t) || t == goal_of(HOME)); }   // 자기 진영 어디든 · 골대 = 대표 칸
+
+// 대형 f 의 선수가 아직 안 선 자기 진영 칸마다 fn(t) — 옮겨 볼 후보 (f 는 고리 안에서 바뀌어도 된다)
+template <class Fn>
+static void each_free_tile(const Form &f, Fn fn) {
+	for (int x = 0; x < W / 2; x++)
+		for (int y = 0; y < H; y++) {
+			const V2 t{ x, y };
+			bool bad = !form_tile_ok(t);
+			for (int j = 0; j < PER_TEAM; j++)
+				bad = bad || f.t[j] == t;
+			if (!bad)
+				fn(t);
+		}
+}
 
 Form random_form(unsigned long long &r) {
 	Form f;
@@ -1159,7 +1013,7 @@ static float form_value(const State &tmpl, int team, const Form &fm, const Form 
 	return k ? v / float(k) : -2.0f;
 }
 
-// **배치를 망이 찾는다** (12-07 사용자 「대형과 어디에 누구를, 누구끼리 가까이」): 후보 대형(forms + 무작위 sampled) × 네 선수 자리 바꿈 24 가지 →
+// **배치를 망이 찾는다**: 후보 대형(forms + 무작위 sampled) × 네 선수 자리 바꿈 24 가지 →
 // 가장 좋은 것에서 한 명씩 다른 칸으로 옮겨 보는 언덕 오르기(sweeps 바퀴 · 나아지지 않으면 멈춤). 값 = 킥오프 국면 가치 머리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms0, int sampled, int sweeps, bool both,
 		unsigned long long seed, const Net &net, float *v_out, int *evals_out, const Style *st) {
@@ -1188,20 +1042,13 @@ Form search_form(const State &tmpl, int team, const Form &opp_form, const std::v
 	for (int sw = 0; sw < sweeps; sw++) {
 		bool moved = false;
 		for (int i = 0; i < PER_TEAM; i++)
-			for (int x = 0; x < W / 2; x++)
-				for (int y = 0; y < H; y++) {
-					const V2 t{ x, y };
-					bool bad = !form_tile_ok(t);
-					for (int j = 0; j < PER_TEAM; j++)
-						bad = bad || best.t[j] == t;
-					if (bad)
-						continue;
-					Form c = best;
-					c.t[i] = t;
-					const float v = form_value(tmpl, team, c, opp_form, both, net, evals);
-					if (v > bv)
-						bv = v, best = c, moved = true;
-				}
+			each_free_tile(best, [&](V2 t) {
+				Form c = best;
+				c.t[i] = t;
+				const float v = form_value(tmpl, team, c, opp_form, both, net, evals);
+				if (v > bv)
+					bv = v, best = c, moved = true;
+			});
 		if (!moved)
 			break;
 	}
@@ -1219,18 +1066,11 @@ Form search_form(const State &tmpl, int team, const Form &opp_form, const std::v
 					bf = fc, bv = v, best = c, moved = true;
 			};
 			for (int i = 0; i < PER_TEAM; i++) {
-				for (int x = 0; x < W / 2; x++)
-					for (int y = 0; y < H; y++) {
-						const V2 t{ x, y };
-						bool bad = !form_tile_ok(t);
-						for (int j = 0; j < PER_TEAM; j++)
-							bad = bad || best.t[j] == t;
-						if (bad)
-							continue;
-						Form c = best;
-						c.t[i] = t;
-						consider(c);
-					}
+				each_free_tile(best, [&](V2 t) {
+					Form c = best;
+					c.t[i] = t;
+					consider(c);
+				});
 				for (int j = i + 1; j < PER_TEAM; j++) {
 					Form c = best;
 					std::swap(c.t[i], c.t[j]);
@@ -1264,7 +1104,7 @@ void random_prematch(State &s, unsigned long long r, const Net *net) {
 		}
 		return;
 	}
-	if (net && net->loaded()) {   // 팀마다 40 % 는 망이 찾은 배치 (12-07 — 게임이 실제로 쓰는 배치에서 판을 두어 가치가 스스로 바로잡힌다). 먼저 고른 팀 = 상대의 원래 대형을 보고 · 나중 팀 = 먼저 팀이 고른 것을 보고
+	if (net && net->loaded()) {   // 팀마다 40 % 는 망이 찾은 배치 (게임이 실제로 쓰는 배치에서 판을 두어 가치가 스스로 바로잡힌다). 먼저 고른 팀 = 상대가 처음 받은 대형을 보고 · 나중 팀 = 먼저 팀이 고른 것을 보고
 		const int t0 = int(xs(r) % 2);
 		for (int k = 0; k < 2; k++) {
 			const int t = k ? opponent(t0) : t0;
