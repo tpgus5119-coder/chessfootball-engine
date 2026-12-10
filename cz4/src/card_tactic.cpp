@@ -260,7 +260,8 @@ bool fresh_action(const State &s, const Action &a, const std::vector<uint32_t> &
 	return ok && std::find(seen.begin(), seen.end(), pos_key(t)) == seen.end();
 }
 
-int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &seen, const Net *net, int exclude_uid) {
+int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &seen, const Net *net, uint32_t uid_mask) {
+	auto may = [&](int uid) { return uid_mask == 0 || (uid >= 0 && (uid_mask >> uid & 1u)); };
 	if (!r.found || s.phase != PLAY)
 		return -1;
 	auto fresh = [&](const Action &a) { return fresh_action(s, a, seen, net); };
@@ -268,11 +269,11 @@ int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &see
 	for (size_t i = 0; i < r.acts.size(); i++)
 		if (r.acts[i].t == r.action.t && r.acts[i].uid == r.action.uid && r.acts[i].dest == r.action.dest)
 			first = int(i);
-	if (first >= 0 && r.action.uid != exclude_uid && fresh(r.action))
+	if (first >= 0 && may(r.action.uid) && fresh(r.action))
 		return first;
 	std::vector<int> ord;
 	for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
-		if (r.acts[i].uid != exclude_uid)
+		if (may(r.acts[i].uid))
 			ord.push_back(int(i));
 	std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return r.policy[size_t(a)] > r.policy[size_t(b)]; });
 	for (int i : ord)

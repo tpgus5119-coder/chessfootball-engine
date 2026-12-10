@@ -114,6 +114,8 @@ struct Params {
 	int style_team = -1;   // 이 팀 뿌리에만 전술 대본 (−1 = 없음)
 	Style style;
 	int sims = 32, top_m = 16;
+	uint32_t uid_mask = 0; // 뿌리에서 둘 수 있는 선수 (비트 = uid · 0 = 모두) — 선수 모드 동료: 유저 선수를 빼거나 한 선수만
+	bool may(int uid) const { return uid_mask == 0 || (uid >= 0 && (uid_mask >> uid & 1u)); }
 	bool gumbel = true;
 	double c_visit = 50.0, c_scale = 1.0;
 	unsigned long long seed = 1;

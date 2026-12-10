@@ -760,11 +760,16 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		}
 	}
 	// 뿌리 후보: logit + g 상위 m개 → 순차 반감
-	std::vector<int> cand(k);
+	std::vector<int> cand;
 	for (size_t i = 0; i < k; i++)
-		cand[i] = int(i);
+		if (p.may(r0.acts[i].uid))
+			cand.push_back(int(i));
+	if (cand.empty()) {
+		res.root_v = r0.v;
+		return res;
+	}
 	std::sort(cand.begin(), cand.end(), [&](int a, int b) { return g[a] + r0.logits[a] > g[b] + r0.logits[b]; });
-	int m = std::min<int>(p.top_m, int(k));
+	int m = std::min<int>(p.top_m, int(cand.size()));
 	cand.resize(m);
 	std::vector<float> ts;   // 전술 대본 점수 — 높은 수 넷은 꼭 탐색한다
 	const bool tac = g_tac_score && p.style.tac >= 0 && r0.mover == p.style_team;
@@ -777,7 +782,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 			ord[i] = int(i);
 		std::sort(ord.begin(), ord.end(), [&](int a, int b) { return ts[a] > ts[b]; });
 		for (int j = 0, add = 0; j < int(k) && add < 4; j++)
-			if (std::find(cand.begin(), cand.end(), ord[j]) == cand.end()) {
+			if (p.may(r0.acts[ord[j]].uid) && std::find(cand.begin(), cand.end(), ord[j]) == cand.end()) {
 				cand.push_back(ord[j]);
 				add++;
 			}
