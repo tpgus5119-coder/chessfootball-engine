@@ -78,11 +78,13 @@ bool space_ahead(const State &s, int team, V2 b) {
 	return true;
 }
 
-Sit read(const State &s) {
+// team 쪽에서 본 국면 — 공 = 임자 칸 · 키퍼가 쥔 공이면 그 골대 칸 · 공이 없으면 has_ball 거짓 (대본 score 는 늘 임자가 있을 때만 부른다)
+Sit read_team(const State &s, int team, bool &has_ball) {
 	Sit x{};
-	x.team = s.turn_team;
-	x.ball = s.players[s.ball_owner].pos;
-	x.atk = s.ball_team() == x.team;
+	x.team = team;
+	has_ball = s.ball_owner >= 0 || s.keeper >= 0;
+	x.ball = s.ball_owner >= 0 ? s.players[s.ball_owner].pos : (s.keeper >= 0 ? goal_of(s.keeper) : V2{ W / 2, H / 2 });
+	x.atk = has_ball && s.ball_team() == x.team;
 	if (x.atk) {
 		int behind = 0;   // 상대 필드 선수 중 공보다 자기 골대 쪽 = 갖춰진 수비
 		for (const Player &q : s.players)
@@ -96,6 +98,11 @@ Sit read(const State &s) {
 	std::sort(x.near, x.near + x.nn, [&](int a, int b) { return manhattan(s.players[a].pos, x.ball) < manhattan(s.players[b].pos, x.ball); });
 	std::sort(x.deep, x.deep + x.nn, [&](int a, int b) { return depth(x.team, s.players[a].pos) < depth(x.team, s.players[b].pos); });
 	return x;
+}
+
+Sit read(const State &s) {
+	bool hb = false;
+	return read_team(s, s.turn_team, hb);
 }
 
 int rank_of(const int *ord, int n, int uid) {
@@ -240,6 +247,74 @@ struct Reg {
 } reg;
 
 } // namespace
+
+// ---------- 임무(역할) 이름 — 막대가 나눠 준 몫에 이름만 붙인다 (점수 없음 · 표 = docs/spec.md 임무 절) ----------
+// 겹치면 키퍼 > 압박 > 뒤에 남음 > 앞에 남음 > 나머지 (앞 단계가 붙인 선수는 건너뜀) · 위치로 매번 다시 (고정 없음)
+void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS]) {
+	for (int i = 0; i < PLAYERS; i++)
+		out[i] = RL_NONE;
+	if (team < 0 || team > 1 || s.phase != PLAY)
+		return;
+	const bool atk = phase == PH_ATK || phase == PH_ATK_TR;
+	const float *S = tac >= 0 && tac < TAC_N ? SL[tac] : nullptr;   // 전술 없음 = 막대 없음
+	const bool four = s.team_n < PER_TEAM;   // 4명 판 = 게겐 가두기 · 티키 침투 · 카테 길목차단 하나를 뺀다
+	bool hb = false;
+	Sit x = read_team(s, team, hb);
+	if (phase == PH_ATK_TR)
+		x.counter = true;   // 공격 전환 = 역습 (뒤에 남는 수를 줄이지 않는다)
+	auto free_ = [&](int u) { return out[u] == RL_NONE; };
+	// 1 키퍼 = 우리 골대 칸
+	for (int i = 0; i < x.nn; i++)
+		if (is_goal_of(team, s.players[x.near[i]].pos))
+			out[x.near[i]] = RL_KEEPER;
+	// 2 압박 = 막대 6: 공 임자에게 가장 가까운 둘이 그 칸 안 (대본 defend 와 같은 조건) · 전술 없음 = 가장 가까운 하나
+	if (!atk && hb) {
+		for (int i = 0, k = 0; i < std::min(x.nn, S ? 2 : 1); i++) {
+			const int u = x.near[i];
+			if (!free_(u) || (S && manhattan(s.players[u].pos, x.ball) > int(S[PRESS])))
+				continue;
+			const int r = tac == 0 ? (k == 0 ? RL_PRESS1 : RL_CAGE) : RL_PRESS;
+			k++;
+			if (!(four && r == RL_CAGE))
+				out[u] = r;
+		}
+	}
+	// 3 뒤에 남음 = 막대 4: 우리 골대에 가까운 n명 (골대 칸 포함) · 전술 없음 = 키퍼 + 최후방 하나
+	const int n = S ? (atk ? rest_n(x, S) : int(S[REST])) : 2;
+	int blocks = 0;
+	for (int i = 0, first = 1; i < std::min(n, x.nn); i++) {
+		const int u = x.deep[i];
+		if (out[u] == RL_KEEPER) continue;
+		if (!free_(u)) { first = 0; continue; }
+		int r = !S ? RL_LAST : (tac == 2 && first ? RL_LIBERO : RL_BLOCK);
+		first = 0;
+		if (r == RL_BLOCK && tac == 2 && four && blocks++ >= 1)
+			continue;   // 카테 4명 판 = 길목차단 하나 뺌
+		out[u] = r;
+	}
+	// 4 앞에 남음 = 막대 10 (대본 waiter 와 같은 선수) · 전술 없음 = 가장 앞 선수 (골대 칸 아님 · 셋 이상)
+	const int wt = S ? waiter(s, x, S) : (x.nn >= 3 && !is_goal_of(team, s.players[x.deep[x.nn - 1]].pos) ? x.deep[x.nn - 1] : -1);
+	if (wt >= 0 && free_(wt))
+		out[wt] = tac == 2 ? RL_COUNTER : RL_FRONT;
+	// 5 나머지: 공격 = 막대 3 바깥 줄 → 폭 · 막대 5 받으러(가장 가까운 = 축 · 그 밖 연결) ↔ 침투 / 수비 = 전술 없음만 길목차단
+	int pivots = 0;
+	for (int i = 0; i < x.nn; i++) {
+		const int u = x.near[i];
+		if (!free_(u)) continue;
+		const V2 t = s.players[u].pos;
+		if (!atk) {
+			if (!S) out[u] = RL_BLOCK;
+			continue;
+		}
+		if (!S) continue;
+		if (S[WIDE] > 5 && (t.y <= 1 || t.y >= H - 2))
+			out[u] = RL_WIDE;
+		else if (S[RUN] >= 5)
+			out[u] = four && tac == 1 ? RL_NONE : RL_RUN;
+		else
+			out[u] = pivots++ == 0 ? RL_PIVOT : RL_LINK;
+	}
+}
 
 float tac_slider(int tac, int i) { return tac >= 0 && tac < TAC_N && i >= 0 && i < SL_N ? SL[tac][i] : 5.0f; }
 void set_tac_slider(int tac, int i, float v) {

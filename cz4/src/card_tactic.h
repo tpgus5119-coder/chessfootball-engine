@@ -12,6 +12,12 @@ namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
 constexpr int SL_N = 10;    // 막대 수 (번호 1~10 = 칸 0~9)
+// 임무(역할) 번호 — 이름은 core/career.gd ROLE_NAMES 같은 순서 (화면 이름표만 — AI 점수 없음)
+enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_LIBERO, RL_BLOCK, RL_PRESS1, RL_CAGE, RL_FRONT, RL_COUNTER, RL_PIVOT, RL_LINK, RL_RUN, RL_WIDE, RL_PRESS, RL_N };
+// 국면 — 공격 · 수비 · 공격 전환(공 뺏은 뒤 3차례) · 수비 전환(뺏긴 뒤 4차례). 전환 셈은 화면(card_match)이 차례로 잰다
+enum Phase { PH_ATK, PH_DEF, PH_ATK_TR, PH_DEF_TR };
+// team 선수마다 지금 임무 (out[uid] · 다른 팀 = RL_NONE) — tac = 그 팀 전술(−1 = 없음) · 막대 값(SL)을 그대로 읽는다
+void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS]);
 float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)
 void set_tac_slider(int tac, int i, float v);  // 측정 도구가 고친다
 
