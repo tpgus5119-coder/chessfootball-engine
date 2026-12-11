@@ -94,11 +94,10 @@ int zone_tiles(const State &s, const Player &p, V2 out[4]);
 enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
 int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리
 int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
-int move_stat(const State &s, const Player &p);   // 무브 수치 (거리 전 · 포위 −1)
-// 포위 (spec 2.4): 상하좌우 네 면이 모두 막힘(판 밖·적·아군) = 킥·무브·디펜스 −1 · 킥·무브 범위 −1 — 저장 없이 그 순간 판에서 (act_power·act_range 가 깎는다)
+int move_stat(const Player &p);   // 무브 수치 (거리 전)
+// 포위 (spec 2.4 · 12-11): 상하좌우 네 면이 모두 막힘(판 밖·적·아군) — 저장 없이 그 순간 판에서. 수치는 그대로, 공만:
+// 포위된 동료에게 패스 × · 우리 공 임자를 가두는 우리 수 × · 상대 이동이 마지막 면을 막으면 막은 선수가 공(사건 11) · 포위된 선수 태클은 못 뺏음
 bool surrounded(const State &s, const Player &p);
-int stance_now(const State &s, const Player &p);   // 지금 태세 힘 = 적어 둔 태세 힘(Player.stance — 포위를 빼고 적힘) − 포위
-int hold_now(const State &s);                      // 지금 버티는 힘 = 적어 둔 힘(State.hold — 포위를 빼고 적힘) − 공 임자 포위
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
@@ -114,7 +113,7 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
 struct Event {
-	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음
+	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음 · 11 포위로 뺏음(a 막은 선수 · b 잃은 선수 · 겨룸 없음)
 	int a, b;
 	V2 at;
 	int va, vb, win;
