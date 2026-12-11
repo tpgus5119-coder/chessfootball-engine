@@ -110,9 +110,11 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
 			addp(in, OFF_MARKED + rel * NF, q, team);
-		for (int k = 0; k < GROW_K; k++)
-			if (q.bonus[k] > 0)
-				addp(in, OFF_PSTAT + (rel * GROW_K + k) * NF, q, team);
+		for (int k = 0; k < GROW_K; k++)   // 스탯 성장 눈금 +1·+2·+3 이상
+			for (int t = 0; t < std::min(PST_N, q.bonus[k]); t++)
+				addp(in, OFF_PSTAT + ((rel * GROW_K + k) * PST_N + t) * NF, q, team);
+		if (spec_lv(q) >= 2)   // 직업 능력 2단계
+			addp(in, OFF_PLV + rel * NF, q, team);
 		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득
 		if (q.tai)   // 태세(존) 중
 			addp(in, OFF_TAI + rel * NF, q, team);
@@ -245,7 +247,7 @@ static const Mirror g_mirror = [] {
 	struct Blk {
 		int off, n;
 	};
-	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K }, { OFF_TAI, 2 },
+	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_TAI, 2 },
 		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
@@ -869,12 +871,12 @@ void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
 	// 커리어와 같은 꼴: 직업 12 · 성장 단계(grow_steps) · 선수단 PER_TEAM + 1 명(core/career.gd SQUAD) 중 선발 PER_TEAM 명 무작위
 	constexpr int SQ = PER_TEAM + 1;
-	int pos[SQ], bonus[SQ][GROW_K] = {};
+	int pos[SQ], bonus[SQ][GROW_W] = {};
 	int used = 0;
 	const int prospects = int(next() % (SQ + 1));          // 신입생 0~SQ명
 	const int level = int(next() % 4);                    // 팀 성장 정도 0~3
 	const int mono = next() % 5 == 0 ? DRAFT_POOL[next() % POOL_N] : 0;   // 20 % 는 한 직업 팀
-	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩 (3단계)
+	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩 (5단계)
 	const int ace = ace_team && prospects < SQ ? prospects + int(next() % (SQ - prospects)) : -1;
 	for (int i = 0; i < SQ; i++) {
 		if (i < prospects) {
@@ -889,19 +891,20 @@ void random_lineup(State &s, int team, unsigned long long r) {
 			used |= 1 << k;
 			pos[i] = DRAFT_POOL[k];
 		}
-		// 성장 단계 (사다리 3단계): 신입생 0~2 (①③) · 전직 선수 = 2 (① 전직) ~ 3 (+ ③ — level 이 높을수록) · 에이스 = 3 (만랩)
+		// 성장 단계 (사다리 5단계): 신입생 0~1 (① 까지 — 단계 ≥ 2 는 늘 직업) · 전직 선수 = 2 (① 전직) ~ 5 (+ ③ 능력 2단계 ④⑤ 자유 — level 이 높을수록) · 에이스 = 5 (만랩)
 		const int det = family_of(pos[i]) >= 0 ? family_of(pos[i]) : int(next() % STAT_N);
-		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 3) : 0) : i == ace ? 3 : std::min(3, 2 + int(next() % (level + 1)));
-		const int other = (det + 1 + int(next() % (STAT_N - 1))) % STAT_N;   // ③ = 내 계열이 아닌 셋 중 하나
-		const int extra[3] = { other, -1, -1 };
-		grow_steps(pos[i], det, steps, extra, bonus[i]);
+		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 2) : 0) : i == ace ? GROW_STEPS : 2 + int(next() % (level + 1));
+		int free_k[2];   // ④⑤ 자유 +1 = 아무 스탯 (같은 것 두 번도)
+		for (int &k : free_k)
+			k = int(next() % STAT_N);
+		grow_steps(pos[i], det, steps, free_k, bonus[i]);
 	}
 	int idx[SQ];   // 선발 = 무작위로 섞은 앞 PER_TEAM 명
 	for (int i = 0; i < SQ; i++)
 		idx[i] = i;
 	for (int i = SQ - 1; i > 0; i--)
 		std::swap(idx[i], idx[next() % (i + 1)]);
-	int p5[PER_TEAM], b5[PER_TEAM][GROW_K];
+	int p5[PER_TEAM], b5[PER_TEAM][GROW_W];
 	for (int i = 0; i < PER_TEAM; i++) {
 		p5[i] = pos[idx[i]];
 		std::memcpy(b5[i], bonus[idx[i]], sizeof(b5[i]));
@@ -1134,7 +1137,7 @@ void random_prematch(State &s, unsigned long long r, const Net *net) {
 	place_forms(s, f);
 }
 
-LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_K], const int *stam, const Form &opp_form,
+LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_W], const int *stam, const Form &opp_form,
 		const std::vector<Form> &forms0, int sampled, unsigned long long seed, const Net &net, const Style *style) {
 	LineupPick best;
 	n = std::max(0, std::min(n, PER_TEAM + 1));
@@ -1145,7 +1148,7 @@ LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], co
 		for (int i = 0; i < n; i++)
 			if (i != skip)
 				st[m++] = i;
-		int p5[PER_TEAM], b5[PER_TEAM][GROW_K], s5[PER_TEAM];
+		int p5[PER_TEAM], b5[PER_TEAM][GROW_W], s5[PER_TEAM];
 		for (int i = 0; i < PER_TEAM; i++) {
 			p5[i] = pos[st[i]];
 			std::memcpy(b5[i], bonus[st[i]], sizeof(b5[i]));

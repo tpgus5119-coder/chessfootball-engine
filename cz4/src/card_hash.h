@@ -36,6 +36,7 @@ inline void hash_state(Fnv &f, const State &s) {
 		f.v(p.pos); f.i(p.placed_order); f.i(p.position); f.i(p.uid); f.i(p.team);
 		f.i(p.stance); f.i(p.aut); f.i(p.tai); f.i(p.st_ord); f.i(p.acted); f.i(p.fat);
 		for (int k = 0; k < GROW_K; k++) f.i(p.bonus[k]);
+		f.i(p.lv);
 		f.v(s.half_pos[u]); f.i(s.half_order[u]); f.i(s.st_turn[u]);
 	}
 }

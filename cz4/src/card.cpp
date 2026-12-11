@@ -29,10 +29,12 @@ static void emit(const Event &e) {
 		g_events->push_back(e);
 }
 
-// ---------- 전직 효과 (전직 = 효과 하나) ----------
-// 스나이퍼(CANNON) 킥 범위 +1 · 캐논(STRIKER) 킥 힘 +1 (패스·슛 둘 다) · 스프린터 무브 범위 +1 · 트릭스터 무브 힘 +1 · 헌터 디펜스 +1
-// 월 = 상시 존(디펜스) · 타워 = 패스 받을 때 거리로 안 준 힘 · 타이탄 = 도착 때 곁 적 1칸 밀기 · 마커 = 곁 적 범위 −1 (둘 다 겨루기 없이)
-// 멀티 = 체력 가득일 때 행동 힘·범위 +1 · 부스터 = 곁 아군 행동 체력 −1 · 엔진 = 모든 행동 체력 ENGINE_COST · 포인트 0
+// ---------- 직업 능력 (단계 1 = 전직 · 2 = 사다리 ③ — spec_lv · 12-11 사용자 확정 표) ----------
+// 스나이퍼(CANNON) 킥 범위 +1/+2 · 캐논(STRIKER) 킥 힘 +1/+2 (패스·슛 둘 다) · 스프린터 무브 범위 +1/+2 · 트릭스터 무브 힘 +1/+2 (뺏은 버팀도 = 무브)
+// 헌터 디펜스 +1/+2 · 타워 = 공을 쥐면 버팀 +1/+2 · 마커 = 곁 적 범위 −1/−2 (겨루기 없이)
+// 월 = 상시 존 (2단계 = 그대로 + 디펜스 +1) · 타이탄 = 도착 때 곁 적 1칸 밀기 (2단계 = 그대로 + 무브 +1)
+// 멀티 = 체력 가득일 때 행동 힘·범위 +1/+2 (태세는 힘만) · 부스터 = 곁 아군 행동 체력 −1 (2단계 = 그대로 + 곁 아군 차례 회복 +1)
+// 엔진 = 모든 행동 체력 ENGINE_COST · 포인트 0 · 한 차례 1번 (2단계 = 그 제한 없음 — 체력이 되는 만큼 · cant_act)
 // 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
 	switch (pos) {
@@ -43,27 +45,25 @@ int family_of(int pos) {
 		default: return -1;
 	}
 }
-int spec_lv(const Player &p) { return family_of(p.position) < 0 ? 0 : 1; }
-static int lv_if(const Player &p, int job) { return p.position == job ? 1 : 0; }
+int spec_lv(const Player &p) { return family_of(p.position) < 0 ? 0 : p.lv >= 2 ? 2 : 1; }
+static int lv_if(const Player &p, int job) { return p.position == job ? spec_lv(p) : 0; }   // 그 직업이면 능력 단계 1·2 · 아니면 0
+static int lv2_if(const Player &p, int job) { return lv_if(p, job) >= 2 ? 1 : 0; }      // 2단계에 스탯 +1 이 붙는 직업 (타이탄 무브 · 월 디펜스)
 
-// 성장 사다리 3단계 (모든 직업 같음): ① 킥·무브·디펜스·체력 중 하나 +1 ② 그 계열 직업으로 전직 ③ 내 계열이 아닌 나머지 셋 중 하나 +1.
-// 유망주(직업 없음) = ①③. detail = ① 스탯 (직업이면 그 계열) · extra = ③ 후보 순서 (첫 번째로 내 계열이 아닌 것)
-void grow_steps(int pos, int detail, int steps, const int extra[3], int out[GROW_K]) {
-	for (int k = 0; k < GROW_K; k++)
+// 성장 사다리 5단계 (card.h): ① 계열 +1 ② 전직 ③ 능력 2단계 ④⑤ 자유 +1 (free_k[0]·[1]) — 성장하는 선수는 ② 에서 늘 전직한다 (신입생 사다리 없음)
+// detail = 신입생 ① 스탯 (직업이면 그 계열로 고정) · 자유 +1 은 같은 스탯 두 번도 된다 · 범위 밖 칸은 건너뜀 · 직업 없는데 단계 ≥ 2 = 1 로 자름
+void grow_steps(int pos, int detail, int steps, const int free_k[2], int out[GROW_W]) {
+	for (int k = 0; k < GROW_W; k++)
 		out[k] = 0;
 	const bool job = family_of(pos) >= 0;
+	steps = std::min(steps, job ? GROW_STEPS : 1);
 	if (job)
-		detail = family_of(pos);
+		detail = family_of(pos), out[GW_LV] = steps >= 3 ? 2 : steps >= 2 ? 1 : 0;
 	if (detail < 0 || detail >= STAT_N || steps < 1)
 		return;
 	out[detail] += 1;   // ①
-	if (steps < (job ? 3 : 2))   // 직업 = ② 전직이 둘째 단계 · 유망주는 전직 없음
-		return;
-	for (int i = 0; i < 3; i++)   // ③
-		if (extra[i] >= 0 && extra[i] < STAT_N && extra[i] != detail) {
-			out[extra[i]] += 1;
-			return;
-		}
+	for (int i = 0; i < steps - 3; i++)   // ④⑤
+		if (free_k[i] >= 0 && free_k[i] < STAT_N)
+			out[free_k[i]] += 1;
 }
 
 static void rep_add(State &s, int uid, int job) {
@@ -215,7 +215,7 @@ bool caged(const State &s, const Player &p) {
 // 망 포위 힌트 (card_az CAGE_HINT): 막힌 면 수 0~4 — 판 밖·선수로 막힌 면 (골대 칸 선수는 둘레 네 칸) · 포위 묶음(네 면 · 공 임자 갇힘)이면 4
 int cage_sides(const State &s, const Player &p) { return !p.placed() || !in_bounds(p.pos) ? 0 : caged(s, p) ? 4 : 4 - std::min(4, open_sides(s, p, p.pos)); }
 
-static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] + lv_if(p, TRICKSTER); }
+static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] + lv_if(p, TRICKSTER) + lv2_if(p, TITAN); }
 int move_stat(const Player &p) { return std::max(1, move_base(p)); }
 
 // ---------- 체력 ----------
@@ -234,21 +234,29 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 // 체력 쓰기 — 행동·태세마다 1 (부스터 곁 −1)
 static bool spent_out(const Player &p) { return stam(p) < 1; }
 // 엔진: 모든 행동 = 체력 ENGINE_COST(부스터 곁 −1) · 포인트 안 씀 · 체력이 ENGINE_COST 보다 적으면 행동 못 함 · 그 밖은 체력 0 = 행동 불가
-static bool cant_act(const Player &p) { return stam(p) < (p.position == ENGINE ? ENGINE_COST : 1); }
+// 엔진 1단계 = 한 차례에 행동 1번 (acted — 켠 태세 끄기는 안 셈) · 2단계 = 제한 없음 (체력이 되는 만큼 · 사용자 확정 12-11)
+static bool cant_act(const Player &p) {
+	if (p.position == ENGINE)
+		return stam(p) < ENGINE_COST || (p.acted && spec_lv(p) < 2);
+	return stam(p) < 1;
+}
 
 // 부스터: 행동을 시작할 때 곁(4방향)에 우리 부스터가 있으면 그 행동 체력 −1 — 공·태세와 상관없이 늘 켜짐
-static bool boosted(const State &s, const Player &p) {
+// 곁 우리 부스터 가운데 가장 높은 단계 (0 = 없음 · 2 = 차례 회복 +1 더)
+static int boost_lv(const State &s, const Player &p) {
+	int lv = 0;
 	for (const Player &b : s.players)
 		if (b.position == BOOSTER && b.team == p.team && b.uid != p.uid && b.placed() && p.placed() &&
 				manhattan(b.pos, p.pos) <= BOOSTER_RANGE)
-			return true;
-	return false;
+			lv = std::max(lv, spec_lv(b));
+	return lv;
 }
+static bool boosted(const State &s, const Player &p) { return boost_lv(s, p) > 0; }
 
 // 멀티: 행동을 시작하는 순간(그 행동 체력을 쓰기 전) 체력이 가득이면 그 행동 힘 +1 · 범위 +1 (태세 = 힘만 — 존·태클).
 // pay_point 가 체력을 쓰기 전에 g_multi 에 적어 두어, 체력을 쓴 뒤 같은 행동 안의 힘(이동 끝 태클·태세 존)도 +1
 static thread_local int g_multi = -1;
-int multi_bonus(const Player &p) { return p.position == MULTI && (p.fat <= 0 || (g_multi >= 0 && g_multi == p.uid)) ? 1 : 0; }
+int multi_bonus(const Player &p) { return p.position == MULTI && (p.fat <= 0 || (g_multi >= 0 && g_multi == p.uid)) ? spec_lv(p) : 0; }
 
 static int stam_cost(const State &s, const Player &p, int base) { return std::max(0, base - (boosted(s, p) ? 1 : 0)); }
 
@@ -277,7 +285,7 @@ static void flip(State &s, int new_team) {
 	wall_stand(s, opponent(new_team));
 }
 
-static int tower_hold(const Player &p) { return p.position == TOWER ? 1 : 0; }   // 타워 = 공을 쥐면 버티는 힘 +1 (쥐는 순간마다 — 태클·경합으로 깎일 때는 다시 안 붙음 · 12-11 기본 모드에도)
+static int tower_hold(const Player &p) { return lv_if(p, TOWER); }   // 타워 = 공을 쥐면 버티는 힘 +1 (쥐는 순간마다 — 태클·경합으로 깎일 때는 다시 안 붙음 · 12-11 기본 모드에도)
 
 static void set_owner(State &s, int uid) {
 	s.keeper = -1;   // 공이 다른 선수에게 갔다 = 키퍼가 쥔 공 끝 (막은 순간은 do_shot 이 이 뒤에 다시 켠다)
@@ -343,14 +351,15 @@ static bool grabs(const State &s, const Player &m, const Player &p) {   // 마�
 	return m.team != p.team && m.position == MARKER && m.placed() && p.placed() && s.ball_owner != m.uid && !m.tai && next_to(m, p);
 }
 
-bool marked(const State &s, const Player &p) {   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 범위 −1 (겹치지 않음)
-	if (!p.placed())
-		return false;
-	for (const Player &m : s.players)
-		if (grabs(s, m, p))
-			return true;
-	return false;
+int mark_lv(const State &s, const Player &p) {   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 범위 −단계 (여러 마커여도 가장 큰 것 하나)
+	int lv = 0;
+	if (p.placed())
+		for (const Player &m : s.players)
+			if (grabs(s, m, p))
+				lv = std::max(lv, spec_lv(m));
+	return lv;
 }
+bool marked(const State &s, const Player &p) { return mark_lv(s, p) > 0; }
 
 // ---------- 선수 수치 ----------
 
@@ -361,7 +370,7 @@ static int power(const State &s, const Player &p, int use, int dist) {
 	if (kick)
 		v = BASE_KICK + p.bonus[ST_KICK] + lv_if(p, STRIKER);   // 패스·슛 같은 힘
 	else if (use == U_STANCE)
-		v = BASE_DEF + p.bonus[ST_DEF] + lv_if(p, HUNTER);
+		v = BASE_DEF + p.bonus[ST_DEF] + lv_if(p, HUNTER) + lv2_if(p, WALL);
 	else
 		v = move_base(p);
 	v += multi_bonus(p);   // 멀티 (태세 힘 포함)
@@ -371,15 +380,14 @@ static int power(const State &s, const Player &p, int use, int dist) {
 }
 int act_power(const State &s, const Player &p, int use, int dist) { return power(s, p, use, dist); }
 
-// 범위 = 기본 + 전직 범위(스나이퍼 킥 — 패스·슛 · 스프린터 무브 — +1) + 1차 성장 · 멀티 가득 +1 · 마커 곁 −1
+// 범위 = 기본 + 직업 범위(스나이퍼 킥 — 패스·슛 · 스프린터 무브 — +단계 1·2) + 1차 성장 · 멀티 가득 +단계 · 마커 곁 −단계 (마커 2단계 −2 · 늘 1 이상)
 // 1차 성장(킥·무브) = 범위 +1 — 그 계열 직업(전직 = 1차를 지남) · 1차로 그 계열을 고른 신입생 (디펜스·체력은 스탯 +1 만) — st = ST_KICK·ST_DRIBBLE
 static int grown(const Player &p, int st) { return family_of(p.position) == st || (p.position == PROSPECT && p.bonus[st] >= 1) ? 1 : 0; }
 
 int act_range(const State &s, const Player &p, int want) {
 	int r = want == C_MOVE ? BASE_MOVE + lv_if(p, SPRINTER) + grown(p, ST_DRIBBLE) : BASE_KICK + lv_if(p, CANNON) + grown(p, ST_KICK);
 	r += multi_bonus(p);   // 멀티
-	if (marked(s, p))
-		r -= 1;
+	r -= mark_lv(s, p);   // 마커 −1·−2 (12×8 기본 범위 4·5 라 늘 2 이상 남는다)
 	return std::max(1, r);
 }
 
@@ -475,7 +483,7 @@ static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인�
 		p.acted = 0;   // 행동 표시는 그 차례 안에서만
 		if (p.team == team && p.position >= 0 && s.tturn[team] > 0   // 경기 첫 차례는 회복 없음 — 홈에서 보던 체력 그대로 시작
 				&& (!(p.tai && !p.aut) || boosted(s, p)))   // 켠 태세는 회복 없음 — 부스터 곁이면 회복 · 월 상시 존(aut)은 켠 태세가 아니라 회복
-			p.fat = std::max(0, p.fat - REST_TURN);
+			p.fat = std::max(0, p.fat - REST_TURN - (boost_lv(s, p) >= 2 ? 1 : 0));   // 2단계 부스터 곁 = 회복 +1 더
 	}
 	wall_stand(s, team);
 	s.pts = POINTS_PER_TURN + s.steal_pt[team];   // 상대 차례에 공을 뺏었으면 +1
@@ -554,12 +562,13 @@ void new_match(State &s, int first) {
 	s.turn_team = placement_team(s);
 }
 
-void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][GROW_K]) {
+void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][GROW_W]) {
 	for (int i = 0; i < PER_TEAM; i++) {
 		Player &p = s.players[team * PER_TEAM + i];
 		p.position = i < s.team_n ? position[i] : -1;   // 시험판 인원 밖은 판에 안 선다
 		for (int k = 0; k < GROW_K; k++)
 			p.bonus[k] = bonus[i][k];
+		p.lv = family_of(p.position) >= 0 ? std::max(1, std::min(2, bonus[i][GW_LV])) : 0;   // 직업 단계 (0 으로 주면 1단계)
 		p.fat = 0;   // 체력 가득 (경기 시작 체력은 set_stamina)
 		p.pos = UNPLACED;
 		p.placed_order = -1;

@@ -18,7 +18,7 @@ inline unsigned long long xs(unsigned long long &r) {
 	return r * 0x2545F4914F6CDD1Dull;
 }
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 5명 · 직업 12 · 입력 6866 (포위 힌트 켜면 7826) · 수 2306 ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 5명 · 직업 12 · 성장 5단계 · 입력 8594 (포위 힌트 켜면 9554) · 수 3326 ----------
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT;                                  // 96
@@ -29,8 +29,10 @@ constexpr int OFF_BALL = OFF_STANCE + 2 * 4 * NF;      // 공 임자: rel·NF + 
 constexpr int OFF_UNPLACED = OFF_BALL + 2 * NF;        // 안 놓인 선수: rel·NPOS + slot
 constexpr int OFF_BENCH = OFF_UNPLACED + 2 * NPOS;     // 드래프트에 남은 직업: rel·POOL_N + slot
 constexpr int OFF_MARKED = OFF_BENCH + 2 * POOL_N;     // 마커에게 붙은 선수
-constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: (rel·GROW_K + 칸)·NF + 칸 (킥·무브·디펜스·체력 성장)
-constexpr int OFF_TAI = OFF_PSTAT + 2 * GROW_K * NF;   // 태세(존) 중인 선수: rel·NF + 칸
+constexpr int PST_N = 3;                               // 스탯 성장 눈금 — +1 이상 · +2 이상 · +3 이상 (① + 자유 ④⑤ 로 한 스탯 최대 +3)
+constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: ((rel·GROW_K + 스탯)·PST_N + 눈금)·NF + 칸 (킥·무브·디펜스·체력)
+constexpr int OFF_PLV = OFF_PSTAT + 2 * GROW_K * PST_N * NF;   // 직업 능력 2단계: rel·NF + 칸 (1단계는 직업 칸 OFF_PIECE 가 이미 말함)
+constexpr int OFF_TAI = OFF_PLV + 2 * NF;              // 태세(존) 중인 선수: rel·NF + 칸
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
 constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 이번 차례에 행동한 두는 팀 선수: me·NF + 칸
 constexpr int OFF_STAM = OFF_ACTED + PER_TEAM * NF;             // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
@@ -43,7 +45,7 @@ constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 �
 constexpr bool CAGE_HINT = true;
 constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 수)·NF + 칸 (골대 칸 선수 = 두 칸 모두) · 끄면 0칸
 constexpr int SPARSE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
-static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 7826 : 6866), "입력 칸 수 (판 12×8 · 5명 · 직업 12) — tools/az/train.py 와 같게 (gen3 --tables)");
+static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 9554 : 8594), "입력 칸 수 (판 12×8 · 5명 · 직업 12 · 성장 5단계) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 320;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·5대5)
 
@@ -58,16 +60,16 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 // ---------- 수 번호 (상대 좌표: AlphaZero 체스처럼 「누가 · 무엇을 · 자기 자리에서 얼마나」) ----------
 // 이동·드리블·패스 = (종류·PER_TEAM + me)·NREL + 상대 칸. 상대 칸 = 뒤집은 판에서 (dx, dy) — 맨해튼 RREL 안 마름모 (가운데 뺌).
 // 기준 칸 = 그 선수 칸 · 골대 안 선수는 골대 가운데(y GOAL_Y0 + 0.5) 기준 dy (아래 1·2… · 위 −1·−2… — 위아래 뒤집어도 dy → −dy)
-// 범위: 이동 최대 5 (스프린터 3 + 전직 1 + 1차 1) · 킥(패스·슛) 최대 6 (스나이퍼 4 + 전직 1 + 1차 1) · 골대 안 선수는 가운데 기준 dy 라 +1 → 7 (시험이 합법 수가 다 들어가는지 본다)
-constexpr int RREL = 7;
-constexpr int NREL = 2 * RREL * (RREL + 1);                   // 112
+// 범위: 이동 최대 7 (무브 4 + 스프린터 2단계 2 + 1차 1) · 킥(패스·슛) 최대 8 (킥 5 + 스나이퍼 2단계 2 + 1차 1) · 골대 안 선수는 가운데 기준 dy 라 +1 → 9 (시험이 합법 수가 다 들어가는지 본다)
+constexpr int RREL = 9;
+constexpr int NREL = 2 * RREL * (RREL + 1);                   // 180
 constexpr int OFF_TILE = 0;
 constexpr int OFF_SHOT = OFF_TILE + 3 * PER_TEAM * NREL;      // 슛: me
 constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태세: me
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;      // 자기 골대로 들어감: me
 constexpr int NA = OFF_GKIN + PER_TEAM;
-static_assert(NREL == 112 && NA == 2306, "수 칸 수 (5명 · 자기 진영 47자리) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+static_assert(NREL == 180 && NA == 3326, "수 칸 수 (5명 · 자기 진영 47자리) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------
@@ -82,10 +84,10 @@ const Mirror &mirror();
 bool mirror_exact(const State &s);
 
 // ---------- 망 — 머리표 MAGIC = 망 형식 판 · fp32 · ResNet 만 (다른 망은 거절 → 망 없음 = 탐색+손평가) ----------
-// "CFZ5" 10×6·4대4 (옛) · "CFZ6" 12×8·5대5 (12-11) · "CFZ7" 12×8·5대5 + 포위 힌트 (CAGE_HINT) — 입력·수 칸 수가 바뀌면 올린다
+// "CFZ5" 10×6·4대4 (옛) · "CFZ6"·"CFZ7" 12×8·5대5 (포위 힌트 끔·켬 — 12-11) · "CFZ8" + 성장 5단계 (스탯 눈금 3 · 직업 2단계 · 수 범위 9) — 입력·수 칸 수가 바뀌면 올린다
 // KataGo 꼴 작은 판: 칸 입력 판 P장(W×H) 3×3 줄기 + 칸 없는 입력 → 채널 덤 · 잔차 블록 B개(3×3 두 번 · 가운데 전역 평균 덤)
 //   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치·정책 머리 (파일의 보조 머리는 학습 목표용 — 건너뜀)
-constexpr int MAGIC = CAGE_HINT ? 0x375A4643 : 0x365A4643;   // "CFZ7" · "CFZ6"
+constexpr int MAGIC = CAGE_HINT ? 0x385A4643 : 0x395A4643;   // "CFZ8" (힌트 켬 — 지금) · "CFZ9" (힌트 끔)
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 struct Net {
 	bool ok = false;
@@ -151,7 +153,7 @@ struct Rec {
 static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
 static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 24 && sizeof(Rec) == 960, "기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
 
-// 커리어 경기처럼: 선수단 PER_TEAM + 1 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~3단계) 중 선발 PER_TEAM 명 무작위
+// 커리어 경기처럼: 선수단 PER_TEAM + 1 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~5단계) 중 선발 PER_TEAM 명 무작위
 void random_lineup(State &s, int team, unsigned long long r);
 // 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
@@ -178,7 +180,7 @@ struct LineupPick {
 // st = 전술 (전술마다 시작 대형): 값이 최선 − st->eps 안인 배치 가운데 그 전술 대형 점수(g_tac_form)가 가장 높은 것 — 경기 중 전술 대본과 같은 원리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms, int sampled, int sweeps, bool both,
 		unsigned long long seed, const Net &net, float *v_out, int *evals_out, const Style *st = nullptr);
-LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_K], const int *stam, const Form &opp_form,
+LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_W], const int *stam, const Form &opp_form,
 		const std::vector<Form> &forms, int sampled, unsigned long long seed, const Net &net, const Style *st = nullptr);
 
 // 길 고르기용 상태 가치 — card::value_path 의 PathValue (ctx = const Net *, 망이 안 읽혔으면 휴리스틱 값). team 에 좋을수록 큼
