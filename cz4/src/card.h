@@ -77,7 +77,8 @@ struct State {
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][CARD_POOL_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다)
 	unsigned char golden = 0;     // 1 = 실제 게임: TURN_CAP 끝에 같으면 골든골(다음 골이 이김) · 0 = 자가학습: 무승부
-	unsigned char spare[3] = {};  // 채움 바이트 없음: rep 8×12 + 4 = 100 (4 배수)
+	unsigned char steal_pt[2] = {};   // 1 = 상대 차례에 공을 뺏음 → 그 팀 다음 차례 포인트 +1 (12-11)
+	unsigned char spare[1] = {};  // 채움 바이트 없음: rep 8×12 + 4 = 100 (4 배수)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)

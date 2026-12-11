@@ -292,8 +292,14 @@ static void get_hold(State &s, int uid, int val) {
 // steal = 경합·포위로 뺏음 (대표 행동 기록) · 키퍼가 막아 쥔 공은 기록 없음
 static void take_ball(State &s, int uid, bool steal = true) {
 	set_owner(s, uid);
-	if (steal)
+	if (steal) {
 		rep_add(s, uid, HUNTER);
+		const int team = s.players[uid].team;   // 공 뺏음 = 포인트 +1 (12-11): 내 차례면 지금 · 상대 차례면 내 다음 차례
+		if (s.turn_team == team)
+			s.pts += 1;
+		else
+			s.steal_pt[team] = 1;
+	}
 	get_hold(s, uid, move_stat(s, s.players[uid]));
 }
 
@@ -456,7 +462,8 @@ static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인�
 			p.fat = std::max(0, p.fat - REST_TURN);
 	}
 	wall_stand(s, team);
-	s.pts = POINTS_PER_TURN;
+	s.pts = POINTS_PER_TURN + s.steal_pt[team];   // 상대 차례에 공을 뺏었으면 +1
+	s.steal_pt[team] = 0;
 	s.tturn[team] += 1;
 }
 
@@ -506,6 +513,7 @@ static void restart_half(State &s, int scorer) {
 	s.keeper = -1;
 	s.gdmg[0] = s.gdmg[1] = 0;   // 킥오프 = 골대 칸 선수 디펜스로 다시
 	s.hold = 0;
+	s.steal_pt[0] = s.steal_pt[1] = 0;   // 골 뒤 킥오프 = 뺏은 포인트도 비움
 	s.touch_team = -1;
 	s.touch_mask = 0;
 	s.first_team = scorer;   // first_team = 공 없는 쪽 (kickoff_turn 은 그 상대 차례)
