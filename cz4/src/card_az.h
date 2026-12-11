@@ -18,11 +18,11 @@ inline unsigned long long xs(unsigned long long &r) {
 	return r * 0x2545F4914F6CDD1Dull;
 }
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 직업 12 · 입력 4250 · 수 1733 ----------
-// 칸 번호: 판 전체 NF = 60칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 29자리 (골대 두 칸 = 한 자리)
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 5명 · 직업 12 · 입력 6866 (포위 힌트 켜면 7826) · 수 2306 ----------
+// 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
-constexpr int NF = NT;                                  // 60
-constexpr int NPL = (W / 2) * H - (GOAL_N - 1);         // 29 — 자기 진영(x 0~4) · 골대 한 자리
+constexpr int NF = NT;                                  // 96
+constexpr int NPL = (W / 2) * H - (GOAL_N - 1);         // 47 — 자기 진영(x 0~W/2−1) · 골대 한 자리
 constexpr int OFF_PIECE = 0;                           // (rel·NPOS + slot)·NF + 칸
 constexpr int OFF_STANCE = OFF_PIECE + 2 * NPOS * NF;  // (rel·4 + 존 힘 1·2·3·4+)·NF + 칸
 constexpr int OFF_BALL = OFF_STANCE + 2 * 4 * NF;      // 공 임자: rel·NF + 칸
@@ -39,12 +39,13 @@ constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존)
 constexpr int OFF_HREACH = OFF_AUT + 2 * NF;     // 이동·드리블로 닿는 칸: rel·NF + 칸 (팀 안 아무 선수나 — 골대로 들어감 = 골대 두 칸)
 constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
 constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 골대: rel·NF + 골대 두 칸
-constexpr int SPARSE = OFF_HSHOT + 2 * NF;
-#ifndef CF_EXP   // 실험 모드 빌드는 망을 안 쓴다 (탐색 + 손평가)
-static_assert(NF == 60 && NPL == 29 && SPARSE == 4250, "입력 칸 수 (직업 12) — tools/az/train.py 와 같게");
-#endif
+// 포위 힌트 (12-11 · 켤지 사용자에게 묻는 중 — 켜고 끄는 곳은 이 상수 하나): 선수마다 막힌 면 수 0~4 (card.cpp cage_sides — 포위·갇힘 판정과 같은 함수 · 갇힘 = 4)
+constexpr bool CAGE_HINT = true;
+constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 수)·NF + 칸 (골대 칸 선수 = 두 칸 모두) · 끄면 0칸
+constexpr int SPARSE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
+static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 7826 : 6866), "입력 칸 수 (판 12×8 · 5명 · 직업 12) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
-constexpr int MAX_ACTIVE = 256;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다
+constexpr int MAX_ACTIVE = 320;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·5대5)
 
 struct NetInput {
 	uint16_t idx[MAX_ACTIVE];
@@ -56,7 +57,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 
 // ---------- 수 번호 (상대 좌표: AlphaZero 체스처럼 「누가 · 무엇을 · 자기 자리에서 얼마나」) ----------
 // 이동·드리블·패스 = (종류·PER_TEAM + me)·NREL + 상대 칸. 상대 칸 = 뒤집은 판에서 (dx, dy) — 맨해튼 RREL 안 마름모 (가운데 뺌).
-// 기준 칸 = 그 선수 칸 · 골대 안 선수는 골대 가운데(y 2.5) 기준 dy (아래 1·2… · 위 −1·−2… — 위아래 뒤집어도 dy → −dy)
+// 기준 칸 = 그 선수 칸 · 골대 안 선수는 골대 가운데(y GOAL_Y0 + 0.5) 기준 dy (아래 1·2… · 위 −1·−2… — 위아래 뒤집어도 dy → −dy)
 // 범위: 이동 최대 5 (스프린터 3 + 전직 1 + 1차 1) · 킥(패스·슛) 최대 6 (스나이퍼 4 + 전직 1 + 1차 1) · 골대 안 선수는 가운데 기준 dy 라 +1 → 7 (시험이 합법 수가 다 들어가는지 본다)
 constexpr int RREL = 7;
 constexpr int NREL = 2 * RREL * (RREL + 1);                   // 112
@@ -66,9 +67,7 @@ constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태�
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;      // 자기 골대로 들어감: me
 constexpr int NA = OFF_GKIN + PER_TEAM;
-#ifndef CF_EXP
-static_assert(NREL == 112 && NA == 1733, "수 칸 수 — tools/az/train.py 는 gen3 --tables 로 읽는다");
-#endif
+static_assert(NREL == 112 && NA == 2306, "수 칸 수 (5명 · 자기 진영 47자리) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------
@@ -79,13 +78,14 @@ struct Mirror {
 	int planes = 0, globs = 0;
 };
 const Mirror &mirror();
-// 거울이 규칙상 정확한 국면인가 — 골대 안 선수가 공을 다루면 대표 칸(위 칸 y 2)에서 차고 몰아 위아래가 어긋난다 (규칙 그대로 · 증강에서만 뺌)
+// 거울이 규칙상 정확한 국면인가 — 골대 안 선수가 공을 다루면 대표 칸(위 칸 y GOAL_Y0)에서 차고 몰아 위아래가 어긋난다 (규칙 그대로 · 증강에서만 뺌)
 bool mirror_exact(const State &s);
 
-// ---------- 망 — 머리표 MAGIC "CFZ5" · fp32 · ResNet 만 (다른 망은 거절) ----------
+// ---------- 망 — 머리표 MAGIC = 망 형식 판 · fp32 · ResNet 만 (다른 망은 거절 → 망 없음 = 탐색+손평가) ----------
+// "CFZ5" 10×6·4대4 (옛) · "CFZ6" 12×8·5대5 (12-11) · "CFZ7" 12×8·5대5 + 포위 힌트 (CAGE_HINT) — 입력·수 칸 수가 바뀌면 올린다
 // KataGo 꼴 작은 판: 칸 입력 판 P장(W×H) 3×3 줄기 + 칸 없는 입력 → 채널 덤 · 잔차 블록 B개(3×3 두 번 · 가운데 전역 평균 덤)
 //   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치·정책 머리 (파일의 보조 머리는 학습 목표용 — 건너뜀)
-constexpr int MAGIC = 0x355A4643;   // "CFZ5"
+constexpr int MAGIC = CAGE_HINT ? 0x375A4643 : 0x365A4643;   // "CFZ7" · "CFZ6"
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 struct Net {
 	bool ok = false;
@@ -149,31 +149,31 @@ struct Rec {
 	float sd;        // 점수 목표: 그 판 최종 골 차(두는 팀 기준) / 2 · −1~1 로 자름
 };
 static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
-static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 24 && sizeof(Rec) == 832, "기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
+static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 24 && sizeof(Rec) == 960, "기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
 
-// 커리어 경기처럼: 선수단 5명(신입생 0~5 · 나머지 서로 다른 직업 · 성장 사다리 0~3단계) 중 선발 4명 무작위
+// 커리어 경기처럼: 선수단 PER_TEAM + 1 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~3단계) 중 선발 PER_TEAM 명 무작위
 void random_lineup(State &s, int team, unsigned long long r);
-// 대형 = 4명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
+// 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
 	V2 t[PER_TEAM];
 };
 extern const Form CAREER_FORMS[3];   // core/career.gd DEFAULT_FORM · FORM_PRESS · FORM_HOLD
-Form random_form(unsigned long long &r);   // 자기 진영 서로 다른 네 칸 (골대 = 대표 칸)
+Form random_form(unsigned long long &r);   // 자기 진영 서로 다른 PER_TEAM 칸 (골대 = 대표 칸)
 void place_forms(State &s, const Form f[2]);   // 배치 단계를 두 팀 대형으로 끝낸다
-// 경기 전 무작위 (자가학습·아레나): 75 % 무작위 선수단(4명) · 대형 = 75 % 무작위 · 25 % 커리어 셋 중 하나
+// 경기 전 무작위 (자가학습·아레나): 75 % 무작위 선수단(PER_TEAM 명) · 대형 = 75 % 무작위 · 25 % 커리어 셋 중 하나
 // net 을 주면 (자가학습) 팀마다 40 % 는 그 망이 찾은 배치 (search_form)
 void random_prematch(State &s, unsigned long long r, const Net *net = nullptr);
 
 // ---------- 경기 전 결정 (망 가치 머리) ----------
-// tmpl = new_match + 상대 set_lineup(+ 체력) 까지 한 판 (배치 전). 선수단 n(≤ 5)명에서 선발 4 × 배치(search_form)를
+// tmpl = new_match + 상대 set_lineup(+ 체력) 까지 한 판 (배치 전). 선수단 n(≤ PER_TEAM + 1)명에서 선발 PER_TEAM × 배치(search_form)를
 // 킥오프 국면 가치(동전 두 경우 평균)로 잰다. 선발 순서는 선수단 순 그대로 — 누가 어느 칸인지는 form 이 담는다. stam = 선수단 체력 (nullptr = 가득) · opp_form = 상대 대형
 struct LineupPick {
-	int starters[PER_TEAM] = {};   // 선수단 번호 4 (set_lineup 순서 = 대형 순서)
+	int starters[PER_TEAM] = {};   // 선수단 번호 PER_TEAM 개 (set_lineup 순서 = 대형 순서)
 	Form form{};
 	float v = -2.0f;
 	int evals = 0;
 };
-// 배치 탐색: tmpl = 두 팀 선수단이 정해진 배치 전 판. 후보 대형(forms + 무작위 sampled) × 자리 바꿈 24 → 한 명씩 옮기는 언덕 오르기 sweeps 바퀴.
+// 배치 탐색: tmpl = 두 팀 선수단이 정해진 배치 전 판. 후보 대형(forms + 무작위 sampled) × 자리 바꿈 PER_TEAM! → 한 명씩 옮기는 언덕 오르기 sweeps 바퀴.
 // both = 동전 두 경우 평균. 돌려준 대형의 칸 i = team 의 i 번째 선수 자리 (공격 +x 좌표)
 // st = 전술 (전술마다 시작 대형): 값이 최선 − st->eps 안인 배치 가운데 그 전술 대형 점수(g_tac_form)가 가장 높은 것 — 경기 중 전술 대본과 같은 원리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms, int sampled, int sweeps, bool both,

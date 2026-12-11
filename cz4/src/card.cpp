@@ -107,7 +107,7 @@ static const Player *player_at(const State &s, V2 t) {
 // 포위는 수치를 깎지 않는다 — 공만: 포위된 동료에게 패스 × · 우리 수로 우리 공 임자를 가두는 수 × (밀기는 그 적만 그대로) ·
 // 상대 이동이 공 임자의 마지막 면을 막으면 막은 선수가 공을 갖는다(겨룸 없음) · 포위된 선수의 태클은 못 뺏고 버티는 힘만 깎는다
 // sealed = p 가 at 에 섰을 때 갇히나 — mu 선수는 mpos 에 선 것으로 친다 (두기 전에 「두면 갇히나」 · mu −1 = 지금 판)
-static bool sealed(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos = UNSET) {
+static int open_sides(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos = UNSET) {
 	const bool g = is_goal_of(p.team, at);
 	const int no = g ? GOAL_N : 1;
 	int open = 0;   // 열린 면 수 = 판 안 곁 칸 − 선수가 선 곁 칸
@@ -127,13 +127,10 @@ static bool sealed(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos 
 			for (int i = 0; i < no; i++)
 				open -= manhattan(g ? goal_tile(p.team, i) : at, qg ? goal_tile(q.team, j) : qp) == 1;
 	}
-	return open <= 0;
+	return std::max(0, open);
 }
-#ifdef CF_EXP   // 실험 모드 (spec 12장 — 선수 모드 「실험」 메뉴 전용 빌드 CardNativeX6·X8 · 기본 규칙 빌드에는 없다)
-bool surrounded(const State &s, const Player &p) { return p.placed() && in_bounds(p.pos) && sealed(s, p, p.pos); }   // 날아가는 동안(판 밖)은 아님
-#else
+static bool sealed(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos = UNSET) { return open_sides(s, p, at, mu, mpos) == 0; }
 bool surrounded(const State &s, const Player &p) { return p.placed() && sealed(s, p, p.pos); }
-#endif
 // 공 임자 o 가 지금은 열려 있는데 mu 선수가 mpos 에 서면 네 면이 막힌다 = 그 선수가 마지막 한 면을 막는다 (상대 수 → 포위로 뺏음)
 static bool closes_last(const State &s, int o, int mu, V2 mpos) {
 	return o >= 0 && o != mu && !surrounded(s, s.players[o]) && sealed(s, s.players[o], s.players[o].pos, mu, mpos);
@@ -215,6 +212,8 @@ static bool cages_own(const State &s, int o, int mu, V2 mpos) {
 bool caged(const State &s, const Player &p) {
 	return surrounded(s, p) || (p.uid == s.ball_owner && p.placed() && in_bounds(p.pos) && pocketed(s, p, p.pos));
 }
+// 망 포위 힌트 (card_az CAGE_HINT): 막힌 면 수 0~4 — 판 밖·선수로 막힌 면 (골대 칸 선수는 둘레 네 칸) · 포위 묶음(네 면 · 공 임자 갇힘)이면 4
+int cage_sides(const State &s, const Player &p) { return !p.placed() || !in_bounds(p.pos) ? 0 : caged(s, p) ? 4 : 4 - std::min(4, open_sides(s, p, p.pos)); }
 
 static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] + lv_if(p, TRICKSTER); }
 int move_stat(const Player &p) { return std::max(1, move_base(p)); }
@@ -609,12 +608,8 @@ void end_turn(State &s) {
 	refresh_if_stuck(s);
 }
 
-// 행동 포인트 = 1 (엔진은 pay_point 가 0) · 실험 모드 ③: 같은 선수의 그 차례 두 번째(이후) 행동 = CF_SECOND (셈은 차례마다 새로 — turn_start 가 acted 를 지움)
-#ifdef CF_EXP
-static int act_cost(const Player &p) { return p.position == ENGINE ? 0 : p.acted ? CF_SECOND : 1; }
-#else
-static constexpr int act_cost(const Player &) { return 1; }
-#endif
+// 행동 포인트 = 그 차례 그 선수의 첫 행동 1 · 두 번째(이후) SECOND_COST (엔진 0 · 셈은 차례마다 새로 — turn_start 가 acted 를 지움)
+static int act_cost(const Player &p) { return p.position == ENGINE ? 0 : p.acted ? SECOND_COST : 1; }
 
 // 둘 수가 하나라도 있나 — 거의 늘 있다(빈 곁 칸으로 한 걸음). 빠른 길 먼저 보고, 애매하면 수 목록을 다 만든다
 static bool any_action(const State &s) {
@@ -644,66 +639,8 @@ static void refresh_if_stuck(State &s) {
 
 static void zone_ball(State &s);
 
-#ifdef CF_EXP
-// 실험 모드 — 포위 = 날아가기: 수가 끝난 판에서 포위된 선수 모두(양 팀 · 스스로 뭉쳐도)를 한꺼번에 들어 자기 골 라인(x 0 / W−1)에 내린다.
-//   내리는 순서 = 원래 줄 y 가 가운데에 가까운 선수 먼저 (같으면 uid 작은 쪽).
-//   칸 = 비었고 골대 칸 아니고 · 내려서 그 선수나 다른 누구도 포위되지 않는 칸 가운데 원래 줄에서 가까운 칸 (같으면 가운데 쪽).
-//   라인에 그런 칸이 없으면 한 칸 안쪽(x 1 · W−2)에서 같은 방법으로. 태세 풀림 · 체력·버티는 힘·공은 그대로 · 골대 칸에서 날아가면 깎인 양 0.
-//   사건 12 = 날아감 (a 그 선수 · b 이 수를 둔 팀 · at 내린 칸 · path {떠난 칸, 내린 칸})
-static void fly_caged(State &s, int actor) {
-	int fl[PLAYERS], n = 0;
-	for (const Player &q : s.players)
-		if (caged(s, q))   // 네 면 포위 · 공 임자 갇힘
-			fl[n++] = q.uid;
-	if (!n)
-		return;
-	auto mid = [](int y) { return std::abs(2 * y - (H - 1)); };
-	std::sort(fl, fl + n, [&](int a, int b) {
-		const int ma = mid(s.players[a].pos.y), mb = mid(s.players[b].pos.y);
-		return ma != mb ? ma < mb : a < b;
-	});
-	V2 from[PLAYERS];
-	for (int i = 0; i < n; i++)
-		from[i] = s.players[fl[i]].pos, s.players[fl[i]].pos = UNPLACED;   // 한꺼번에 든다 — 떠난 칸은 빈 칸
-	auto quiet = [&]() {   // 내려도 아무도 포위되지 않는다 (아직 안 내린 선수는 판 밖 — 막지 않음)
-		for (const Player &q : s.players)
-			if (caged(s, q))
-				return false;
-		return true;
-	};
-	for (int i = 0; i < n; i++) {
-		Player &p = s.players[fl[i]];
-		const int y0 = from[i].y;
-		V2 best = UNSET;
-		for (int depth = 0; depth < W / 2 && best == UNSET; depth++) {
-			const int x = p.team == HOME ? depth : W - 1 - depth;
-			int bd = 1 << 20;
-			for (int y = 0; y < H; y++) {
-				const V2 t{ x, y };
-				if (is_goal(t) || player_at(s, t))
-					continue;
-				const int d = std::abs(y - y0) * 32 + mid(y);   // 원래 줄에서 가까운 칸 → 가운데 쪽
-				if (d >= bd)
-					continue;
-				p.pos = t;
-				if (quiet())
-					bd = d, best = t;
-				p.pos = UNPLACED;
-			}
-		}
-		p.pos = best == UNSET ? from[i] : best;   // 내릴 칸이 없으면 (판이 꽉 참) 제자리
-		if (is_goal(from[i]) && p.pos != from[i])
-			s.gdmg[p.team] = 0;   // 골대 칸을 떠남
-		release(p);
-		emit({ 12, p.uid, actor, p.pos, 0, 0, 1, { from[i], p.pos } });
-	}
-}
-#endif
 
 static void after_action(State &s, int actor) {
-#ifdef CF_EXP
-	fly_caged(s, actor);   // 수 안의 경합이 다 끝난 판 — 포위된 선수는 날아간다
-#endif
 	for (Player &q : s.players)   // 골대 칸에는 태세가 없다 (골대로 들어감 포함) · 켠 태세는 체력 0 이면 풀린다 (월 상시 존은 그대로)
 		if (q.tai && q.placed() && (is_goal(q.pos) || (!q.aut && stam(q) <= 0)))
 			release(q);
@@ -1244,11 +1181,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 static void tackle_do(State &s, int tuid, int tv) {
 	const Player &h = s.players[s.ball_owner];
 	const int hv = spent_out(h) ? 0 : s.hold;   // 체력 0 인 공 임자 = 버티는 힘 0
-#ifdef CF_EXP
-	const bool win = !ball_wins(hv, tv) || spent_out(h);   // 실험 모드: 포위된 선수는 수가 끝나면 날아가 판에 안 남는다
-#else
 	const bool win = (!ball_wins(hv, tv) || spent_out(h)) && !surrounded(s, s.players[tuid]);
-#endif
 	emit({ 0, tuid, h.uid, h.pos, tv, hv, win ? 1 : 0, {} });
 	if (win) {
 		take_ball(s, tuid);
@@ -1402,11 +1335,7 @@ static bool pass_dest_ok(const State &s, const Player &p, V2 t) {
 	if (is_goal(t))
 		return false;
 	const Player *r = player_at(s, t);
-#ifdef CF_EXP
-	return r && r->team == p.team && r->uid != p.uid;   // 실험 모드: 포위된 선수는 판에 안 남는다 (날아가기)
-#else
 	return r && r->team == p.team && r->uid != p.uid && !caged_at(s, *r, r->pos);   // 받는 동료가 포위 묶음(네 면 · 갇힘) ×
-#endif
 }
 
 // 골대(gteam 팀 골대 두 칸)로 차는 길 — 슛만: 범위 안 두 칸 가운데 안 지고 · 남은 힘이 큰 쪽 (path_key). 못 차면 빈 길.
@@ -1590,11 +1519,7 @@ bool apply_action(State &s, const Action &a) {
 	const int team = s.turn_team;
 	g_met = 0;
 	g_multi = -1;
-#ifdef CF_EXP
 	const bool off = u && a.t == A_STANCE && a.dest == s.players[a.uid].pos && can_unstance(s, s.players[a.uid]);   // 태세 끄기 = 무료 · 행동으로 안 셈 (두 번째 행동 값)
-#else
-	constexpr bool off = false;
-#endif
 	const bool ok = apply_one(s, a);
 	g_multi = -1;
 	if (!ok)

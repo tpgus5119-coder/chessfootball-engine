@@ -14,18 +14,20 @@ namespace az {
 namespace {
 
 // ---------- 막대 10개 (번호 1~10 = 칸 0~9 · 값 0~10, 2·4·6·10 은 수 그대로) — 표는 여기 한 곳 ----------
-// 공격  1 드리블↔패스  2 얼마나 앞으로(패스·드리블 거리 1~5칸 · 늘 앞으로)  3 공격 폭 가운데↔측면(공 가진·공 없는 선수 모두)
-//       4 뒤에 남는 수(골대 포함 0~3명 — 우리 골대에 가까운 n명은 라인 높이(8) 위로 안 올라감)  5 나머지 공 없는 선수 받으러(공 곁 1~2칸)↔침투
-// 수비  6 덤비는 거리(0~5칸 — 공 임자에게 가장 가까운 최대 2명이 이 칸 안이면 다가감)  7 나머지 수비 자리 지킴↔공 쪽으로 좁힘
+// 공격  1 드리블↔패스  2 얼마나 앞으로(패스·드리블 거리 1~6칸 · 늘 앞으로)  3 공격 폭 가운데↔측면(공 가진·공 없는 선수 모두)
+//       4 뒤에 남는 수(골대 포함 0~4명 — 우리 골대에 가까운 n명은 라인 높이(8) 위로 안 올라감)  5 나머지 공 없는 선수 받으러(공 곁 1~2칸)↔침투
+// 수비  6 덤비는 거리(0~6칸 — 공 임자에게 가장 가까운 최대 2명이 이 칸 안이면 다가감)  7 나머지 수비 자리 지킴↔공 쪽으로 좁힘
 //       8 라인 높이 내려앉음↔높은 라인  9 수비 간격 좁게 붙어 서기↔넓게 벌려 서기  10 수비 때 앞에 남는 수(0·1명 — 가장 앞 선수가 우리 진영 맨 앞 줄 뒤로 안 내려오고 뺏으면 그에게 곧장)
 // 막대 밖 규칙은 하나: 앞에 남김(10 = 1) 팀은 상대 수비가 갖춰졌으면(역습 아님) 뒤에 남는 수를 1 줄여 둘이 공격
-// 값 근거 = data/cz4/전술_막대10_1210.md
+// 값 근거 = data/cz4/전술_막대10_1210.md (10×6·4대4 에서 정함) — 12-11 판 12×8·5대5 로 판에 묶인 값만 비례로 옮김:
+//   칸 막대(2·6)·라인 높이(8)·간격(9) = × W/10 (1.2) · 명 막대(4) = 끝값 PER_TEAM − 2 (카테나치오 「앞 한 명 빼고 모두 뒤」 그대로)
 //                        1   2   3   4   5   6   7   8   9  10
-float SL[TAC_N][SL_N] = { { 5,  3,  3,  0,  9,  5,  8,  9,  2,  0 },    // 게겐프레싱 — 앞으로 침투 · 가까운 둘이 바로 압박 · 공 쪽으로 좁힘 · 높은 라인 · 뒤에 아무도 안 남김
+float SL[TAC_N][SL_N] = { { 5,  4,  3,  0,  9,  6,  8,  9,  2,  0 },    // 게겐프레싱 — 앞으로 침투 · 가까운 둘이 바로 압박 · 공 쪽으로 좁힘 · 높은 라인 · 뒤에 아무도 안 남김
                           { 10, 1,  6,  1,  1,  2,  2,  5,  5,  0 },    // 티키타카 — 늘 패스·한 칸씩 앞으로 · 공 곁으로 받으러 옴 · 중간 높이 자리 지킴
-                          { 1,  5,  2,  3,  7,  2,  2,  0,  1,  1 } };  // 카테나치오 — 드리블·길게 · 셋 뒤 내려앉음 · 좁게 붙어 섬 · 한 명 앞에 남김
+                          { 1,  6,  2,  4,  7,  2,  2,  0,  1,  1 } };  // 카테나치오 — 드리블·길게 · 넷 뒤 내려앉음 · 좁게 붙어 섬 · 한 명 앞에 남김
+constexpr float BS = float(W) / 10.0f;   // 판 비례 (막대 값을 정한 10×6 기준)
 constexpr float SL_LO[SL_N] = { 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
-constexpr float SL_HI[SL_N] = { 10, 5, 10, 3, 10, 5, 10, 10, 10, 1 };
+constexpr float SL_HI[SL_N] = { 10, 6, 10, PER_TEAM - 2, 10, 6, 10, 10, 10, 1 };   // 2·6 칸 끝 = 5 × BS 반올림
 constexpr bool SL_INT[SL_N] = { false, true, false, true, false, true, false, false, false, true };   // 칸·명 막대 (정수)
 enum { PASS, LEN, WIDE, REST, RUN, PRESS, SHIFT, LINE, GAP, OUT };
 
@@ -35,8 +37,8 @@ inline int zone_gap(int d, int lo, int hi) { return d < lo ? lo - d : (d > hi ? 
 inline float lane(const float *S, V2 t) {
 	return t.y <= 1 || t.y >= H - 2 ? (S[WIDE] - 5) * 0.12f : (t.y == H / 2 - 1 || t.y == H / 2 ? -(S[WIDE] - 5) * 0.08f : 0.0f);
 }
-// 8 라인: 수비 자리 깊이 [c − 1, c + 1] · c = 1 (내려앉음) ~ 6 (높은 라인)
-inline int line_c(const float *S) { return 1 + int(std::lround(S[LINE] * 0.5f)); }
+// 8 라인: 수비 자리 깊이 [c − 1, c + 1] · c = 1 (내려앉음) ~ 1 + W/2 (높은 라인 — 12×8 이면 7 · 10×6 이면 6)
+inline int line_c(const float *S) { return 1 + int(std::lround(S[LINE] * 0.5f * BS)); }
 
 int foes_next(const State &s, int team, V2 t) {
 	int n = 0;
@@ -68,7 +70,7 @@ bool space_ahead(const State &s, int team, V2 b) {
 	for (const Player &q : s.players)
 		if (q.placed() && q.team != team) {
 			const int ahead = depth(team, q.pos) - depth(team, b);
-			if (ahead >= 1 && ahead <= 3 && std::abs(q.pos.y - b.y) <= 1)
+			if (ahead >= 1 && ahead <= int(std::lround(3 * BS)) && std::abs(q.pos.y - b.y) <= 1)   // 앞 1~3칸 × BS (12×8 이면 4)
 				return false;
 		}
 	return true;
@@ -193,7 +195,7 @@ float defend(const State &s, const Sit &x, const float *S, const Player &p, cons
 	if (rank_of(x.near, x.nn, p.uid) < 2 && manhattan(p.pos, x.ball) <= int(S[PRESS]))   // 6 공 임자에게 가장 가까운 둘이 이 칸 안이면 덤빔
 		return 2.0f * float(std::max(-2, std::min(3, closer)));
 	const int c = line_c(S), lo = c - 1, hi = c + 1;
-	const float g = 1.0f + S[GAP] * 0.3f;   // 9 가장 가까운 동료까지 1칸(좁게) ~ 4칸(넓게)
+	const float g = 1.0f + S[GAP] * 0.3f * BS;   // 9 가장 가까운 동료까지 1칸(좁게) ~ 1 + 3·BS 칸(넓게 — 12×8 이면 4.6)
 	return 0.25f * float(zone_gap(d0, lo, hi) - zone_gap(dd, lo, hi))                                   // 8 라인
 			+ (S[SHIFT] - 5) * 0.1f * float(std::max(-2, std::min(2, closer)))                          // 7 자리 지킴 ↔ 공 쪽으로 좁힘
 			- 0.2f * (std::fabs(float(mate_gap(s, p, a.dest)) - g) - std::fabs(float(mate_gap(s, p, p.pos)) - g));   // 9 간격

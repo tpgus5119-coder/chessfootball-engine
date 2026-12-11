@@ -12,7 +12,7 @@ namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
 constexpr int SL_N = 10;    // 막대 수 (번호 1~10 = 칸 0~9)
-float tac_slider(int tac, int i);              // 0~10 (2 = 1~5칸 · 4 = 0~3명 · 6 = 0~5칸 · 10 = 0·1명)
+float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)
 void set_tac_slider(int tac, int i, float v);  // 측정 도구가 고친다
 
 // 게임 AI 되풀이 피하기 (규칙 아님 — 같은 판을 돌며 차례만 쓰지 않게):

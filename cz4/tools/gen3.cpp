@@ -2,7 +2,7 @@
 //   gen3 <출력> <판수> <풀탐색> <빠른탐색> <풀 비율> <시드> <망|-> [상대망 리그비율]
 //     - = 망 없음 (손평가 가치 탐색 — 첫 바퀴) · 망 이름 앞 「이름:」 앞머리는 떼고 읽는다 (loopf.py 가 붙임)
 //     상대 망 + 리그 비율 = 그 비율의 판은 배우는 쪽(무작위 한 팀)만 이 망, 상대는 상대 망 — 배우는 쪽 수만 남긴다
-//   판: 경기 전 무작위 (card_az random_prematch — 75 % 무작위 선수단 5명 중 선발 4 · 25 % 드래프트 · 대형 = 팀마다 40 % 망이 찾은 배치(search_form) · 나머지 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
+//   판: 경기 전 무작위 (card_az random_prematch — 75 % 무작위 선수단 6명 중 선발 5 · 25 % 드래프트 · 대형 = 팀마다 40 % 망이 찾은 배치(search_form) · 나머지 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
 //     CF_PLACE_SEARCH(기본 0) 몫의 판은 배치 단계도 탐색해 기록 · CF_TAC(기본 0.3) = 팀마다 전술 대본 확률
 //   gen3 --tables <파일> = 거울·판 입력 표를 써 두고 끝 (tools/az/train.py 가 읽는다)
 //   점수: 승 +1 · 무 0 · 패 −1 (엔진 규칙 — 2골 먼저 또는 TURN_CAP 차례에 골 많은 팀 · 같으면 무승부 — 자가학습 판은 golden 0)
@@ -65,7 +65,7 @@ void fill_rec(az::Rec &rec, const State &s, const std::vector<Action> &acts, con
 
 } // namespace
 
-// 표 파일: int32 SPARSE · NA · planes · globs · 그다음 uint16 in[SPARSE] · act[NA] · int16 plane[SPARSE] · tile[SPARSE] · glob[SPARSE]
+// 표 파일: int32 SPARSE · NA · planes · globs · 그다음 uint16 in[SPARSE] · act[NA] · int16 plane[SPARSE] · tile[SPARSE] · glob[SPARSE] · 끝 int32 W · H · MAX_ACTIVE · 1 · MAGIC
 static int write_tables(const char *path) {
 	const az::Mirror &m = az::mirror();
 	FILE *f = fopen(path, "wb");
@@ -78,8 +78,8 @@ static int write_tables(const char *path) {
 	fwrite(m.plane.data(), 2, m.plane.size(), f);
 	fwrite(m.tile.data(), 2, m.tile.size(), f);
 	fwrite(m.glob.data(), 2, m.glob.size(), f);
-	const int32_t wh[4] = { cf::W, cf::H, az::MAX_ACTIVE, 1 };   // 판 크기 · 기록 입력 칸 수 · 점수 목표 있음 (train.py 가 기록 꼴을 이것으로 안다)
-	fwrite(wh, 4, 4, f);
+	const int32_t wh[5] = { cf::W, cf::H, az::MAX_ACTIVE, 1, az::MAGIC };   // 판 크기 · 기록 입력 칸 수 · 점수 목표 있음 · 망 형식 판 (train.py 가 기록 꼴·머리표를 이것으로 안다)
+	fwrite(wh, 4, 5, f);
 	fclose(f);
 	return 0;
 }

@@ -3,7 +3,7 @@
 // 게임 화면(CardNative 바인딩)과 자가학습(card_az · tools/cz)이 같은 코드를 쓴다 — 규칙이 두 벌이면 언젠가 어긋난다.
 //
 // 요약: 수 = 선수 고르기 → 행동(이동·드리블·패스·슛·태세) → 칸. 차례마다 포인트 2 · 차례 끝 수 없음(포인트를 다 쓴다).
-// 판 10×6 · 4대4 · 키퍼 지정 없음 — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼.
+// 판 12×8 · 5대5 · 키퍼 지정 없음 — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼.
 // 스탯 = 킥 4(패스·슛 같은 수치) · 무브 3 · 디펜스 3 · 체력 3 + 성장(스탯 +1) + 전직 효과(숫자 하나).
 // 힘 = 능력치 + 1 − 거리: 땅 위(드리블·땅볼 패스·땅볼 슛·이동)는 지나간 칸 수 · 공중볼은 직선 거리 · 태클·존 = 디펜스 그대로.
 // 경합(존·태클·몸 통과·슛 대 골대 체력)은 동점이면 공 쪽이 이긴다 (ball_wins).
@@ -22,11 +22,7 @@ constexpr int CARD_POOL_N = POOL_N;   // 드래프트 풀 직업 12
 // 드래프트 칸 번호 = 망 입력 자리
 inline constexpr int DRAFT_POOL[CARD_POOL_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER, ENGINE };
 
-#ifdef CF_EXP
-constexpr int BASE_KICK = CF_BK, BASE_DEF = 3, BASE_MOVE = CF_BM;   // 실험 모드 ③ = 킥 5 · 무브 4 (범위도 같이 +1)
-#else
-constexpr int BASE_KICK = 4, BASE_DEF = 3, BASE_MOVE = 3;   // 킥(패스·슛) 4 · 디펜스 3 · 무브(이동·드리블) 3 — 범위도 킥 4 · 무브 3 (5칸부터 킥 = 공중볼 LONG_PASS_MIN)
-#endif
+constexpr int BASE_KICK = 5, BASE_DEF = 3, BASE_MOVE = 4;   // 킥(패스·슛) 5 · 디펜스 3 · 무브(이동·드리블) 4 — 범위도 킥 5 · 무브 4 (5칸부터 킥 = 공중볼 LONG_PASS_MIN · 12-11 12×8)
 constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 0 = 행동 불가
 // 골키퍼 = 그 순간 자기 골대 칸에 선 선수: 그 선수 디펜스(태세 존 힘과 같은 셈) − 이번 머묾에 깎인 양 = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 태세 없음 · 골대 칸 동료에게 패스 ×
 
@@ -104,6 +100,7 @@ int move_stat(const Player &p);   // 무브 수치 (거리 전)
 // 포위된 동료에게 패스 × · 우리 공 임자를 가두는 우리 수 × · 상대 이동이 마지막 면을 막으면 막은 선수가 공(사건 11) · 포위된 선수 태클은 못 뺏음
 bool surrounded(const State &s, const Player &p);
 bool caged(const State &s, const Player &p);   // 포위 묶음 = 네 면 포위 · 공 임자 갇힘(빈칸길 주머니 — 상대가 곁에 올 빈칸길 없음) — spec 2.4
+int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (포위 묶음 = 4 — caged 와 같은 판정) — 망 포위 힌트 (card_az.h CAGE_HINT)
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
@@ -143,7 +140,7 @@ bool kickoff_turn(const State &s);
 
 void new_match(State &s, int first);
 constexpr int SLOT_PROSPECT = CARD_POOL_N;
-// 출전 선수 4명 (uid 순서 · 시험판이면 앞 team_n 명만 판에 선다) — 키퍼 지정 없음
+// 출전 선수 PER_TEAM 명 (uid 순서 · 시험판이면 앞 team_n 명만 판에 선다) — 키퍼 지정 없음
 void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][4]);   // 4 = GROW_K
 // 성장 사다리 3단계 (모든 직업 같음 · core/career.gd 와 같다): ① 킥·무브·디펜스·체력 중 하나 +1 ② 그 계열 직업으로 전직 (family_of)
 // ③ 내 계열이 아닌 나머지 셋 중 하나 +1. 유망주 = ①③

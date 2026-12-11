@@ -6,33 +6,11 @@
 
 namespace cf {
 
-#ifdef CF_EXP   // 실험 모드 빌드 (SConstruct 가 같은 소스를 값만 달리해 두 벌 더 짓는다 — CardNativeX6 · CardNativeX8 · spec 「실험 모드」)
-#ifdef CF_X8    // ③ 12×8 · 5대5 · 포인트 3 (같은 선수 두 번째 행동부터 2) · 킥 5 · 무브 4 (범위도 +1)
-#define CF_W 12
-#define CF_H 8
-#define CF_PT 5
-#define CF_PTS 3
-#define CF_SECOND 2
-#define CF_BK 5
-#define CF_BM 4
-#else           // ①② 10×6 · 4대4 · 포인트 2 · 킥 4 · 무브 3 (지금 판 — 날아가기만 다름)
-#define CF_W 10
-#define CF_H 6
-#define CF_PT 4
-#define CF_PTS 2
-#define CF_SECOND 1
-#define CF_BK 4
-#define CF_BM 3
-#endif
-constexpr int W = CF_W, H = CF_H, NT = W * H;
-constexpr int PER_TEAM = CF_PT, PLAYERS = 2 * PER_TEAM;
-constexpr int POINTS_PER_TURN = CF_PTS;
-#else
-constexpr int W = 10, H = 6, NT = W * H;          // board.gd — 진영 x 0~4 / 5~9
-constexpr int PER_TEAM = 4, PLAYERS = 2 * PER_TEAM;   // 4대4 · 키퍼 지정 없음 — uid 홈 0~3 · 원정 4~7 · game_state.gd PLAYERS_PER_TEAM
-constexpr int POINTS_PER_TURN = 2;   // 차례마다 포인트
-#endif
-constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 2·3) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
+constexpr int W = 12, H = 8, NT = W * H;          // 판 12×8 (12-11) — 진영 x 0~5 / 6~11
+constexpr int PER_TEAM = 5, PLAYERS = 2 * PER_TEAM;   // 5대5 · 키퍼 지정 없음 — uid 홈 0~4 · 원정 5~9 · game_state.gd PLAYERS_PER_TEAM
+constexpr int POINTS_PER_TURN = 3;   // 차례마다 포인트
+constexpr int SECOND_COST = 2;       // 같은 선수의 그 차례 두 번째(이후) 행동 포인트 (첫 행동 1 · 엔진 0)
+constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
 constexpr int POOL_N = 12;                  // 드래프트 풀 직업 수 = 직업 12 (신입생 빼고 · card_az.h 슬롯)
 constexpr int LONG_PASS_MIN = 5;                   // 이 거리부터 공중볼 — 패스·슛 모두 (ball_actions.gd)
 
@@ -64,7 +42,7 @@ inline V2 opponent_goal(int team) { return goal_of(opponent(team)); }
 inline bool is_goal_of(int team, V2 t) { return t.x == (team == HOME ? 0 : W - 1) && t.y >= GOAL_Y0 && t.y < GOAL_Y0 + GOAL_N; }
 inline bool is_goal(V2 t) { return is_goal_of(HOME, t) || is_goal_of(AWAY, t); }
 inline int forward_dir(int team) { return team == HOME ? 1 : -1; }
-// 자기 진영 = 판 절반: HOME x 0~4 / AWAY x 5~9
+// 자기 진영 = 판 절반: HOME x 0~5 / AWAY x 6~11
 inline bool is_own_half(int team, V2 t) {
 	if (!in_bounds(t))
 		return false;

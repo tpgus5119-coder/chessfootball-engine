@@ -13,7 +13,7 @@ namespace az {
 
 static inline int flip_tile(V2 t, int team) { return t.y * W + (team == AWAY ? W - 1 - t.x : t.x); }
 
-// 칸 입력 번호 = 뒤집은 판 칸 (판 전체 60칸) · 배치 수 칸 번호 = 자기 진영 29자리 (골대 두 칸 = 한 자리 · −1 = 그 칸 없음)
+// 칸 입력 번호 = 뒤집은 판 칸 (판 전체 NT칸) · 배치 수 칸 번호 = 자기 진영 NPL자리 (골대 두 칸 = 한 자리 · −1 = 그 칸 없음)
 static const struct Tiles {
 	int8_t place[NT];
 	Tiles() {
@@ -118,6 +118,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_TAI + rel * NF, q, team);
 		if (q.aut)
 			addp(in, OFF_AUT + rel * NF, q, team);
+		if (CAGE_HINT && s.phase == PLAY)   // 포위 힌트: 막힌 면 수 0~4 (갇힘 = 4)
+			addp(in, OFF_BLOCK + (rel * 5 + cage_sides(s, q)) * NF, q, team);
 	}
 	if (s.phase == PLAY && s.turn_team >= 0)   // 두는 팀: 이번 차례에 행동한 선수 칸
 		for (const Player &q : s.players)
@@ -153,7 +155,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[6] = float(s.pts) / float(POINTS_PER_TURN);
 	d[7] = kickoff_turn(s);
 	d[8] = float(s.placement_index) / float(2 * s.team_n);
-	d[9] = float(assist_value(s, team)) / 4.0f;
+	d[9] = float(assist_value(s, team)) / float(PER_TEAM);
 	d[10] = s.opener == team;
 	d[11] = s.role[team] == R_ATK;
 	d[12] = s.phase == PLAY && s.ball_team() == team;
@@ -204,7 +206,7 @@ int action_index(const State &s, const Action &a) {
 			const V2 ref = s.players[a.uid].pos;
 			if (!in_bounds(ref))
 				return -1;
-			// 골대 안 선수: dy = 골대 가운데(2.5) 기준 — 아래 칸들 1·2·… · 위 칸들 −1·−2·… (0 없음 · 위아래 거울에서 dy → −dy · 칸마다 다름)
+			// 골대 안 선수: dy = 골대 가운데(GOAL_Y0 + 0.5) 기준 — 아래 칸들 1·2·… · 위 칸들 −1·−2·… (0 없음 · 위아래 거울에서 dy → −dy · 칸마다 다름)
 			const int dy = is_goal(ref) ? (a.dest.y > GOAL_Y0 ? a.dest.y - GOAL_Y0 : a.dest.y - GOAL_Y0 - 1) : a.dest.y - ref.y;
 			const int r = g_rel.of((a.dest.x - ref.x) * forward_dir(team), dy);
 			if (r < 0)
@@ -244,7 +246,7 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 } };
+		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -865,11 +867,11 @@ Result search(const State &s0, const Net &net, const Params &p) {
 
 void random_lineup(State &s, int team, unsigned long long r) {
 	auto next = [&]() { return xs(r); };
-	// 커리어와 같은 꼴: 직업 12 · 성장 단계(grow_steps) · 선수단 5명(core/career.gd SQUAD) 중 선발 4명 무작위
+	// 커리어와 같은 꼴: 직업 12 · 성장 단계(grow_steps) · 선수단 PER_TEAM + 1 명(core/career.gd SQUAD) 중 선발 PER_TEAM 명 무작위
 	constexpr int SQ = PER_TEAM + 1;
 	int pos[SQ], bonus[SQ][GROW_K] = {};
 	int used = 0;
-	const int prospects = int(next() % (SQ + 1));          // 신입생 0~5명
+	const int prospects = int(next() % (SQ + 1));          // 신입생 0~SQ명
 	const int level = int(next() % 4);                    // 팀 성장 정도 0~3
 	const int mono = next() % 5 == 0 ? DRAFT_POOL[next() % POOL_N] : 0;   // 20 % 는 한 직업 팀
 	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩 (3단계)
@@ -894,7 +896,7 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		const int extra[3] = { other, -1, -1 };
 		grow_steps(pos[i], det, steps, extra, bonus[i]);
 	}
-	int idx[SQ];   // 선발 4명 = 무작위로 섞은 앞 4명
+	int idx[SQ];   // 선발 = 무작위로 섞은 앞 PER_TEAM 명
 	for (int i = 0; i < SQ; i++)
 		idx[i] = i;
 	for (int i = SQ - 1; i > 0; i--)
@@ -912,25 +914,19 @@ void random_lineup(State &s, int team, unsigned long long r) {
 	set_stamina(s, team, sta);
 }
 
-// 판 10×6 기본 대형 셋 (4명 · 자기 골대 칸 = (0, 2)): _form(back_x, front_x) = [[0, 2](골대), [b, 1], [b, 4], [f, 2 또는 3]]
-// DEFAULT (2, 3) · PRESS (3, 4) · HOLD (1, 2) — core/career.gd 가 같은 값을 쓰게 맞출 것
-#ifdef CF_EXP   // 실험 모드 ③ 12×8·5명: 골대 1 · 뒤 둘(양 옆줄에서 한 칸 안) · 앞 둘(가운데 두 줄) — 기본 x 3·4 · 압박 4·5 · 내려앉음 2·3 (10×6·4명이면 아래 값 그대로)
-static_assert(PER_TEAM == 4 || PER_TEAM == 5, "기본 대형 식은 4·5명만");
+// 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 둘 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1)
+//   b = 기본 W/2−3 · 압박 W/2−2 · 내려앉음 W/2−4 — 12×8·5명: 기본 [[0,3],[3,1],[3,6],[4,3],[4,4]] · core/career.gd DEFAULT_FORM · FORM_PRESS · FORM_HOLD 가 같은 값을 쓰게 맞출 것
+static_assert(PER_TEAM == 5, "기본 대형 식은 5명");
 static constexpr Form career_form(int back) {
 	Form f{};
-	const bool press = back == W / 2 - 2;
 	f.t[0] = { 0, GOAL_Y0 };
 	f.t[1] = { back, 1 };
 	f.t[2] = { back, H - 2 };
-	f.t[3] = { back + 1, PER_TEAM == 4 && !press ? GOAL_Y0 : GOAL_Y0 + 1 };
-	if (PER_TEAM == 5)
-		f.t[3] = { back + 1, GOAL_Y0 }, f.t[PER_TEAM - 1] = { back + 1, GOAL_Y0 + 1 };
+	f.t[3] = { back + 1, GOAL_Y0 };
+	f.t[4] = { back + 1, GOAL_Y0 + 1 };
 	return f;
 }
 const Form CAREER_FORMS[3] = { career_form(W / 2 - 3), career_form(W / 2 - 2), career_form(W / 2 - 4) };
-#else
-const Form CAREER_FORMS[3] = { { { { 0, 2 }, { 2, 1 }, { 2, 4 }, { 3, 2 } } }, { { { 0, 2 }, { 3, 1 }, { 3, 4 }, { 4, 3 } } }, { { { 0, 2 }, { 1, 1 }, { 1, 4 }, { 2, 2 } } } };
-#endif
 
 static bool form_tile_ok(V2 t) { return is_own_half(HOME, t) && (!is_goal(t) || t == goal_of(HOME)); }   // 자기 진영 어디든 · 골대 = 대표 칸
 
@@ -1034,7 +1030,7 @@ static float form_value(const State &tmpl, int team, const Form &fm, const Form 
 	return k ? v / float(k) : -2.0f;
 }
 
-// **배치를 망이 찾는다**: 후보 대형(forms + 무작위 sampled) × 네 선수 자리 바꿈 24 가지 →
+// **배치를 망이 찾는다**: 후보 대형(forms + 무작위 sampled) × 선수 자리 바꿈 PER_TEAM! 가지(5명 120) →
 // 가장 좋은 것에서 한 명씩 다른 칸으로 옮겨 보는 언덕 오르기(sweeps 바퀴 · 나아지지 않으면 멈춤). 값 = 킥오프 국면 가치 머리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms0, int sampled, int sweeps, bool both,
 		unsigned long long seed, const Net &net, float *v_out, int *evals_out, const Style *st) {
@@ -1144,7 +1140,7 @@ LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], co
 	n = std::max(0, std::min(n, PER_TEAM + 1));
 	if (n < PER_TEAM)
 		return best;
-	for (int skip = n == PER_TEAM ? -1 : 0; skip < (n == PER_TEAM ? 0 : n); skip++) {   // 쉬는 한 명 (5명이면)
+	for (int skip = n == PER_TEAM ? -1 : 0; skip < (n == PER_TEAM ? 0 : n); skip++) {   // 쉬는 한 명 (선수단이 PER_TEAM + 1 명이면)
 		int st[PER_TEAM], m = 0;
 		for (int i = 0; i < n; i++)
 			if (i != skip)
