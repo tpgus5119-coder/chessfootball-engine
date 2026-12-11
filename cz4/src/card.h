@@ -22,7 +22,7 @@ constexpr int CARD_POOL_N = POOL_N;   // 드래프트 풀 직업 12
 // 드래프트 칸 번호 = 망 입력 자리
 inline constexpr int DRAFT_POOL[CARD_POOL_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER, ENGINE };
 
-constexpr int BASE_KICK = 5, BASE_DEF = 3, BASE_MOVE = 4;   // 킥(패스·슛) 5 · 디펜스 3 · 무브(이동·드리블) 4 — 범위도 킥 5 · 무브 4 (5칸부터 킥 = 공중볼 LONG_PASS_MIN · 12-11 12×8)
+constexpr int BASE_KICK = 5, BASE_DEF = 4, BASE_MOVE = 4;   // 킥(패스·슛) 5 · 디펜스 4 (12-11 사용자 확정) · 무브(이동·드리블) 4 — 범위도 킥 5 · 무브 4 (5칸부터 킥 = 공중볼 LONG_PASS_MIN · 12-11 12×8)
 constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 0 = 행동 불가
 // 골키퍼 = 그 순간 자기 골대 칸에 선 선수: 그 선수 디펜스(태세 존 힘과 같은 셈) − 이번 머묾에 깎인 양 = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 태세 없음 · 골대 칸 동료에게 패스 ×
 
