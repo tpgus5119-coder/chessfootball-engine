@@ -15,7 +15,7 @@ namespace cf {
 #define CF_SECOND 2
 #define CF_BK 5
 #define CF_BM 4
-#else           // ①② 10×6 · 4대4 · 포인트 2 · 킥 4 · 무브 3 (지금 판 — 날아가기·한 줄만 다름)
+#else           // ①② 10×6 · 4대4 · 포인트 2 · 킥 4 · 무브 3 (지금 판 — 날아가기만 다름)
 #define CF_W 10
 #define CF_H 6
 #define CF_PT 4

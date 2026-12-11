@@ -82,10 +82,6 @@ struct State {
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)
-#ifdef CF_EXP
-	int line = 0;                 // 실험 모드 한 줄에 든 선수 uid 비트 — 수를 시작한 판 (refresh_lines · apply_action 이 앞뒤로 잰다)
-	int line_n = 0;               // 한 줄 인원 (0 = 한 줄 없음 · ② 4 · ③ 5 — new_match 뒤 CardNative 가 놓는다)
-#endif
 
 	int ball_team() const;
 	int goalie(int team) const;   // 그 팀 골대 칸에 선 선수 uid (−1 = 빔 — 닿는 슛 = 골)
@@ -104,14 +100,6 @@ enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
 int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리
 int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
-int move_stat(const State &s, const Player &p);   // 무브 수치 + 한 줄 (실험 모드 — 기본 규칙은 위와 같다)
-#ifdef CF_EXP
-// 실험 모드 한 줄: 같은 팀 s.line_n 명 이상 가로·세로로 붙음 = 힘·범위 +1. 골대 칸 선수는 골대 두 칸을 다 차지 (사람은 한 명)
-struct LineRun { int team, vert, mask; };   // vert 0 = 가로 · 1 = 세로 · mask = uid 비트
-int line_runs(const State &s, LineRun out[], int cap);   // 지금 판의 줄 (cap 넘어도 개수는 다 셈)
-int line_mask(const State &s);                            // 지금 판에서 줄에 든 선수 uid 비트
-void refresh_lines(State &s);                             // s.line = line_mask (경기 중만) — 판을 손으로 고친 뒤 부른다
-#endif
 // 포위 (spec 2.4 · 12-11): 상하좌우 네 면이 모두 막힘(판 밖·적·아군) — 저장 없이 그 순간 판에서. 수치는 그대로, 공만:
 // 포위된 동료에게 패스 × · 우리 공 임자를 가두는 우리 수 × · 상대 이동이 마지막 면을 막으면 막은 선수가 공(사건 11) · 포위된 선수 태클은 못 뺏음
 bool surrounded(const State &s, const Player &p);
