@@ -278,11 +278,7 @@ static void flip(State &s, int new_team) {
 	wall_stand(s, opponent(new_team));
 }
 
-#ifdef CF_EXP
-static int tower_hold(const Player &p) { return p.position == TOWER ? 1 : 0; }   // 실험 모드: 타워 = 공을 쥐면 버티는 힘 +1 (쥐는 순간마다 — 태클·경합으로 깎일 때는 다시 안 붙음)
-#else
-static constexpr int tower_hold(const Player &) { return 0; }
-#endif
+static int tower_hold(const Player &p) { return p.position == TOWER ? 1 : 0; }   // 타워 = 공을 쥐면 버티는 힘 +1 (쥐는 순간마다 — 태클·경합으로 깎일 때는 다시 안 붙음 · 12-11 기본 모드에도)
 
 static void set_owner(State &s, int uid) {
 	s.keeper = -1;   // 공이 다른 선수에게 갔다 = 키퍼가 쥔 공 끝 (막은 순간은 do_shot 이 이 뒤에 다시 켠다)
@@ -1393,7 +1389,7 @@ static bool do_dribble(State &s, int uid, V2 dest) {
 	s.players[uid].pos = end;
 	titan_push(s, s.players[uid], end);   // 드리블 끝 — 공을 쥔 타이탄은 안 밂 (뺏겼으면 도착 칸 곁만)
 	if (s.ball_owner == uid) {
-		s.hold = pow + tower_hold(s.players[uid]);   // 드리블 뒤 버티는 힘 = 그 드리블의 남은 힘 (실험 모드 타워 +1)
+		s.hold = pow + tower_hold(s.players[uid]);   // 드리블 뒤 버티는 힘 = 그 드리블의 남은 힘 (타워 +1)
 		if ((end.x - from.x) * forward_dir(team) > 0)
 			rep_add(s, uid, TRICKSTER);
 	}
@@ -1464,7 +1460,6 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	std::vector<V2> path = kick_path(s, p, dest, pow);   // 힘 = 땅볼은 지나간 칸 수 · 공중볼은 직선 거리
 	if (path.empty())
 		return false;
-	const int pow0 = pow, full = act_power(s, p, U_PASS, 1);   // 타워 받기 = 거리로 안 준 처음 힘 (킥 수치)
 	const int team = p.team;
 	const int ru = player_at(s, dest)->uid;
 	emit({ 4, uid, -1, dest, pow, aerial ? 1 : 0, 0, path });
@@ -1473,13 +1468,7 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	pay_point(s, uid);
 	if (run_zones(s, uid, pow, path) == UNSET) {   // 안 끊김 — pow = 남은 힘
 		set_owner(s, ru);
-		const Player &r = s.players[ru];   // 받은 선수 힘 = 그 패스의 남은 힘 · 타워 = 거리로 줄지 않은 힘 − 길 경합에서 깎인 만큼
-#ifdef CF_EXP
-		(void)r, (void)full, (void)pow0;
-		get_hold(s, ru, pow);   // 실험 모드: 받은 선수 힘 = 남은 힘 (타워 +1 은 get_hold)
-#else
-		get_hold(s, ru, r.position == TOWER ? full - (pow0 - pow) : pow);
-#endif
+		get_hold(s, ru, pow);   // 받은 선수 힘 = 그 패스의 남은 힘 (타워 +1 은 get_hold)
 	}
 	after_action(s, team);
 	return true;
