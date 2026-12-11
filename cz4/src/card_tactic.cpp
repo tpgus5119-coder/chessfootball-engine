@@ -22,12 +22,14 @@ namespace {
 // 값 근거 = data/cz4/전술_막대10_1210.md (10×6·4대4 에서 정함) — 12-11 판 12×8·5대5 로 판에 묶인 값만 비례로 옮김:
 //   칸 막대(2·6)·라인 높이(8)·간격(9) = × W/10 (1.2) · 명 막대(4) = 끝값 PER_TEAM − 2 (카테나치오 「앞 한 명 빼고 모두 뒤」 그대로)
 //                        1   2   3   4   5   6   7   8   9  10
-float SL[TAC_N][SL_N] = { { 5,  4,  3,  0,  9,  6,  8,  9,  2,  0 },    // 게겐프레싱 — 앞으로 침투 · 가까운 둘이 바로 압박 · 공 쪽으로 좁힘 · 높은 라인 · 뒤에 아무도 안 남김
-                          { 10, 1,  6,  1,  1,  2,  2,  5,  5,  0 },    // 티키타카 — 늘 패스·한 칸씩 앞으로 · 공 곁으로 받으러 옴 · 중간 높이 자리 지킴
-                          { 1,  6,  2,  4,  7,  2,  2,  0,  1,  1 } };  // 카테나치오 — 드리블·길게 · 넷 뒤 내려앉음 · 좁게 붙어 섬 · 한 명 앞에 남김
+// 12-12 사용자 「모든 전술 극단적으로 · 강해야 함」: 정체성 막대를 끝값으로 (← 표시) · 근거 문서(docs/전술근거_1211.md)의 극단 방향 칸(티키 라인 8 · 압박 5)
+//   망 없는 탐색 800판 실측(임시 — 새 망이 배우면 다시 잰다): 전술 없는 팀 상대 게겐 47.4 · 티키 48.7 · 카테 50.7 % (±3.5)
+float SL[TAC_N][SL_N] = { { 5,  6,  3,  0,  10, 6,  10, 10, 2,  0 },    // 게겐프레싱 — 길게 앞으로← · 침투← · 가까운 둘이 끝까지 압박← · 공 쪽으로 좁힘← · 최고 라인← · 뒤에 아무도 안 남김←
+                          { 10, 1,  10, 1,  0,  5,  2,  8,  5,  0 },    // 티키타카 — 늘 패스← · 한 칸씩← · 폭 끝까지← · 공 곁으로 받으러 옴← · 압박 5·라인 8 (근거: 바르사 높은 압박·높은 라인)
+                          { 10, 6,  2,  4,  7,  2,  8,  0,  0,  1 } };  // 카테나치오 — 긴 패스← (근거: 전환 골 첫 행동 패스 68~77 %) · 길게← · 넷 뒤← · 최저 라인← · 붙어 섬← · 한 명 앞← · 공 쪽 좁힘 8 (강도 조정)
 constexpr float BS = float(W) / 10.0f;   // 판 비례 (막대 값을 정한 10×6 기준)
 constexpr float SL_LO[SL_N] = { 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
-constexpr float SL_HI[SL_N] = { 10, 6, 10, PER_TEAM - 2, 10, 6, 10, 10, 10, 1 };   // 2·6 칸 끝 = 5 × BS 반올림
+constexpr float SL_HI[SL_N] = { 10, 6, 10, PER_TEAM - 1, 10, 6, 10, 10, 10, 1 };   // 2·6 칸 끝 = 5 × BS 반올림
 constexpr bool SL_INT[SL_N] = { false, true, false, true, false, true, false, false, false, true };   // 칸·명 막대 (정수)
 enum { PASS, LEN, WIDE, REST, RUN, PRESS, SHIFT, LINE, GAP, OUT };
 
@@ -184,8 +186,8 @@ int mate_gap(const State &s, const Player &p, V2 t) {
 
 // 공 없을 때 (막대 6~10)
 float defend(const State &s, const Sit &x, const float *S, const Player &p, const Action &a) {
-	if (a.t != A_MOVE)
-		return 0.0f;   // 태세는 망이 판단
+	if (a.t != A_MOVE || is_goal_of(x.team, p.pos))
+		return 0.0f;   // 태세는 망이 판단 · 수비 때 골대 칸 선수는 대본이 끌어내지 않는다 (라인·간격·압박 모두 — 탐색이 정한다)
 	const int d0 = depth(x.team, p.pos), dd = depth(x.team, a.dest);
 	const int closer = manhattan(p.pos, x.ball) - manhattan(a.dest, x.ball);
 	if (waiter(s, x, S) == p.uid) {   // 10 앞에 남는 선수: 우리 진영 맨 앞 줄 뒤로만 안 내려오면 자리는 망·탐색이 고른다
@@ -220,9 +222,13 @@ float form_score(const State &, int, const V2 tiles[PER_TEAM], const Style &st) 
 	constexpr int top = W / 2 - 1;
 	const int c = line_c(S), lo = std::min(top, c - 1), hi = std::min(top, c + 1);
 	int front = 0;
-	float b = 0.0f;
+	float b = -4.0f;   // 골대 칸 선수가 없는 대형 = 감점 (대본이 키퍼를 라인으로 끌어내지 않게 — 12-12 실측: 게겐·티키 대형이 60/60 골대를 비움)
 	for (int i = 0; i < PER_TEAM; i++) {
 		const V2 t = tiles[i];   // 공격 +x 좌표 = 깊이
+		if (is_goal_of(HOME, t)) {   // 골대 칸 선수는 라인·폭 셈 밖
+			b += 4.0f;
+			continue;
+		}
 		b -= float(zone_gap(t.x, lo, hi)) - 0.5f * lane(S, t);
 		front = std::max(front, t.x);
 	}

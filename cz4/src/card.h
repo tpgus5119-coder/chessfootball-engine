@@ -41,7 +41,7 @@ struct Player {
 	int team = HOME;
 	int stance = 0;        // 태세 남은 힘 (존·태클) — 공 임자의 힘은 State.hold 하나
 	int aut = 0;           // 1 = 상시 태세 (월 존 — 공짜로 저절로 선 것 · 직접 누르면 0)
-	int acted = 0;         // 이번 차례에 행동함 (망 입력) — 태세는 안 셈
+	int acted = 0;         // 이번 차례 행동 수 0·1·2 (망 입력 · 포인트 = 0 이면 1 · 아니면 SECOND_COST) — 켠 태세 끄기는 안 셈
 	int tai = 0;           // 1 = 태세 중 (stance 가 0 이어도 — 이긴 차이 0) · 0 = 없음
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 상시 존 먼저 → 먼저 건 선수 → 센 존)
 	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind)
@@ -65,6 +65,7 @@ struct State {
 	int half_order[PLAYERS] = {};
 	int opener = HOME;
 	int goals[2] = { 0, 0 };
+	int pass_from = -1;                 // 지금 공 임자에게 패스를 준 선수 (−1 = 없음) — 둘 다 칸을 안 옮겼으면 공 임자 → 그 선수 패스 × (바로 주고받기 금지 · 12-12)
 	int keeper = -1;                    // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 선수가 공을 손에서 뗄 때까지(킥·드리블) 그 팀은 그 선수만
 	int gdmg[2] = { 0, 0 };             // 지금 골대 칸 선수가 이번에 골대에 선 동안 슛에 깎인 양 — 나가거나 누가 들어오거나 킥오프면 0 (goal_hp)
 	int role[2] = { R_DEF, R_ATK };

@@ -34,7 +34,7 @@ static void emit(const Event &e) {
 // 헌터 디펜스 +1/+2 · 타워 = 공을 쥐면 버팀 +1/+2 · 마커 = 곁 적 범위 −1/−2 (겨루기 없이)
 // 월 = 상시 존 (2단계 = 그대로 + 디펜스 +1) · 타이탄 = 도착 때 곁 적 1칸 밀기 (2단계 = 그대로 + 무브 +1)
 // 멀티 = 체력 가득일 때 행동 힘·범위 +1/+2 (태세는 힘만) · 부스터 = 곁 아군 행동 체력 −1 (2단계 = 그대로 + 곁 아군 차례 회복 +1)
-// 엔진 = 모든 행동 체력 ENGINE_COST · 포인트 0 · 한 차례 1번 (2단계 = 그 제한 없음 — 체력이 되는 만큼 · cant_act)
+// 엔진 = 모든 행동 체력 ENGINE_COST · 포인트 0 · 한 차례 1번 (2단계 = 2번 · cant_act)
 // 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
 	switch (pos) {
@@ -234,10 +234,10 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 // 체력 쓰기 — 행동·태세마다 1 (부스터 곁 −1)
 static bool spent_out(const Player &p) { return stam(p) < 1; }
 // 엔진: 모든 행동 = 체력 ENGINE_COST(부스터 곁 −1) · 포인트 안 씀 · 체력이 ENGINE_COST 보다 적으면 행동 못 함 · 그 밖은 체력 0 = 행동 불가
-// 엔진 1단계 = 한 차례에 행동 1번 (acted — 켠 태세 끄기는 안 셈) · 2단계 = 제한 없음 (체력이 되는 만큼 · 사용자 확정 12-11)
+// 엔진 1단계 = 한 차례에 행동 1번 · 2단계 = 2번 (acted — 켠 태세 끄기는 안 셈 · 사용자 확정 12-12)
 static bool cant_act(const Player &p) {
 	if (p.position == ENGINE)
-		return stam(p) < ENGINE_COST || (p.acted && spec_lv(p) < 2);
+		return stam(p) < ENGINE_COST || p.acted >= (spec_lv(p) >= 2 ? 2 : 1);
 	return stam(p) < 1;
 }
 
@@ -291,6 +291,7 @@ static void set_owner(State &s, int uid) {
 	s.keeper = -1;   // 공이 다른 선수에게 갔다 = 키퍼가 쥔 공 끝 (막은 순간은 do_shot 이 이 뒤에 다시 켠다)
 	const int old_team = s.ball_team();
 	s.ball_owner = uid;
+	s.pass_from = -1;   // 공 임자가 바뀜 = 주고받기 셈 끝 (패스로 받으면 do_pass 가 이 뒤에 다시 적음)
 	s.hold = 0;
 	if (uid != -1) {
 		Player &p = s.players[uid];
@@ -534,6 +535,7 @@ static void restart_half(State &s, int scorer) {
 		p.stance = p.tai = p.aut = p.acted = 0;
 	}
 	s.ball_owner = -1;
+	s.pass_from = -1;
 	s.keeper = -1;
 	s.gdmg[0] = s.gdmg[1] = 0;   // 킥오프 = 골대 칸 선수 디펜스로 다시
 	s.hold = 0;
@@ -1344,7 +1346,8 @@ static bool pass_dest_ok(const State &s, const Player &p, V2 t) {
 	if (is_goal(t))
 		return false;
 	const Player *r = player_at(s, t);
-	return r && r->team == p.team && r->uid != p.uid && !caged_at(s, *r, r->pos);   // 받는 동료가 포위 묶음(네 면 · 갇힘) ×
+	return r && r->team == p.team && r->uid != p.uid && !caged_at(s, *r, r->pos)   // 받는 동료가 포위 묶음(네 면 · 갇힘) ×
+			&& r->uid != s.pass_from;   // 바로 주고받기 × — 나에게 준 선수에게 둘 다 제자리면 되돌려 주지 못함 (pass_from 은 공 임자 것 · 12-12)
 }
 
 // 골대(gteam 팀 골대 두 칸)로 차는 길 — 슛만: 범위 안 두 칸 가운데 안 지고 · 남은 힘이 큰 쪽 (path_key). 못 차면 빈 길.
@@ -1407,6 +1410,7 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	if (run_zones(s, uid, pow, path) == UNSET) {   // 안 끊김 — pow = 남은 힘
 		set_owner(s, ru);
 		get_hold(s, ru, pow);   // 받은 선수 힘 = 그 패스의 남은 힘 (타워 +1 은 get_hold)
+		s.pass_from = uid;      // 받은 선수 → 준 선수 되돌림 패스 × (둘 중 하나가 칸을 옮길 때까지 — apply_action)
 	}
 	after_action(s, team);
 	return true;
@@ -1529,12 +1533,16 @@ bool apply_action(State &s, const Action &a) {
 	g_met = 0;
 	g_multi = -1;
 	const bool off = u && a.t == A_STANCE && a.dest == s.players[a.uid].pos && can_unstance(s, s.players[a.uid]);   // 태세 끄기 = 무료 · 행동으로 안 셈 (두 번째 행동 값)
+	const int pf = s.pass_from, ow = s.ball_owner;   // 주고받기 셈: 준 선수·받은 선수가 이 수에서 칸을 옮기면 끝 (이동·드리블·밀림 모두)
+	const V2 pa = pf >= 0 ? s.players[pf].pos : V2{}, pb = ow >= 0 ? s.players[ow].pos : V2{};
 	const bool ok = apply_one(s, a);
 	g_multi = -1;
 	if (!ok)
 		return false;
+	if (pf >= 0 && s.pass_from == pf && (s.players[pf].pos != pa || s.players[ow].pos != pb))
+		s.pass_from = -1;
 	if (u && !off && a.t != A_PLACE && s.players[a.uid].team == team && s.turn_team == team)
-		s.players[a.uid].acted = 1;
+		s.players[a.uid].acted = std::min(2, s.players[a.uid].acted + 1);
 	return true;
 }
 

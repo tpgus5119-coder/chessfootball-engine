@@ -18,7 +18,7 @@ inline unsigned long long xs(unsigned long long &r) {
 	return r * 0x2545F4914F6CDD1Dull;
 }
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 5명 · 직업 12 · 성장 5단계 · 입력 8594 (포위 힌트 켜면 9554) · 수 3326 ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 5명 · 직업 12 · 성장 5단계 · 입력 8786 (포위 힌트 켜면 9746) · 수 3326 ----------
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT;                                  // 96
@@ -32,7 +32,8 @@ constexpr int OFF_MARKED = OFF_BENCH + 2 * POOL_N;     // 마커에게 붙은 �
 constexpr int PST_N = 3;                               // 스탯 성장 눈금 — +1 이상 · +2 이상 · +3 이상 (① + 자유 ④⑤ 로 한 스탯 최대 +3)
 constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: ((rel·GROW_K + 스탯)·PST_N + 눈금)·NF + 칸 (킥·무브·디펜스·체력)
 constexpr int OFF_PLV = OFF_PSTAT + 2 * GROW_K * PST_N * NF;   // 직업 능력 2단계: rel·NF + 칸 (1단계는 직업 칸 OFF_PIECE 가 이미 말함)
-constexpr int OFF_TAI = OFF_PLV + 2 * NF;              // 태세(존) 중인 선수: rel·NF + 칸
+constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌려 줄 수 없는 선수 (바로 주고받기 금지 — State.pass_from): rel·NF + 칸
+constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 태세(존) 중인 선수: rel·NF + 칸
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
 constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 이번 차례에 행동한 두는 팀 선수: me·NF + 칸
 constexpr int OFF_STAM = OFF_ACTED + PER_TEAM * NF;             // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
@@ -45,7 +46,7 @@ constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 �
 constexpr bool CAGE_HINT = true;
 constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 수)·NF + 칸 (골대 칸 선수 = 두 칸 모두) · 끄면 0칸
 constexpr int SPARSE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
-static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 9554 : 8594), "입력 칸 수 (판 12×8 · 5명 · 직업 12 · 성장 5단계) — tools/az/train.py 와 같게 (gen3 --tables)");
+static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 9746 : 8786), "입력 칸 수 (판 12×8 · 5명 · 직업 12 · 성장 5단계) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 320;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·5대5)
 
@@ -84,10 +85,10 @@ const Mirror &mirror();
 bool mirror_exact(const State &s);
 
 // ---------- 망 — 머리표 MAGIC = 망 형식 판 · fp32 · ResNet 만 (다른 망은 거절 → 망 없음 = 탐색+손평가) ----------
-// "CFZ5" 10×6·4대4 (옛) · "CFZ6"·"CFZ7" 12×8·5대5 (포위 힌트 끔·켬 — 12-11) · "CFZ8" + 성장 5단계 (스탯 눈금 3 · 직업 2단계 · 수 범위 9) — 입력·수 칸 수가 바뀌면 올린다
+// "CFZ5" 10×6·4대4 (옛) · "CFZ6"·"CFZ7" 12×8·5대5 (포위 힌트 끔·켬 — 12-11) · "CFZ8" + 성장 5단계 (스탯 눈금 3 · 직업 2단계 · 수 범위 9) · "CFZ9" + 되돌림 패스 금지 칸 (12-12) — 입력·수 칸 수가 바뀌면 올린다
 // KataGo 꼴 작은 판: 칸 입력 판 P장(W×H) 3×3 줄기 + 칸 없는 입력 → 채널 덤 · 잔차 블록 B개(3×3 두 번 · 가운데 전역 평균 덤)
 //   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치·정책 머리 (파일의 보조 머리는 학습 목표용 — 건너뜀)
-constexpr int MAGIC = CAGE_HINT ? 0x385A4643 : 0x395A4643;   // "CFZ8" (힌트 켬 — 지금) · "CFZ9" (힌트 끔)
+constexpr int MAGIC = CAGE_HINT ? 0x395A4643 : 0x415A4643;   // "CFZ9" (힌트 켬 — 지금) · "CFZA" (힌트 끔)
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 struct Net {
 	bool ok = false;
