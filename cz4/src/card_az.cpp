@@ -914,7 +914,23 @@ void random_lineup(State &s, int team, unsigned long long r) {
 
 // 판 10×6 기본 대형 셋 (4명 · 자기 골대 칸 = (0, 2)): _form(back_x, front_x) = [[0, 2](골대), [b, 1], [b, 4], [f, 2 또는 3]]
 // DEFAULT (2, 3) · PRESS (3, 4) · HOLD (1, 2) — core/career.gd 가 같은 값을 쓰게 맞출 것
+#ifdef CF_EXP   // 실험 모드 ③ 12×8·5명: 골대 1 · 뒤 둘(양 옆줄에서 한 칸 안) · 앞 둘(가운데 두 줄) — 기본 x 3·4 · 압박 4·5 · 내려앉음 2·3 (10×6·4명이면 아래 값 그대로)
+static_assert(PER_TEAM == 4 || PER_TEAM == 5, "기본 대형 식은 4·5명만");
+static constexpr Form career_form(int back) {
+	Form f{};
+	const bool press = back == W / 2 - 2;
+	f.t[0] = { 0, GOAL_Y0 };
+	f.t[1] = { back, 1 };
+	f.t[2] = { back, H - 2 };
+	f.t[3] = { back + 1, PER_TEAM == 4 && !press ? GOAL_Y0 : GOAL_Y0 + 1 };
+	if (PER_TEAM == 5)
+		f.t[3] = { back + 1, GOAL_Y0 }, f.t[PER_TEAM - 1] = { back + 1, GOAL_Y0 + 1 };
+	return f;
+}
+const Form CAREER_FORMS[3] = { career_form(W / 2 - 3), career_form(W / 2 - 2), career_form(W / 2 - 4) };
+#else
 const Form CAREER_FORMS[3] = { { { { 0, 2 }, { 2, 1 }, { 2, 4 }, { 3, 2 } } }, { { { 0, 2 }, { 3, 1 }, { 3, 4 }, { 4, 3 } } }, { { { 0, 2 }, { 1, 1 }, { 1, 4 }, { 2, 2 } } } };
+#endif
 
 static bool form_tile_ok(V2 t) { return is_own_half(HOME, t) && (!is_goal(t) || t == goal_of(HOME)); }   // 자기 진영 어디든 · 골대 = 대표 칸
 

@@ -6,11 +6,34 @@
 
 namespace cf {
 
+#ifdef CF_EXP   // 실험 모드 빌드 (SConstruct 가 같은 소스를 값만 달리해 두 벌 더 짓는다 — CardNativeX6 · CardNativeX8 · spec 「실험 모드」)
+#ifdef CF_X8    // ③ 12×8 · 5대5 · 포인트 3 (같은 선수 두 번째 행동부터 2) · 킥 5 · 무브 4 (범위도 +1)
+#define CF_W 12
+#define CF_H 8
+#define CF_PT 5
+#define CF_PTS 3
+#define CF_SECOND 2
+#define CF_BK 5
+#define CF_BM 4
+#else           // ①② 10×6 · 4대4 · 포인트 2 · 킥 4 · 무브 3 (지금 판 — 날아가기·한 줄만 다름)
+#define CF_W 10
+#define CF_H 6
+#define CF_PT 4
+#define CF_PTS 2
+#define CF_SECOND 1
+#define CF_BK 4
+#define CF_BM 3
+#endif
+constexpr int W = CF_W, H = CF_H, NT = W * H;
+constexpr int PER_TEAM = CF_PT, PLAYERS = 2 * PER_TEAM;
+constexpr int POINTS_PER_TURN = CF_PTS;
+#else
 constexpr int W = 10, H = 6, NT = W * H;          // board.gd — 진영 x 0~4 / 5~9
-constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 2·3) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
 constexpr int PER_TEAM = 4, PLAYERS = 2 * PER_TEAM;   // 4대4 · 키퍼 지정 없음 — uid 홈 0~3 · 원정 4~7 · game_state.gd PLAYERS_PER_TEAM
-constexpr int POOL_N = 12;                  // 드래프트 풀 직업 수 = 직업 12 (신입생 빼고 · card_az.h 슬롯)
 constexpr int POINTS_PER_TURN = 2;   // 차례마다 포인트
+#endif
+constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 2·3) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
+constexpr int POOL_N = 12;                  // 드래프트 풀 직업 수 = 직업 12 (신입생 빼고 · card_az.h 슬롯)
 constexpr int LONG_PASS_MIN = 5;                   // 이 거리부터 공중볼 — 패스·슛 모두 (ball_actions.gd)
 
 struct V2 {

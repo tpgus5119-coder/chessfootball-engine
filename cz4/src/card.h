@@ -22,7 +22,11 @@ constexpr int CARD_POOL_N = POOL_N;   // 드래프트 풀 직업 12
 // 드래프트 칸 번호 = 망 입력 자리
 inline constexpr int DRAFT_POOL[CARD_POOL_N] = { CANNON, TRICKSTER, SPRINTER, MARKER, TITAN, HUNTER, WALL, STRIKER, MULTI, BOOSTER, TOWER, ENGINE };
 
+#ifdef CF_EXP
+constexpr int BASE_KICK = CF_BK, BASE_DEF = 3, BASE_MOVE = CF_BM;   // 실험 모드 ③ = 킥 5 · 무브 4 (범위도 같이 +1)
+#else
 constexpr int BASE_KICK = 4, BASE_DEF = 3, BASE_MOVE = 3;   // 킥(패스·슛) 4 · 디펜스 3 · 무브(이동·드리블) 3 — 범위도 킥 4 · 무브 3 (5칸부터 킥 = 공중볼 LONG_PASS_MIN)
+#endif
 constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 0 = 행동 불가
 // 골키퍼 = 그 순간 자기 골대 칸에 선 선수: 그 선수 디펜스(태세 존 힘과 같은 셈) − 이번 머묾에 깎인 양 = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 태세 없음 · 골대 칸 동료에게 패스 ×
 
@@ -77,6 +81,10 @@ struct State {
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)
+#ifdef CF_EXP
+	int line = 0;                 // 실험 모드 한 줄에 든 선수 uid 비트 — 수를 시작한 판 (refresh_lines · apply_action 이 앞뒤로 잰다)
+	int line_n = 0;               // 한 줄 인원 (0 = 한 줄 없음 · ② 4 · ③ 5 — new_match 뒤 CardNative 가 놓는다)
+#endif
 
 	int ball_team() const;
 	int goalie(int team) const;   // 그 팀 골대 칸에 선 선수 uid (−1 = 빔 — 닿는 슛 = 골)
@@ -95,6 +103,14 @@ enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
 int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리
 int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
+int move_stat(const State &s, const Player &p);   // 무브 수치 + 한 줄 (실험 모드 — 기본 규칙은 위와 같다)
+#ifdef CF_EXP
+// 실험 모드 한 줄: 같은 팀 s.line_n 명 이상 가로·세로로 붙음 = 힘·범위 +1. 골대 칸 선수는 골대 두 칸을 다 차지 (사람은 한 명)
+struct LineRun { int team, vert, mask; };   // vert 0 = 가로 · 1 = 세로 · mask = uid 비트
+int line_runs(const State &s, LineRun out[], int cap);   // 지금 판의 줄 (cap 넘어도 개수는 다 셈)
+int line_mask(const State &s);                            // 지금 판에서 줄에 든 선수 uid 비트
+void refresh_lines(State &s);                             // s.line = line_mask (경기 중만) — 판을 손으로 고친 뒤 부른다
+#endif
 // 포위 (spec 2.4 · 12-11): 상하좌우 네 면이 모두 막힘(판 밖·적·아군) — 저장 없이 그 순간 판에서. 수치는 그대로, 공만:
 // 포위된 동료에게 패스 × · 우리 공 임자를 가두는 우리 수 × · 상대 이동이 마지막 면을 막으면 막은 선수가 공(사건 11) · 포위된 선수 태클은 못 뺏음
 bool surrounded(const State &s, const Player &p);
@@ -113,7 +129,7 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
 struct Event {
-	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음 · 11 포위로 뺏음(a 막은 선수 · b 잃은 선수 · 겨룸 없음)
+	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음 · 11 포위로 뺏음(a 막은 선수 · b 잃은 선수 · 겨룸 없음) · 12 포위로 날아감(실험 모드 — a 그 선수 · b 이 수를 둔 팀 · at 내린 칸 · path {떠난 칸, 내린 칸})
 	int a, b;
 	V2 at;
 	int va, vb, win;

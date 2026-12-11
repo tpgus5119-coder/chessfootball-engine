@@ -40,7 +40,9 @@ constexpr int OFF_HREACH = OFF_AUT + 2 * NF;     // 이동·드리블로 닿는 
 constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
 constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 골대: rel·NF + 골대 두 칸
 constexpr int SPARSE = OFF_HSHOT + 2 * NF;
+#ifndef CF_EXP   // 실험 모드 빌드는 망을 안 쓴다 (탐색 + 손평가)
 static_assert(NF == 60 && NPL == 29 && SPARSE == 4250, "입력 칸 수 (직업 12) — tools/az/train.py 와 같게");
+#endif
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 256;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다
 
@@ -64,7 +66,9 @@ constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태�
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;      // 자기 골대로 들어감: me
 constexpr int NA = OFF_GKIN + PER_TEAM;
+#ifndef CF_EXP
 static_assert(NREL == 112 && NA == 1733, "수 칸 수 — tools/az/train.py 는 gen3 --tables 로 읽는다");
+#endif
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------
