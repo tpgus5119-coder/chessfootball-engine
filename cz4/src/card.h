@@ -103,6 +103,7 @@ int move_stat(const Player &p);   // 무브 수치 (거리 전)
 // 포위 (spec 2.4 · 12-11): 상하좌우 네 면이 모두 막힘(판 밖·적·아군) — 저장 없이 그 순간 판에서. 수치는 그대로, 공만:
 // 포위된 동료에게 패스 × · 우리 공 임자를 가두는 우리 수 × · 상대 이동이 마지막 면을 막으면 막은 선수가 공(사건 11) · 포위된 선수 태클은 못 뺏음
 bool surrounded(const State &s, const Player &p);
+bool caged(const State &s, const Player &p);   // 포위 묶음 = 네 면 포위 · 공 임자 갇힘(빈칸길 주머니 — 상대가 곁에 올 빈칸길 없음) — spec 2.4
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0

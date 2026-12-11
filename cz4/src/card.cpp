@@ -134,9 +134,86 @@ bool surrounded(const State &s, const Player &p) { return p.placed() && in_bound
 #else
 bool surrounded(const State &s, const Player &p) { return p.placed() && sealed(s, p, p.pos); }
 #endif
-// 공 임자 o 가 지금은 열려 있는데 mu 선수가 mpos 에 서면 갇힌다 = 그 선수가 마지막 한 면을 막는다
+// 공 임자 o 가 지금은 열려 있는데 mu 선수가 mpos 에 서면 네 면이 막힌다 = 그 선수가 마지막 한 면을 막는다 (상대 수 → 포위로 뺏음)
 static bool closes_last(const State &s, int o, int mu, V2 mpos) {
 	return o >= 0 && o != mu && !surrounded(s, s.players[o]) && sealed(s, s.players[o], s.players[o].pos, mu, mpos);
+}
+
+// 갇힘 (빈칸길 주머니 — spec 2.4 · 사용자 확정 12-11): 공 임자 p 가 at 에 섰을 때 (mu 선수는 mpos 에 선 것으로 침)
+//   E = p 곁 빈 칸에서 빈 칸(골대 칸 빼고)으로만 상하좌우로 이어지는 칸들. 어느 상대도 p 곁·E 곁에 붙어 있지 않으면 갇힘
+//   (= p 와 E 의 둘레가 라인·골대 칸·우리 몸뿐 — 상대가 걸어 들어올 빈칸길이 없다). 골대 칸 선수는 포위처럼 두 칸 모두.
+//   판에 상대가 하나도 없으면 갇힘 아님 (시험판).
+using Bits = unsigned __int128;   // 판 칸 비트 (NT ≤ 128)
+static_assert(NT <= 128, "판 칸 비트");
+static constexpr Bits bit(int i) { return Bits(1) << i; }
+struct BoardBits {
+	Bits all = 0, col0 = 0, colW = 0, goal = 0;
+	BoardBits() {
+		for (int i = 0; i < NT; i++) {
+			all |= bit(i);
+			if (i % W == 0)
+				col0 |= bit(i);
+			if (i % W == W - 1)
+				colW |= bit(i);
+		}
+		for (int t = 0; t < 2; t++)
+			for (int j = 0; j < GOAL_N; j++)
+				goal |= bit(idx(goal_tile(t, j)));
+	}
+};
+static const BoardBits BB;
+static inline Bits nbr(Bits r) {   // 상하좌우 곁 칸 (판 안)
+	return ((r & ~BB.colW) << 1 | (r & ~BB.col0) >> 1 | r << W | r >> W) & BB.all;
+}
+static bool pocketed(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos = UNSET) {
+	Bits foe = 0, occ = 0;
+	for (const Player &q : s.players) {
+		if (q.uid == p.uid)
+			continue;
+		const V2 qp = q.uid == mu ? mpos : q.pos;
+		if (q.uid == mu ? !in_bounds(qp) : !(q.placed() && in_bounds(qp)))
+			continue;
+		Bits b = 0;
+		if (is_goal_of(q.team, qp))
+			for (int j = 0; j < GOAL_N; j++)
+				b |= bit(idx(goal_tile(q.team, j)));
+		else
+			b = bit(idx(qp));
+		occ |= b;
+		if (q.team != p.team)
+			foe |= b;
+	}
+	if (!foe)
+		return false;
+	Bits me = 0;   // p 자리 (골대 칸 선수 = 두 칸)
+	if (is_goal_of(p.team, at))
+		for (int j = 0; j < GOAL_N; j++)
+			me |= bit(idx(goal_tile(p.team, j)));
+	else
+		me = bit(idx(at));
+	const Bits empty = BB.all & ~occ & ~BB.goal & ~me;
+	Bits r = me;   // p 자리 → 빈 칸(골대 칸 빼고)으로 퍼짐 · 곁에 상대가 있으면 열림
+	for (;;) {
+		const Bits n = nbr(r);
+		if (n & foe)
+			return false;
+		const Bits g = r | (n & empty);
+		if (g == r)
+			return true;
+		r = g;
+	}
+}
+// 포위 묶음 = 네 면 포위 또는 갇힘 — 「우리 수로 우리 공 임자를 가두는 수 ×」·패스 받을 동료·날아가기(실험)가 모두 이것 하나로 잰다
+static bool caged_at(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos = UNSET) {
+	return sealed(s, p, at, mu, mpos) || pocketed(s, p, at, mu, mpos);
+}
+// 우리 수 뒤 우리 공 임자 o 가 포위 묶음이면 그 수 × — 이미 갇혀 있고 그대로인 수도 (mu 선수가 mpos 로 감)
+static bool cages_own(const State &s, int o, int mu, V2 mpos) {
+	return o >= 0 && o != mu && caged_at(s, s.players[o], s.players[o].pos, mu, mpos);
+}
+// 지금 판에서 포위 묶음 — 네 면 포위(누구나) · 갇힘(공 임자만 — 공을 지키는 꼴이라)
+bool caged(const State &s, const Player &p) {
+	return surrounded(s, p) || (p.uid == s.ball_owner && p.placed() && in_bounds(p.pos) && pocketed(s, p, p.pos));
 }
 
 static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] + lv_if(p, TRICKSTER); }
@@ -549,10 +626,12 @@ static bool any_action(const State &s) {
 	for (const Player &p : s.players) {
 		if (p.team != s.turn_team || !p.placed() || ko || cant_act(p) || s.pts < act_cost(p))
 			continue;
+		const int bo = s.ball_owner;
+		const bool own = bo >= 0 && s.players[bo].team == p.team;
 		for (const V2 &d : DIRS) {
 			const V2 t = p.pos + d;
-			if (in_bounds(t) && !player_at(s, t) && !is_goal(t))
-				return true;
+			if (in_bounds(t) && !player_at(s, t) && !is_goal(t) && !(own && (bo == p.uid ? caged_at(s, p, t, p.uid, t) : cages_own(s, bo, p.uid, t))))
+				return true;   // 한 걸음 (우리 공 임자를 포위 묶음으로 두는 걸음은 수가 아님)
 		}
 	}
 	std::vector<Action> v;
@@ -578,7 +657,7 @@ static void zone_ball(State &s);
 static void fly_caged(State &s, int actor) {
 	int fl[PLAYERS], n = 0;
 	for (const Player &q : s.players)
-		if (surrounded(s, q))
+		if (caged(s, q))   // 네 면 포위 · 공 임자 갇힘
 			fl[n++] = q.uid;
 	if (!n)
 		return;
@@ -592,7 +671,7 @@ static void fly_caged(State &s, int actor) {
 		from[i] = s.players[fl[i]].pos, s.players[fl[i]].pos = UNPLACED;   // 한꺼번에 든다 — 떠난 칸은 빈 칸
 	auto quiet = [&]() {   // 내려도 아무도 포위되지 않는다 (아직 안 내린 선수는 판 밖 — 막지 않음)
 		for (const Player &q : s.players)
-			if (surrounded(s, q))
+			if (caged(s, q))
 				return false;
 		return true;
 	};
@@ -1109,7 +1188,8 @@ static void titan_push(State &s, const Player &p, V2 at) {
 		if (!q || q->team == p.team)
 			continue;
 		const V2 to = q->pos + d;
-		if (!stand_ok(s, to) || closes_last(s, s.ball_owner, q->uid, to))
+		const bool own = s.ball_owner >= 0 && s.players[s.ball_owner].team == p.team;   // 우리 공: 밀면 우리 공 임자가 포위 묶음(갇힘 포함)이면 안 밂 · 상대 공: 네 면을 마저 막으면 안 밂
+		if (!stand_ok(s, to) || (own ? cages_own(s, s.ball_owner, q->uid, to) : closes_last(s, s.ball_owner, q->uid, to)))
 			continue;
 		Player &qm = s.players[q->uid];
 		emit({ 6, p.uid, qm.uid, qm.pos, 0, 0, 1, {} });
@@ -1250,8 +1330,8 @@ static bool do_move(State &s, int uid, V2 dest) {
 		return false;
 	const int bo = s.ball_owner;
 	const bool own = bo >= 0 && s.players[bo].team == p.team;
-	if (own && closes_last(s, bo, uid, dest))
-		return false;   // 우리 공 임자의 마지막 한 면을 막는 수 × (포위)
+	if (own && cages_own(s, bo, uid, dest))
+		return false;   // 우리 공 임자가 포위 묶음(네 면 · 갇힘)으로 끝나는 수 × — 이미 갇혀 있어도 (열어야 둔다)
 	const bool cage = !own && closes_last(s, bo, uid, dest);   // 상대 공 임자의 마지막 한 면을 막음 → 도착하면 공을 갖는다 (밀기는 막힌 면을 열 수도 있다 — 도착 뒤 판으로)
 	const int rng = act_range(s, p, C_MOVE);
 	const bool home = is_goal_of(p.team, dest);   // 골대로 들어감 — 두 칸 어느 쪽에 닿아도 된다 (골대 안 선수는 못 들어가니 출발 칸은 하나)
@@ -1293,7 +1373,7 @@ static bool do_move(State &s, int uid, V2 dest) {
 
 static bool do_dribble(State &s, int uid, V2 dest) {
 	const Player &p = s.players[uid];
-	if (!can_act(s, p) || !may_carry(s, p) || !stand_ok(s, dest) || sealed(s, p, dest))
+	if (!can_act(s, p) || !may_carry(s, p) || !stand_ok(s, dest) || caged_at(s, p, dest, p.uid, dest))
 		return false;   // 골대 안 선수는 드리블해 나와도 된다 (드리블로 골대에 들어가지는 않는다) · 도착 칸에서 갇히는 드리블 × (포위 — 길 끝 앞 칸이 적의 몸이면 갇힐 수 있다)
 	const Foe f{ &s, true, uid, 0, U_DRIBBLE };   // 드리블 힘 = 무브 + 1 − 지나간 칸 수
 	const std::vector<V2> path = route_from(p, dest, act_range(s, p, C_MOVE), f, UNSET);
@@ -1329,7 +1409,7 @@ static bool pass_dest_ok(const State &s, const Player &p, V2 t) {
 #ifdef CF_EXP
 	return r && r->team == p.team && r->uid != p.uid;   // 실험 모드: 포위된 선수는 판에 안 남는다 (날아가기)
 #else
-	return r && r->team == p.team && r->uid != p.uid && !surrounded(s, *r);
+	return r && r->team == p.team && r->uid != p.uid && !caged_at(s, *r, r->pos);   // 받는 동료가 포위 묶음(네 면 · 갇힘) ×
 #endif
 }
 
@@ -1760,11 +1840,11 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 			}
 			for (int i = 0; i < r.n; i++) {
 				const V2 t = r.order[i];
-				if (!ok[idx(t)] || !stand_ok(s, t) || (carry ? sealed(s, q, t) : own && closes_last(s, s.ball_owner, u, t)))   // 공 없는 이동이면 킥오프 차례 아님·공 임자 아님 (carry 가 거짓) · 포위 (do_dribble·do_move 와 같은 판정)
+				if (!ok[idx(t)] || !stand_ok(s, t) || (carry ? caged_at(s, q, t, q.uid, t) : own && cages_own(s, s.ball_owner, u, t)))   // 공 없는 이동이면 킥오프 차례 아님·공 임자 아님 (carry 가 거짓) · 포위 (do_dribble·do_move 와 같은 판정)
 					continue;
 				out.push_back({ carry ? A_DRIBBLE : A_MOVE, u, t });
 			}
-			if (home && (ok[idx(goal_tile(team, 0))] || ok[idx(goal_tile(team, 1))]) && !(own && closes_last(s, s.ball_owner, u, goal_tile(team, 0))))
+			if (home && (ok[idx(goal_tile(team, 0))] || ok[idx(goal_tile(team, 1))]) && !(own && cages_own(s, s.ball_owner, u, goal_tile(team, 0))))
 				out.push_back({ A_MOVE, u, goal_tile(team, 0) });
 		}
 		if (carry) {   // 패스 (땅볼 → 5칸부터 공중볼) · 슛
