@@ -10,8 +10,8 @@
 namespace cf {
 namespace card {
 
-std::vector<Event> *g_events = nullptr;
-const std::vector<V2> *g_path = nullptr;
+thread_local std::vector<Event> *g_events = nullptr;   // 스레드마다 따로 (AI 탐색 스레드가 유저 수를 덮지 않게 · 12-12)
+thread_local const std::vector<V2> *g_path = nullptr;
 
 int pool_slot(int position) {
 	for (int k = 0; k < CARD_POOL_N; k++)

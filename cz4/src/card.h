@@ -123,8 +123,8 @@ struct Event {
 	int va, vb, win;
 	std::vector<V2> path;
 };
-extern std::vector<Event> *g_events;
-extern const std::vector<V2> *g_path;   // 유저가 그린 길 (nullptr = 엔진이 고른다)
+extern thread_local std::vector<Event> *g_events;
+extern thread_local const std::vector<V2> *g_path;   // 유저가 그린 길 · 스레드마다 따로 (nullptr = 엔진이 고른다)
 
 void enumerate_actions(const State &s, std::vector<Action> &out);
 int shot_tiles(const State &s, const Player &p, V2 out[GOAL_N]);   // 슛이 이기는 길로 닿는 골대 칸 (화면 · 열거)
