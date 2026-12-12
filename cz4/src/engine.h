@@ -12,7 +12,7 @@ constexpr int POINTS_PER_TURN = 3;   // 차례마다 포인트
 constexpr int SECOND_COST = 2;       // 같은 선수의 그 차례 두 번째(이후) 행동 포인트 (첫 행동 1 · 엔진 0)
 constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
 constexpr int POOL_N = 12;                  // 드래프트 풀 직업 수 = 직업 12 (신입생 빼고 · card_az.h 슬롯)
-constexpr int LONG_PASS_MIN = 5;                   // 이 거리부터 공중볼 — 패스·슛 모두 (ball_actions.gd)
+constexpr int LONG_PASS_MIN = 6;                   // 이 거리부터 공중볼 (12-12 사용자 「롱킥은 6칸부터」 — 킥 6 이상만) — 패스·슛 모두 (ball_actions.gd)
 
 struct V2 {
 	int x = 0, y = 0;
