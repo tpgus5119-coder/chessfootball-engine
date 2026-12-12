@@ -8,7 +8,6 @@
 #include <type_traits>
 
 #include "card_hash.h"
-#include "card_pocket.h"
 #include "card_tactic.h"
 
 using namespace godot;
@@ -34,8 +33,6 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dev_stam", "uid", "stam"), &CardNative::dev_stam);
 	ClassDB::bind_method(D_METHOD("get_state"), &CardNative::get_state);
 	ClassDB::bind_method(D_METHOD("actions"), &CardNative::actions);
-	ClassDB::bind_method(D_METHOD("pocket_actions", "only_uid"), &CardNative::pocket_actions, DEFVAL(-1));
-	ClassDB::bind_method(D_METHOD("pocket_move", "t", "uid", "dx", "dy", "only_uid"), &CardNative::pocket_move, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("apply", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::apply, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("events"), &CardNative::events);
 	ClassDB::bind_method(D_METHOD("preview", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::preview, DEFVAL(Array()));
@@ -56,7 +53,8 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("tac_slider", "tac", "i"), &CardNative::tac_slider);
 	ClassDB::bind_method(D_METHOD("roles", "team", "phase"), &CardNative::roles);
 	ClassDB::bind_method(D_METHOD("roles2", "team", "phase"), &CardNative::roles2);
-	ClassDB::bind_method(D_METHOD("role_ok", "uid", "role", "t", "x", "y"), &CardNative::role_ok);
+	ClassDB::bind_method(D_METHOD("role_ok", "uid", "role", "t", "x", "y", "path"), &CardNative::role_ok, DEFVAL(Array()));
+	ClassDB::bind_method(D_METHOD("role_hold_ok", "uid", "role"), &CardNative::role_hold_ok);
 	ClassDB::bind_method(D_METHOD("role_info"), &CardNative::role_info);
 	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
 	ClassDB::bind_method(D_METHOD("slot_info", "tac"), &CardNative::slot_info);
@@ -82,6 +80,7 @@ void CardNative::new_match(int first) {
 	ck::new_match(state, first);
 	tac_of[0] = tac_of[1] = -1;
 	ck::az::clear_slots();   // 포메이션 자리 = 경기마다 (formation · choose_lineup 이 다시 정함)
+	ck::az::clear_prefs();   // 선호 포지션도 경기마다 (화면이 new_match 뒤 set_pref 로 다시 넣는다 · 12-12)
 	state.golden = 1;   // 게임은 무승부 없음 — 골든골 (자가학습은 ck 를 바로 써서 0)
 	last_events.clear();
 	seen.clear();
@@ -260,6 +259,7 @@ Dictionary CardNative::get_state() const {
 	d["turn_team"] = s.turn_team;
 	d["ball_owner"] = s.ball_owner;
 	d["pts"] = s.pts;
+	d["bonus"] = int(s.bonus1) - 1;   // 뺏기 덤 = 지금 포인트 0 으로 한 번 둘 수 있는 선수 uid (−1 = 없음 · 12-12)
 	d["pts_turn"] = cf::POINTS_PER_TURN;   // 차례마다 포인트 (기본 2 · 실험 ③ 3 — 포인트 동그라미 수)
 	d["turn_count"] = s.turn_count;
 	d["half_turn"] = s.turn_count;   // 경기 차례 수 (turn_count 와 같은 값)
@@ -316,27 +316,6 @@ Dictionary CardNative::get_state() const {
 	d["players"] = ps;
 	d["second"] = cf::SECOND_COST;   // 같은 선수의 그 차례 두 번째 행동 포인트
 	return d;
-}
-
-PackedInt32Array CardNative::pocket_actions(int only_uid) const {
-	std::vector<ck::Action> acts;
-	ck::enumerate_actions(state, acts);
-	const std::vector<char> box = ck::pocket_mask(state, acts, [&](int u) { return only_uid < 0 || u == only_uid; });
-	PackedInt32Array out;
-	for (size_t i = 0; i < acts.size(); i++)
-		if (box[i])
-			put_action(out, acts[i]);
-	return out;
-}
-
-bool CardNative::pocket_move(int t, int uid, int dx, int dy, int only_uid) const {
-	std::vector<ck::Action> acts;
-	ck::enumerate_actions(state, acts);
-	const std::vector<char> box = ck::pocket_mask(state, acts, [&](int u) { return only_uid < 0 || u == only_uid; });
-	for (size_t i = 0; i < acts.size(); i++)
-		if (box[i] && acts[i].t == t && acts[i].uid == uid && acts[i].dest == cf::V2{ dx, dy })
-			return true;
-	return false;
 }
 
 PackedInt32Array CardNative::actions() const {
@@ -515,10 +494,20 @@ Array CardNative::roles2(int team, int phase) const {
 	return out;
 }
 
-bool CardNative::role_ok(int uid, int role, int t, int x, int y) const {
+bool CardNative::role_ok(int uid, int role, int t, int x, int y, const Array &path) const {
 	if (uid < 0 || uid >= cf::PLAYERS)
 		return false;
-	return ck::az::role_act_ok(state, team_style(state.players[uid].team).tac, role, ck::Action{ t, uid, { x, y } });
+	const ck::Action a{ t, uid, { x, y } };
+	std::vector<cf::V2> drawn = to_path(path);   // apply 와 같은 길 (그린 길 · 없으면 망이 고를 길 — run_action 과 같음)
+	if (drawn.empty() && g_card_net.loaded())
+		ck::value_path(state, a, ck::az::state_value, &g_card_net, drawn);
+	return ck::az::role_act_ok(state, team_style(state.players[uid].team).tac, role, a, drawn.empty() ? nullptr : &drawn);
+}
+
+bool CardNative::role_hold_ok(int uid, int role) const {
+	if (uid < 0 || uid >= cf::PLAYERS)
+		return false;
+	return ck::az::role_hold_ok(state, team_style(state.players[uid].team).tac, role, uid);
 }
 
 void CardNative::set_pref(int uid, int group) { ck::az::set_role_pref(uid, group); }

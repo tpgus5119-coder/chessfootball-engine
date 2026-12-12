@@ -221,7 +221,7 @@ float role_term(const State &s, const Sit &x, int tac, const Player &p, const Ac
 	if (g_role_w == 0.0f)
 		return 0.0f;
 	int r1[PLAYERS], r2[PLAYERS];
-	roles_of(s, x.team, tac, x.atk ? PH_ATK : PH_DEF, r1, r2);   // 화면 이름표와 같은 계산 (전환 국면 셈은 화면 몫 — 대본은 공격·수비 둘)
+	roles_of(s, x.team, tac, phase_of(s, x.team), r1, r2);   // 화면 이름표와 같은 계산 · 같은 4국면 (State.poss_tc — 12-12)
 	float sum = 0.0f;
 	for (const int role : { r1[p.uid], r2[p.uid] }) {
 		if (role == RL_NONE)
@@ -289,6 +289,8 @@ void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS], in
 	const bool four = s.team_n < PER_TEAM;   // 4명 판 = 게겐 가두기 · 티키 침투 · 카테 길목차단 하나를 뺀다 (뺀 선수는 6 채움 임무)
 	bool hb = false;
 	Sit x = read_team(s, team, hb);
+	if (!hb)
+		return;   // 공 없는 판 (킥오프 전 · 공이 나는 중) = 임무 없음 (12-12 — 판 가운데를 공으로 치지 않음)
 	if (phase == PH_ATK_TR)
 		x.counter = true;   // 공격 전환 = 역습 (뒤에 남는 수를 줄이지 않는다)
 	auto free_ = [&](int u) { return out[u] == RL_NONE; };
@@ -426,11 +428,13 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
 	bool hb = false;
 	const Sit x = read_team(s, team, hb);
 	const V2 b = x.ball;
+	if (!hb && role != RL_KEEPER && role != RL_WIDE && role != RL_FRONT && role != RL_COUNTER && role != RL_RUN)
+		return false;   // 공 없는 판 = 공에 기대는 임무(압박·뒤에 남음·축·연결·좁히기·패스길·마크)는 판정 안 함 (12-12)
 	switch (role) {
 		case RL_KEEPER:
 			return is_goal_of(team, d);
-		case RL_PRESS1: case RL_CAGE: case RL_PRESS:
-			return manhattan(d, b) <= 1 || manhattan(d, b) < manhattan(p.pos, b);
+		case RL_PRESS1: case RL_CAGE: case RL_PRESS:   // 압박 = 공 임자 곁 1칸 안에 도착 (다가가기만은 실패 · 12-12)
+			return manhattan(d, b) <= 1;
 		case RL_LAST: case RL_LIBERO: case RL_BLOCK: {
 			if (x.atk)   // 공격 = 라인(막대 8) 위로 안 올라감 · 전술 없음 = 우리 진영
 				return depth(team, d) <= (tac >= 0 && tac < TAC_N ? line_c(SL[tac]) + 1 : W / 2 - 1);
@@ -442,12 +446,18 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
 			return depth(team, d) >= W / 2 - 1;
 		case RL_WIDE:
 			return d.y <= 1 || d.y >= H - 2;
-		case RL_RUN: {
-			int last = 0;   // 상대 필드 선수 가운데 그 골대에 가장 가까운 깊이 (우리 쪽에서 본 깊이 = 큰 값)
+		case RL_RUN: {   // 침투 = 상대 마지막 필드 수비보다 한 줄 더 깊이 (12-12) — 상대 키퍼는 어디 있든 늘 뺌
+			int gk = -1;   // 상대 키퍼 = 포메이션 키퍼 자리 선수 · 자리가 없으면 그 골대 칸 선수
 			for (const Player &q : s.players)
-				if (q.placed() && q.team != team && !is_goal(q.pos))
+				if (q.placed() && q.team != team && g_slot1[q.uid] == 1)
+					gk = q.uid;
+			if (gk < 0)
+				gk = s.goalie(1 - team);
+			int last = 0;   // 우리 쪽에서 본 깊이 = 큰 값
+			for (const Player &q : s.players)
+				if (q.placed() && q.team != team && q.uid != gk)
 					last = std::max(last, depth(team, q.pos));
-			return depth(team, d) >= last;
+			return depth(team, d) > last;
 		}
 		case RL_PIVOT: case RL_LINK: {
 			const int m = manhattan(d, b);
@@ -469,7 +479,13 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
 	return false;   // 공 임자 임무는 칸이 아니라 수로 (role_act_ok)
 }
 
-bool role_act_ok(const State &s, int tac, int role, const Action &a) {
+bool role_hold_ok(const State &s, int tac, int role, int uid) {
+	if (uid < 0 || uid >= PLAYERS || s.phase != PLAY || holder_role(role) || !s.players[uid].placed())
+		return false;
+	return role_ok(s, tac, role, uid, s.players[uid].pos);
+}
+
+bool role_act_ok(const State &s, int tac, int role, const Action &a, const std::vector<V2> *path) {
 	if (a.uid < 0 || a.uid >= PLAYERS || s.phase != PLAY)
 		return false;
 	const Player &p = s.players[a.uid];
@@ -485,16 +501,24 @@ bool role_act_ok(const State &s, int tac, int role, const Action &a) {
 				return a.t == A_PASS && manhattan(p.pos, a.dest) <= 2;
 			case RL_LONG:   // 롱볼 = 공중볼 거리(LONG_PASS_MIN) 이상 패스 (카테 막대 1 긴 패스)
 				return a.t == A_PASS && manhattan(p.pos, a.dest) >= LONG_PASS_MIN;
-			case RL_HOLD: {   // 버티기 = 둔 뒤에도 우리 공 (슛 빼고 — 뺏기지 않는 수)
-				if (a.t == A_SHOT || a.t == A_STANCE || a.t == A_PLACE)
+			case RL_HOLD: {   // 버티기 (12-12) = 둔 뒤에도 우리 공 + (공을 앞으로 1칸 이상 옮김 · 또는 경합을 이기고 지킴) — 슛·태세·제자리 = 실패
+				if (a.t == A_SHOT || a.t == A_STANCE || a.t == A_PLACE || a.dest == p.pos)
 					return false;
 				std::vector<Event> *ev = g_events;
 				const std::vector<V2> *gp = g_path;
-				g_events = nullptr, g_path = nullptr;
+				std::vector<Event> mine;
+				g_events = &mine, g_path = path;   // 화면이 그린 길(또는 apply 가 고를 길)로 — 실제로 두는 길과 같게 (12-12)
 				State u = s;
-				const bool ok = apply_action(u, a) && u.phase == PLAY && u.ball_owner >= 0 && u.players[u.ball_owner].team == p.team;
+				const bool kept = apply_action(u, a) && u.phase == PLAY && u.ball_owner >= 0 && u.players[u.ball_owner].team == p.team;
 				g_events = ev, g_path = gp;
-				return ok;
+				if (!kept)
+					return false;
+				if (depth(p.team, u.players[u.ball_owner].pos) - depth(p.team, p.pos) >= 1)
+					return true;
+				for (const Event &e : mine)
+					if (e.kind == 0 || e.kind == 7)   // 경합·몸 통과를 겪고도 우리 공 = 이기고 지킴
+						return true;
+				return false;
 			}
 		}
 		return false;
@@ -768,6 +792,16 @@ void set_role_pref(int uid, int group) {
 	if (uid >= 0 && uid < PLAYERS)
 		g_pref1[uid] = group >= RG_ATK && group <= RG_DEF ? group + 1 : 0;
 }
+int phase_of(const State &s, int team) {
+	const int d = s.turn_count - s.poss_tc;   // 화면 player_mode.phase_of 와 같은 셈 (공격 전환 3 · 수비 전환 4 — 엔진 차례 수)
+	if (s.poss_team == team)
+		return d < 3 ? PH_ATK_TR : PH_ATK;
+	return d < 4 ? PH_DEF_TR : PH_DEF;
+}
+void clear_prefs() {
+	for (int &v : g_pref1)
+		v = 0;
+}
 int role_pref(int uid) { return uid >= 0 && uid < PLAYERS ? g_pref1[uid] - 1 : RG_NONE; }
 
 const char *role_name(int r) {
@@ -778,23 +812,23 @@ const char *role_name(int r) {
 const char *role_desc(int r) {
 	static const char *D[RL_N] = { "",
 		"우리 골대 칸을 지킨다",
-		"맨 뒤에 남아 상대 가장 위험한 선수 곁을 지킨다",
+		"맨 뒤에 남아 공과 우리 골대 사이 줄을 지킨다",
 		"맨 뒤 남은 수비 — 공과 우리 골대 사이를 막는다",
 		"공과 우리 골대 사이 길을 막고 선다",
-		"공 임자에게 가장 먼저 달려든다",
-		"1차 압박 옆에서 공 임자가 빠질 길을 막는다",
+		"공 임자에게 가장 먼저 달려가 곁에 붙는다",
+		"1차 압박 옆에서 공 임자 곁에 붙어 빠질 길을 막는다",
 		"앞에 남아 공을 뺏으면 받는다",
 		"앞에 남아 뺏자마자 롱볼을 받는다",
 		"공 임자 곁 1~2칸에서 받을 곳이 된다",
 		"공 임자 곁 1~2칸에서 패스를 잇는다",
-		"상대 마지막 수비 뒤로 뛰어든다",
+		"상대 마지막 수비보다 한 줄 더 뒤로 뛰어든다",
 		"바깥 줄에서 폭을 넓힌다",
-		"공 임자에게 다가가 태클한다",
+		"공 임자 곁에 붙어 태클한다",
 		"슛을 찬다",
 		"앞으로 3칸 이상 패스하거나 드리블한다",
 		"2칸 안 동료에게 짧게 패스한다",
 		"멀리(공중볼) 패스한다",
-		"공을 뺏기지 않게 지킨다",
+		"공을 앞으로 옮기거나 경합을 이겨 공을 지킨다",
 		"공 쪽으로 모여 공과 우리 골대 사이를 좁힌다",
 		"공 임자와 상대 동료 사이 패스길에 선다",
 		"상대 선수 하나 곁에 붙는다" };

@@ -38,10 +38,7 @@ public:
 	void set_trial(int team_n);   // 시험판 (혼자하기 — 팀 필드 인원)
 	Dictionary get_state() const;
 	PackedInt32Array actions() const;             // [종류, uid, x, y, 0(스킬 칸)] × n
-	// 유저가 못 두는 수 (성 ① — 두면 우리 공 임자가 주머니 · 이미 주머니면 깨지 않는 수) = AI 뿌리와 같은 판정 (card_pocket.h · spec 2.4)
 	// only_uid >= 0 = 선수 모드 내 선수 (그 선수 수만 보고 · 그 수가 모두 성 ①이면 하나도 막지 않음) · −1 = 감독 모드 (차례 팀 모든 수)
-	PackedInt32Array pocket_actions(int only_uid = -1) const;   // [종류, uid, x, y, 0] × n
-	bool pocket_move(int t, int uid, int dx, int dy, int only_uid = -1) const;
 	bool apply(int t, int uid, int dx, int dy, int sk, const Array &path = Array());   // path = 유저가 그린 길 (Vector2i 배열, 비면 엔진이 고른다)
 	Array events() const { return last_events; }
 	Array preview(int t, int uid, int dx, int dy, int sk, const Array &path = Array()) const;
@@ -65,7 +62,8 @@ public:
 	// 임무 둘 (uid 순 [[첫째, 둘째], …] · 없으면 0 · 다른 팀 [0, 0]) — 같은 az::roles_of (내 선수 포함 한 계산 · 12-12) · roles() = 첫째만 (옛 꼴)
 	Array roles2(int team, int phase) const;
 	// uid 선수의 수 (t, x, y) 가 임무 role 에 맞나 — az::role_act_ok (그 팀 전술 · 공 임자 임무 = 수 종류 · 자리 임무 = 도착 칸 · 태세 = 제자리)
-	bool role_ok(int uid, int role, int t, int x, int y) const;
+	bool role_ok(int uid, int role, int t, int x, int y, const Array &path = Array()) const;   // path = apply 에 넘길 그린 길 (버티기 판정이 실제와 같게 · 12-12)
+	bool role_hold_ok(int uid, int role) const;   // 자리 임무를 지금 칸에서 해내나 (차례 끝 퀘스트 셈 · 12-12)
 	// 임무 표 [[짧은 이름, 쉬운 설명], …] (번호 = 임무 번호 · 0 = 없음 "") — 엔진 한 곳 (az::role_name·role_desc)
 	Array role_info() const;
 	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록(roles 가 자리 임무로) → [[uid, x, y, 묶음, 자리 이름 임무 번호] × PER_TEAM] (판 좌표 · 원정 거울)

@@ -765,31 +765,11 @@ Result search(const State &s0, const Net &net, const Params &p) {
 			g[i] += std::log(std::max(mixed, 1e-12)) - std::log(std::max(pr[i], 1e-12));
 		}
 	}
-	// AI 버릇 (규칙 아님 — 12-12 포위 규칙을 없애며 「그냥 AI만 스스로 그렇게 안 하면 됨」): 두고 나면 우리 공 임자가 주머니(성 ① — castle.cpp)인 수는 뿌리에서 뺀다.
-	// = 성이 되는 수 × · 이미 성이면(유저가 쌓음 — 선수 모드 동료) 깨는 수만. 모든 AI(감독 모드 상대·선수 모드 동료와 상대·자가학습)가 이 한 곳을 지난다
-	// · 둘 수 있는 선수(uid_mask)의 수가 다 빠지면 빼지 않는다 · 학습 정책(π')에서도 0
-	std::vector<char> box(k, 0);
-	if (s0.phase == PLAY) {
-		std::vector<Event> *ev = g_events;
-		const std::vector<V2> *gp = g_path;
-		g_events = nullptr, g_path = nullptr;
-		size_t nm = 0, nb = 0;
-		for (size_t i = 0; i < k; i++) {
-			if (!p.may(r0.acts[i].uid))
-				continue;
-			nm++;
-			State u = s0;
-			if (apply_action(u, r0.acts[i]) && u.ball_owner >= 0 && u.players[u.ball_owner].team == r0.mover && ball_pocketed(u))
-				box[i] = 1, nb++;
-		}
-		g_events = ev, g_path = gp;
-		if (nb == nm)
-			std::fill(box.begin(), box.end(), 0);
-	}
+	// 성 금지·골대 둘러싸기 금지는 규칙 (12-12 — card.cpp enumerate_actions 가 합법 수에서 뺌 · 옛 뿌리 거르기는 지움)
 	// 뿌리 후보: logit + g 상위 m개 → 순차 반감
 	std::vector<int> cand;
 	for (size_t i = 0; i < k; i++)
-		if (p.may(r0.acts[i].uid) && !box[size_t(i)])
+		if (p.may(r0.acts[i].uid))
 			cand.push_back(int(i));
 	if (cand.empty()) {
 		res.root_v = r0.v;
@@ -809,7 +789,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 			ord[i] = int(i);
 		std::sort(ord.begin(), ord.end(), [&](int a, int b) { return ts[a] > ts[b]; });
 		for (int j = 0, add = 0; j < int(k) && add < 4; j++)
-			if (p.may(r0.acts[ord[j]].uid) && !box[size_t(ord[j])] && std::find(cand.begin(), cand.end(), ord[j]) == cand.end()) {
+			if (p.may(r0.acts[ord[j]].uid) && std::find(cand.begin(), cand.end(), ord[j]) == cand.end()) {
 				cand.push_back(ord[j]);
 				add++;
 			}
@@ -870,14 +850,6 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	}
 	std::vector<double> pi;
 	tree.improved_policy(r, pi);
-	{   // 뿌리에서 뺀 수(성 ①)는 학습 정책에서도 0 — 망이 성 없는 판으로 배운다
-		double keep = 0.0;
-		for (size_t i = 0; i < k; i++)
-			keep += box[i] ? 0.0 : pi[i];
-		if (keep > 1e-12)
-			for (size_t i = 0; i < k; i++)
-				pi[i] = box[i] ? 0.0 : pi[i] / keep;
-	}
 	res.policy.assign(pi.begin(), pi.end());
 	{   // 정책 놀람 KL(π' ‖ softmax(logit)) — KataGo 표본 무게
 		std::vector<double> lp(r.logits.begin(), r.logits.end());

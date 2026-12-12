@@ -24,6 +24,7 @@ int role_group(int role);
 // 같은 팀 다른 선수(공 임자·키퍼 빼고) 가운데 선호 묶음 첫째 임무를 가진 가장 가까운 선수와 임무 둘을 함께 맞바꾼다 (그 국면에 없으면 그대로 · 공 임자 임무는 안 바꿈)
 void set_role_pref(int uid, int group);
 int role_pref(int uid);
+void clear_prefs();   // 선호 모두 지움 — new_match 가 부름 (화면이 경기마다 다시 넣는다 · 12-12)
 const char *role_desc(int role);   // 쉬운 말 한두 줄
 // ---------- 포메이션 (12-12 사용자 「선호 포지션과 임무, 팀 전술에 따라 포메이션과 위치가 다 정해져야」) ----------
 // 전술(−1 없음 · 0 게겐 · 1 티키 · 2 카테)마다 자리 PER_TEAM 개 (0 = 키퍼 · 1 = 수비 첫째 = 최후방 · 그 뒤 수비 → 미드 → 공격 순 — 기본 묶음)
@@ -57,11 +58,15 @@ enum Phase { PH_ATK, PH_DEF, PH_ATK_TR, PH_DEF_TR };
 // team 선수마다 지금 임무 (out[uid] 첫째 · out2[uid] 둘째 — 없으면 RL_NONE · 다른 팀 = RL_NONE) — tac = 그 팀 전술(−1 = 없음) · 막대 값(SL)을 그대로 읽는다.
 // 공 임자 포함 모든 선수(선수 모드 내 선수도 — 같은 계산에서 몫을 나눔)에 첫째 임무가 늘 있다 (경기 중 · 공 임자 있을 때)
 void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS], int out2[PLAYERS] = nullptr);
-// uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 키퍼 = 우리 골대 칸 · 압박 = 공 임자 곁이거나 더 다가감 · 뒤에 남음 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
-// · 앞에 남음 = 우리 진영 맨 앞 줄 이상 · 폭 = 바깥 두 줄 · 침투 = 상대 마지막 필드 수비와 같은 깊이 이상 · 축·연결 = 공 임자에서 1~2칸 (tac = 그 팀 전술 · −1 = 없음)
+// 그 팀 지금 국면 (State.poss_team · poss_tc — 화면 player_mode.phase_of 와 같은 셈 · 대본 role_term 이 씀)
+int phase_of(const State &s, int team);
+// uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 키퍼 = 우리 골대 칸 · 압박 = 공 임자 곁 1칸 안 (12-12 도착만) · 뒤에 남음 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
+// · 앞에 남음 = 우리 진영 맨 앞 줄 이상 · 폭 = 바깥 두 줄 · 침투 = 상대 마지막 필드 수비보다 한 줄 더 깊이 (상대 키퍼 늘 뺌 · 12-12) · 축·연결 = 공 임자에서 1~2칸 (tac = 그 팀 전술 · −1 = 없음)
 bool role_ok(const State &s, int tac, int role, int uid, V2 dest);
 // 수 a 가 임무 role 에 맞나 — 공 임자 임무(슛·전진·짧은 연결·롱볼·버티기)는 수 종류로 · 자리 임무는 도착 칸(이동) · 제자리(태세 — 압박 임무는 곁 태세 = 태클)
-bool role_act_ok(const State &s, int tac, int role, const Action &a);
+bool role_act_ok(const State &s, int tac, int role, const Action &a, const std::vector<V2> *path = nullptr);   // path = 실제로 둘 길 (버티기 판정 — nullptr = 엔진 기본 길)
+// 자리 임무를 지금 칸에서 해내고 있나 (12-12 — 퀘스트는 우리 차례가 끝날 때 이것으로 셈 · 가만히 지킨 것도 1) · 공 임자 임무 = false
+bool role_hold_ok(const State &s, int tac, int role, int uid);
 constexpr float ROLE_W = 1.0f;   // 대본 점수의 임무 맞춤 무게 — 맞으면 +ROLE_W · 깨면 −ROLE_W (허용 폭 TAC_EPS 안에서만 고르는 것은 그대로)
 void set_role_weight(float w);   // 대본의 임무 맞춤 무게 (측정 도구 — 기본 ROLE_W)
 float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)

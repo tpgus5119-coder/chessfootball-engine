@@ -81,6 +81,10 @@ struct State {
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)
+	// 임무 국면 셈 (12-12 — 화면 player_mode._note_poss 와 같은 기준): 마지막으로 공을 가진 팀 · 그 팀으로 바뀐 수 뒤 turn_count (−100 = 전환 아님 — 경기 시작·골 뒤 킥오프)
+	short poss_tc = -100;
+	signed char poss_team = -1;
+	unsigned char spare2 = 0;     // 채움 바이트 없음 (4 배수)
 
 	int ball_team() const;
 	int goalie(int team) const;   // 그 팀 골대 칸에 선 선수 uid (−1 = 빔 — 닿는 슛 = 골)
@@ -103,7 +107,8 @@ int move_stat(const Player &p);   // 무브 수치 (거리 전)
 // AI 버릇(card_az 탐색 뿌리 — 우리 공 임자를 주머니에 가두는 수를 안 둠)과 망 힌트만 쓴다. 저장 없이 그 순간 판에서
 bool surrounded(const State &s, const Player &p);   // 상하좌우 네 면이 모두 막힘 (판 밖·선수)
 bool caged(const State &s, const Player &p);   // 네 면 막힘 · 공 임자 주머니(상대가 곁에 올 빈칸길 없음 = 성 ① — tools/cz/castle.cpp)
-bool ball_pocketed(const State &s);            // 지금 공 임자가 주머니 = 성 ① (AI 가 스스로 만들지 않는 꼴)
+bool ball_pocketed(const State &s);            // 지금 공 임자가 주머니 = 성 ① (공 임자 팀이 스스로 만들 수 없음 — 규칙 12-12)
+int goal_ring(const State &s, int team);       // 그 팀 자기 골대 곁 4칸(위·아래·앞 둘) 가운데 그 팀 선수가 선 칸 수 — 4 = 둘러쌈 (금지 · 12-12)
 int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (caged = 4) — 망 힌트 (card_az.h CAGE_HINT)
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 + 직업 단계 (1·2)

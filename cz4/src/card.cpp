@@ -451,9 +451,22 @@ static V2 spot(V2 t) {
 }
 static bool spot_free(const State &s, V2 t) { return !player_at(s, spot(t)); }
 
-// 배치 = 자기 진영 어디든 (자기 골대 칸 포함)
+// 골대 둘러싸기 금지 (12-12 사용자 「골대 주변 4칸 중 3칸 이하」): 골대(끝줄 가운데 두 칸) 곁 칸 = 위 · 아래 · 앞 두 칸 = 4칸.
+// 그 팀 자기 골대 곁 4칸 가운데 그 팀 선수가 선 칸 수 (상대 선수·골대 칸은 안 셈)
+static bool ring_tile(int team, V2 t) {
+	const int x0 = team == HOME ? 0 : W - 1, xf = team == HOME ? 1 : W - 2;
+	return (t.x == x0 && (t.y == GOAL_Y0 - 1 || t.y == GOAL_Y0 + GOAL_N)) || (t.x == xf && t.y >= GOAL_Y0 && t.y < GOAL_Y0 + GOAL_N);
+}
+int goal_ring(const State &s, int team) {
+	int n = 0;
+	for (const Player &q : s.players)
+		n += q.team == team && q.placed() && in_bounds(q.pos) && ring_tile(team, q.pos);
+	return n;
+}
+
+// 배치 = 자기 진영 어디든 (자기 골대 칸 포함) · 골대 곁 4칸을 다 채우는 칸은 안 됨 (배치는 늘 다른 칸이 있다)
 static bool place_tile_ok(const State &s, int team, V2 t) {
-	return is_own_half(team, t) && spot_free(s, t) && (!is_goal(t) || is_goal_of(team, t));
+	return is_own_half(team, t) && spot_free(s, t) && (!is_goal(t) || is_goal_of(team, t)) && !(ring_tile(team, t) && goal_ring(s, team) >= 3);
 }
 
 static int zone_stat(const State &s, const Player &p) { return power(s, p, U_STANCE, 0); }
@@ -616,8 +629,62 @@ void end_turn(State &s) {
 	refresh_if_stuck(s);
 }
 
+// 성 금지 · 골대 둘러싸기 금지 (12-12 사용자 확정 — 두 모드·AI·유저·뺏기 덤 모두 같은 규칙):
+//   둔 팀(mover)이 그 수 뒤 ① 자기 공 임자가 주머니(성 ① — ball_pocketed) ② 자기 골대 곁 4칸을 다 채움 → 그 수는 둘 수 없다.
+//   이미 그런 판(상대 수·밀림으로 저절로)이면 깨는 수만 남는다 · 깨지 않는 수밖에 없으면 막지 않는다 (판이 멈추지 않게)
+static thread_local int g_trial = 0;   // 규칙 시험 두기 안 (거르기 안에서 또 거르지 않음)
+static bool breaks_rule(const State &after, int mover) {
+	if (after.phase != PLAY)
+		return false;
+	if (after.ball_owner >= 0 && after.players[after.ball_owner].team == mover && ball_pocketed(after))
+		return true;
+	return goal_ring(after, mover) >= 4;
+}
+static bool trial_breaks(const State &s, const Action &a) {
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = nullptr, g_path = nullptr;
+	g_trial++;
+	State u = s;
+	const bool bad = apply_action(u, a) && breaks_rule(u, s.turn_team);
+	g_trial--;
+	g_events = ev, g_path = gp;
+	return bad;
+}
+// 빠른 거름 (속도 — 자가학습): 그 수가 금지일 수 있나. false 면 시험 두기 없이 합법 (늘 넓게 — 애매하면 true).
+//   둘러싸기 = 이미 4칸이거나 3칸에서 곁 칸으로 감 · 성 = 그 수 뒤 우리 공 임자 자리를 그대로 놓고 주머니 판정 (경합은 공을 잃게만 함 · 타이탄 밀기는 늘 시험)
+static bool may_break(const State &s, const Action &a) {
+	if (s.phase != PLAY || a.uid < 0 || a.uid >= PLAYERS)
+		return false;
+	const int team = s.turn_team;
+	const Player &m = s.players[a.uid];
+	const int ring = goal_ring(s, team);
+	if (ring >= 4 || (ring == 3 && (a.t == A_MOVE || a.t == A_DRIBBLE) && ring_tile(team, a.dest)))
+		return true;
+	if (m.position == TITAN && a.t != A_STANCE)
+		return true;
+	const int ow = s.ball_owner;
+	const bool ours = ow >= 0 && s.players[ow].team == team;
+	switch (a.t) {
+		case A_MOVE:
+			if (ours)
+				return pocketed(s, s.players[ow], ow == a.uid ? a.dest : s.players[ow].pos, a.uid, a.dest);
+			return m.tai && pocketed(s, m, a.dest, a.uid, a.dest);   // 태세 다가가 태클로 뺏음
+		case A_DRIBBLE:
+			return pocketed(s, m, a.dest, a.uid, a.dest);
+		case A_PASS: {
+			const Player *r = player_at(s, a.dest);
+			return !r || (r->team == team && pocketed(s, *r, r->pos));
+		}
+		case A_STANCE:
+			return !ours && ow >= 0 && manhattan(m.pos, s.players[ow].pos) <= 2 && pocketed(s, m, m.pos);
+	}
+	return false;
+}
+static void enumerate_raw(const State &s, std::vector<Action> &out);
+
 // 뺏기 덤: 그 선수가 지금 공짜 한 번 둘 수 있나 · 덤이 살아 있나(우리 차례 · 그 선수가 행동할 수 있음 — 포인트 0 이어도 차례를 안 끝냄)
-static int g_free = -1;   // 지금 두는 수가 덤인 선수 (apply_action 안에서만 — pay_point 가 포인트를 안 뺌 · 그 수의 can_act 도 덤으로 봄)
+static thread_local int g_free = -1;   // 지금 두는 수가 덤인 선수 (apply_action 안에서만 — pay_point 가 포인트를 안 뺌 · 그 수의 can_act 도 덤으로 봄)
 static bool has_bonus(const State &s, const Player &p) { return s.bonus1 == p.uid + 1 || g_free == p.uid; }
 static bool bonus_live(const State &s) {
 	return s.bonus1 > 0 && s.players[s.bonus1 - 1].team == s.turn_team && !cant_act(s.players[s.bonus1 - 1]);
@@ -638,7 +705,7 @@ static bool any_action(const State &s) {
 		}
 	}
 	std::vector<Action> v;
-	enumerate_actions(s, v);
+	enumerate_raw(s, v);   // 비어 있나만 — 두 금지 규칙은 다 막히면 막지 않으니 같은 답
 	return !v.empty();
 }
 
@@ -1511,7 +1578,39 @@ static bool apply_one(State &s, const Action &a) {
 	return false;   // 차례 끝 수는 없다 — 둘 수가 없을 때만 저절로 끝
 }
 
+static bool apply_core(State &s, const Action &a);
 bool apply_action(State &s, const Action &a) {
+	if (g_trial || s.phase != PLAY)
+		return apply_core(s, a);
+	const int mover = s.turn_team, g0 = s.goals[0] + s.goals[1];
+	State u;
+	if (!may_break(s, a)) {   // 금지일 수 없는 수 = 바로 둠 (복사 없음)
+		if (!apply_core(s, a))
+			return false;
+	} else {
+		u = s;
+		if (!apply_core(u, a))
+			return false;
+		if (breaks_rule(u, mover)) {   // 금지 수 — 깨지 않는 다른 수가 있으면 안 됨 (없으면 막지 않음)
+			std::vector<Action> v;
+			enumerate_raw(s, v);
+			for (const Action &b : v)
+				if (!may_break(s, b) || !trial_breaks(s, b))
+					return false;
+		}
+		s = u;
+	}
+	const int bt = s.ball_team();   // 임무 국면 셈 (화면 _note_poss 와 같음): 골 = 전환 아님 · 공 팀이 바뀐 수 뒤 turn_count
+	if (s.goals[0] + s.goals[1] != g0)
+		s.poss_team = (signed char)bt, s.poss_tc = -100;
+	else if (bt >= 0 && bt != s.poss_team) {
+		s.poss_tc = short(s.poss_team >= 0 ? s.turn_count : -100);
+		s.poss_team = (signed char)bt;
+	}
+	return true;
+}
+
+static bool apply_core(State &s, const Action &a) {
 	const bool u = a.uid >= 0 && a.uid < PLAYERS;
 	const int team = s.turn_team;
 	g_met = 0;
@@ -1709,6 +1808,19 @@ bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p)
 // ---------- 열거 ----------
 
 void enumerate_actions(const State &s, std::vector<Action> &out) {
+	enumerate_raw(s, out);
+	if (s.phase != PLAY || g_trial || out.empty())
+		return;
+	std::vector<Action> keep;
+	keep.reserve(out.size());
+	for (const Action &a : out)
+		if (!may_break(s, a) || !trial_breaks(s, a))
+			keep.push_back(a);
+	if (!keep.empty())
+		out.swap(keep);
+}
+
+static void enumerate_raw(const State &s, std::vector<Action> &out) {
 	out.clear();
 	if (s.phase == PLACEMENT) {
 		const int team = placement_team(s);
