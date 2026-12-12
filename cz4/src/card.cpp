@@ -305,19 +305,23 @@ static void get_hold(State &s, int uid, int val) {
 	s.hold = std::max(0, val) + tower_hold(s.players[uid]);
 }
 
-// 상대 공을 가져온다 (태클·존·몸 통과로 뺏음 · 골대 칸 선수가 슛을 막아 쥠 — 모든 길이 여기) — 버티는 힘 = 그 선수 무브 수치 (12-11)
-// steal = 경합으로 뺏음 (대표 행동 기록) · 키퍼가 막아 쥔 공은 기록 없음
-static void take_ball(State &s, int uid, bool steal = true) {
+// 상대 공을 가져온다 (태클·존·몸 통과로 뺏음 · 골대 칸 선수가 슛을 막아 쥠 — 모든 길이 여기)
+// steal = 경합으로 뺏음 (12-12 뺏기 덤): 버티는 힘 = 그 경합에서 남은 힘(margin — 패스·드리블과 같은 꼴) · 내 차례면 뺏은 선수만 곧바로 공짜 한 번(bonus1) ·
+//   상대 차례면 그 차례가 끝나고(after_action — 공 잃은 팀 차례 끝) 우리 차례 시작에 뺏은 선수가 공짜 한 번(bonus_next1 → turn_start) · 대표 행동 기록
+// 키퍼가 슛을 막아 쥔 공(steal = false)은 뺏기가 아님 — 덤 없음 · 버티는 힘 = 그 선수 무브 수치 (그대로)
+static void take_ball(State &s, int uid, bool steal = true, int margin = 0) {
 	set_owner(s, uid);
-	if (steal) {
-		rep_add(s, uid, HUNTER);
-		const int team = s.players[uid].team;   // 공 뺏음 = 포인트 +1 (12-11): 내 차례면 지금 · 상대 차례면 내 다음 차례
-		if (s.turn_team == team)
-			s.pts += 1;
-		else
-			s.steal_pt[team] = 1;
+	if (!steal) {
+		get_hold(s, uid, move_stat(s.players[uid]));
+		return;
 	}
-	get_hold(s, uid, move_stat(s.players[uid]));
+	rep_add(s, uid, HUNTER);
+	const int team = s.players[uid].team;
+	if (s.turn_team == team)
+		s.bonus1 = (unsigned char)(uid + 1);
+	else
+		s.bonus_next1[team] = (unsigned char)(uid + 1);
+	get_hold(s, uid, margin);
 }
 
 bool kickoff_turn(const State &s) {
@@ -479,8 +483,9 @@ static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인�
 			p.fat = std::max(0, p.fat - REST_TURN - (boost_lv(s, p) >= 2 ? 1 : 0));   // 2단계 부스터 곁 = 회복 +1 더
 	}
 	wall_stand(s, team);
-	s.pts = POINTS_PER_TURN + s.steal_pt[team];   // 상대 차례에 공을 뺏었으면 +1
-	s.steal_pt[team] = 0;
+	s.pts = POINTS_PER_TURN;
+	s.bonus1 = s.bonus_next1[team];   // 상대 차례에 뺏은 선수 = 우리 차례 첫 공짜 한 번 (포인트 3 그대로) · 지난 차례 덤은 여기서 사라짐
+	s.bonus_next1[team] = 0;
 	s.tturn[team] += 1;
 }
 
@@ -531,7 +536,7 @@ static void restart_half(State &s, int scorer) {
 	s.keeper = -1;
 	s.gdmg[0] = s.gdmg[1] = 0;   // 킥오프 = 골대 칸 선수 디펜스로 다시
 	s.hold = 0;
-	s.steal_pt[0] = s.steal_pt[1] = 0;   // 골 뒤 킥오프 = 뺏은 포인트도 비움
+	s.bonus1 = s.bonus_next1[0] = s.bonus_next1[1] = 0;   // 골 뒤 킥오프 = 뺏기 덤도 비움
 	s.touch_team = -1;
 	s.touch_mask = 0;
 	s.first_team = scorer;   // first_team = 공 없는 쪽 (kickoff_turn 은 그 상대 차례)
@@ -611,6 +616,12 @@ void end_turn(State &s) {
 	refresh_if_stuck(s);
 }
 
+// 뺏기 덤: 그 선수가 지금 공짜 한 번 둘 수 있나 · 덤이 살아 있나(우리 차례 · 그 선수가 행동할 수 있음 — 포인트 0 이어도 차례를 안 끝냄)
+static int g_free = -1;   // 지금 두는 수가 덤인 선수 (apply_action 안에서만 — pay_point 가 포인트를 안 뺌 · 그 수의 can_act 도 덤으로 봄)
+static bool has_bonus(const State &s, const Player &p) { return s.bonus1 == p.uid + 1 || g_free == p.uid; }
+static bool bonus_live(const State &s) {
+	return s.bonus1 > 0 && s.players[s.bonus1 - 1].team == s.turn_team && !cant_act(s.players[s.bonus1 - 1]);
+}
 // 행동 포인트 = 그 차례 그 선수의 첫 행동 1 · 두 번째(이후) SECOND_COST (엔진 0 · 셈은 차례마다 새로 — turn_start 가 acted 를 지움)
 static int act_cost(const Player &p) { return p.position == ENGINE ? 0 : p.acted ? SECOND_COST : 1; }
 
@@ -618,7 +629,7 @@ static int act_cost(const Player &p) { return p.position == ENGINE ? 0 : p.acted
 static bool any_action(const State &s) {
 	const bool ko = kickoff_turn(s);
 	for (const Player &p : s.players) {
-		if (p.team != s.turn_team || !p.placed() || ko || cant_act(p) || s.pts < act_cost(p))
+		if (p.team != s.turn_team || !p.placed() || ko || cant_act(p) || (s.pts < act_cost(p) && !has_bonus(s, p)))
 			continue;
 		for (const V2 &d : DIRS) {
 			const V2 t = p.pos + d;
@@ -633,7 +644,7 @@ static bool any_action(const State &s) {
 
 // 둘 수가 없으면 그 차례는 저절로 끝 (차례 끝 수는 없다)
 static void refresh_if_stuck(State &s) {
-	if (s.phase != PLAY || s.pts < 1 || any_action(s))
+	if (s.phase != PLAY || (s.pts < 1 && !bonus_live(s)) || any_action(s))
 		return;
 	end_turn(s);
 }
@@ -653,7 +664,7 @@ static void after_action(State &s, int actor) {
 		end_turn(s);
 		return;
 	}
-	if (s.phase == PLAY && s.pts <= 0)
+	if (s.phase == PLAY && s.pts <= 0 && !bonus_live(s))   // 포인트 0 이어도 뺏기 덤이 살아 있으면 그 한 번을 둘 수 있다
 		end_turn(s);
 	else
 		refresh_if_stuck(s);
@@ -1151,7 +1162,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 				continue;
 			const int dv = s.players[du].stance;
 			if (!zone_contest(s, s.players[uid], val, du, t, dv)) {
-				take_ball(s, du);   // 수비수가 제 칸에서 공을 갖는다
+				take_ball(s, du, true, dv - val);   // 수비수가 제 칸에서 공을 갖는다 (남은 힘 = 존 수치 − 공 힘)
 				return t;
 			}
 			val -= dv;
@@ -1164,7 +1175,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 			emit({ 7, uid, qu, t, val, ph, win ? 1 : 0, {} });
 			if (!win) {
 				if (zone) {
-					take_ball(s, qu);
+					take_ball(s, qu, true, ph - val);   // 남은 힘 = 디펜스 − 공 힘
 				}
 				return t;
 			}
@@ -1183,7 +1194,7 @@ static void tackle_do(State &s, int tuid, int tv) {
 	const bool win = !ball_wins(hv, tv) || spent_out(h);
 	emit({ 0, tuid, h.uid, h.pos, tv, hv, win ? 1 : 0, {} });
 	if (win) {
-		take_ball(s, tuid);
+		take_ball(s, tuid, true, tv - hv);   // 남은 힘 = 태클 힘 − 버티는 힘
 	} else {
 		s.hold = std::max(0, s.hold - tv);
 		release(s.players[tuid]);
@@ -1209,7 +1220,7 @@ static bool keeper_locked(const State &s, const Player &p) { return s.keeper == 
 
 // 한 선수가 여러 번 행동해도 된다 · 체력이 모자라면 행동 불가
 static bool can_act(const State &s, const Player &p) {
-	return s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= std::max(1, act_cost(p)) && !cant_act(p) && !(keeper_locked(s, p) && p.uid != s.ball_owner);
+	return s.phase == PLAY && p.placed() && p.team == s.turn_team && (s.pts >= std::max(1, act_cost(p)) || has_bonus(s, p)) && !cant_act(p) && !(keeper_locked(s, p) && p.uid != s.ball_owner);
 }
 
 static bool may_carry(const State &s, const Player &p) {   // 공 임자 · 킥오프 차례면 킥오프 팀 누구나 (골대 안 선수도)
@@ -1226,7 +1237,7 @@ static void pay_point(State &s, int uid, bool keep = false) {
 	if (p.position == ENGINE)
 		tire(s, uid, ENGINE_COST);
 	else
-		s.pts -= act_cost(p), tire(s, uid);
+		s.pts -= g_free == uid ? 0 : act_cost(p), tire(s, uid);   // 뺏기 덤 = 포인트 0 (체력은 그대로)
 	if (!keep)
 		release(p);
 }
@@ -1480,7 +1491,7 @@ static void zone_ball(State &s) {
 		const int dv = s.players[du].stance;
 		const int av = spent_out(h) ? 0 : s.hold;
 		if (!zone_contest(s, h, av, du, h.pos, dv) || spent_out(h)) {
-			take_ball(s, du);
+			take_ball(s, du, true, dv - av);   // 남은 힘 = 존 수치 − 버티는 힘
 			continue;   // 뺏은 선수가 다시 상대 존 칸이면 또 겨룸
 		}
 		s.hold -= dv;
@@ -1508,7 +1519,15 @@ bool apply_action(State &s, const Action &a) {
 	const bool off = u && a.t == A_STANCE && a.dest == s.players[a.uid].pos && can_unstance(s, s.players[a.uid]);   // 태세 끄기 = 무료 · 행동으로 안 셈 (두 번째 행동 값)
 	const int pf = s.pass_from, ow = s.ball_owner;   // 주고받기 셈: 준 선수·받은 선수가 이 수에서 칸을 옮기면 끝 (이동·드리블·밀림 모두)
 	const V2 pa = pf >= 0 ? s.players[pf].pos : V2{}, pb = ow >= 0 ? s.players[ow].pos : V2{};
+	const unsigned char bonus0 = s.bonus1;
+	if (a.t != A_PLACE && !off && s.phase == PLAY) {   // 뺏기 덤: 뺏은 선수가 곧바로 두면 공짜 (이 수 안에서 또 뺏으면 새 덤) · 다른 수를 두면 사라짐
+		g_free = u && s.bonus1 == a.uid + 1 ? a.uid : -1;
+		s.bonus1 = 0;
+	}
 	const bool ok = apply_one(s, a);
+	g_free = -1;
+	if (!ok && s.bonus1 == 0)
+		s.bonus1 = bonus0;   // 못 둔 수 = 판 그대로
 	g_multi = -1;
 	if (!ok)
 		return false;
@@ -1708,7 +1727,7 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 		}
 		return;
 	}
-	if (s.phase != PLAY || s.pts < 1)
+	if (s.phase != PLAY || (s.pts < 1 && !bonus_live(s)))
 		return;
 	const int team = s.turn_team;
 	for (const Player &q : s.players) {

@@ -12,15 +12,56 @@ namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
 constexpr int SL_N = 10;    // 막대 수 (번호 1~10 = 칸 0~9)
-// 임무(역할) 번호 — 이름은 core/career.gd ROLE_NAMES 같은 순서 · 대본 점수가 임무 맞춤(role_ok)을 더한다 (12-12)
-enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_LIBERO, RL_BLOCK, RL_PRESS1, RL_CAGE, RL_FRONT, RL_COUNTER, RL_PIVOT, RL_LINK, RL_RUN, RL_WIDE, RL_PRESS, RL_N };
+// 임무(역할) 번호 — 이름·설명 = role_name·role_desc (이 표 한 곳 · 화면은 CardNative.role_info) · 대본 점수가 임무 맞춤(role_act_ok)을 더한다 (12-12)
+// 14~ = 12-12 「감독이 모든 선수에게 임무 · 내 선수 포함 · 한 상황에 둘까지」: 공 임자 5 (슛·전진·짧은 연결·롱볼·버티기) · 빈칸 채움 3 (좁히기·패스길 막기·대인 마크)
+enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_LIBERO, RL_BLOCK, RL_PRESS1, RL_CAGE, RL_FRONT, RL_COUNTER, RL_PIVOT, RL_LINK, RL_RUN, RL_WIDE, RL_PRESS,
+	RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_LONG, RL_HOLD, RL_SHIFT, RL_LANE, RL_MARK, RL_N };
+const char *role_name(int role);   // 짧은 이름 (RL_NONE = "")
+// 임무 묶음 (선호 포지션 — 12-12 사용자 「선호 포지션 그대로 넣어」): 0 공격 · 1 미드 · 2 수비 · −1 = 묶음 없음(없음·키퍼) — 표·이유 = card_tactic.cpp role_group
+enum RoleGroup { RG_NONE = -1, RG_ATK = 0, RG_MID = 1, RG_DEF = 2 };
+int role_group(int role);
+// 선수 모드 내 선수 선호 묶음 (uid 마다 · 기본 −1 = 없음 — 자가학습·감독 모드는 안 씀): roles_of 가 임무를 나눈 뒤 그 선수 첫째 임무가 선호 묶음이 아니면
+// 같은 팀 다른 선수(공 임자·키퍼 빼고) 가운데 선호 묶음 첫째 임무를 가진 가장 가까운 선수와 임무 둘을 함께 맞바꾼다 (그 국면에 없으면 그대로 · 공 임자 임무는 안 바꿈)
+void set_role_pref(int uid, int group);
+int role_pref(int uid);
+const char *role_desc(int role);   // 쉬운 말 한두 줄
+// ---------- 포메이션 (12-12 사용자 「선호 포지션과 임무, 팀 전술에 따라 포메이션과 위치가 다 정해져야」) ----------
+// 전술(−1 없음 · 0 게겐 · 1 티키 · 2 카테)마다 자리 PER_TEAM 개 (0 = 키퍼 · 1 = 수비 첫째 = 최후방 · 그 뒤 수비 → 미드 → 공격 순 — 기본 묶음)
+// 좌표 = 막대(8 라인 · 3 폭 · 9 간격)에서 식으로 (홈 = 공격 +x · 원정은 x 거울) · 기본 묶음 인원 = 막대 4(뒤에 남는 수) − 1 을 1~2 로 · 공격 1 · 나머지 미드
+// 국면마다 몫이 바뀐다 (사용자 12-12 「국면에 따라 미드필더가 공격수가 될 수도」 — 사람은 그대로 · 자리 몫만): 자리 × 국면 4 → 첫째 임무(묶음 = role_group)
+// 표·근거 = card_tactic.cpp SLOT_ROLES (docs/전술설계_1212.md 가 옮겨 적음)
+struct Slot {
+	int name_role = RL_NONE;   // 자리 이름 = 이 임무 이름 (role_name)
+	int group = RG_NONE;       // 기본 묶음 (선호가 고르는 자리) 0 공격 · 1 미드 · 2 수비 · 키퍼 = −1
+	int r[4] = {};             // 국면(Phase 순 — 공격 · 수비 · 공격 전환 · 수비 전환) 첫째 임무 · 그 국면 몫 = role_group(r[국면])
+	V2 t{};                    // 시작·골 뒤 재시작 칸 (홈 좌표)
+};
+void formation_of(int tac, Slot out[PER_TEAM]);
+// 자리 배정 (두 모드 같은 규칙): 팀 선수(uid 순 i = 0..PER_TEAM−1)마다 자리 번호 slot_of[i]. 내 선수 선호 묶음(set_role_pref)이 있으면 그 묶음 첫 자리가 먼저 ·
+// 나머지는 자리 맞음(job_fit × 100) + 계열 묶음 = 자리 묶음(+50) + 스탯 점수 합이 가장 큰 배정 (5! 다 보고 · 같으면 앞 순열 = 결정론)
+void assign_slots(const State &s, int team, int tac, int slot_of[PER_TEAM]);
+int job_fit(int tac, int slot, int position);   // 0 안 맞음 · 1 보통 · 2 잘 맞음 (측정 표 — card_tactic.cpp JOB_FIT)
+int family_group(int position);   // 직업 계열 → 묶음: 킥 = 공격 · 디펜스 = 수비 · 무브·체력·신입생 = 미드 (배정 점수 +50 · 화면 선호 첫 값과 같은 규칙)
+// 자리 근처 조정 (12-12 「자리 근처 1칸은 판 보고 조정」): base = 팀 선수 i 의 자리 칸(홈 좌표) · 키퍼(골대 칸)는 그대로 · 필드 선수마다 자리에서 radius 칸 안(자기 진영 · 골대 아님 · 안 겹침)을
+// 망 킥오프 가치(동전 두 경우 평균 — card_az search_form 과 같은 값)가 오르면 옮긴다 (sweeps 바퀴 · 결정론). radius 0 = base 그대로
+Form tune_form(const State &tmpl, int team, const Form &base, const Form &opp, const Net &net, int radius, int sweeps = 2);
+// 포메이션 배치 (게임 · 두 모드 — 12-12 「강함 + 특징」): 망이 찾은 최선 배치(card_az search_form · 후보 = 자리 대형 + 커리어 셋 + 무작위 sampled)의 값 − eps 안에서
+// 자리 칸(slot_tiles · 선수 i 칸)과 거리 합이 가장 작은 배치 — 경기 중 전술 대본과 같은 원리(허용 폭 안에서 전술다운 쪽). 자리 대형 그대로가 그 안이면 그대로
+Form shape_form(const State &tmpl, int team, const Form &slot_tiles, const Form &opp, const Net &net, float eps, int sampled, unsigned long long seed, float *v_out = nullptr);
+// 선수 자리 (uid → 자리 번호 · −1 = 없음 — 자가학습·측정 기본은 없음). 팀 필드 선수가 모두 자리를 가지면 roles_of 가 자리 임무로 나눈다
+void set_slot(int uid, int slot);
+int slot_of(int uid);
+void clear_slots();
 // 국면 — 공격 · 수비 · 공격 전환(공 뺏은 뒤 3차례) · 수비 전환(뺏긴 뒤 4차례). 전환 셈은 화면(card_match)이 차례로 잰다
 enum Phase { PH_ATK, PH_DEF, PH_ATK_TR, PH_DEF_TR };
-// team 선수마다 지금 임무 (out[uid] · 다른 팀 = RL_NONE) — tac = 그 팀 전술(−1 = 없음) · 막대 값(SL)을 그대로 읽는다
-void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS]);
+// team 선수마다 지금 임무 (out[uid] 첫째 · out2[uid] 둘째 — 없으면 RL_NONE · 다른 팀 = RL_NONE) — tac = 그 팀 전술(−1 = 없음) · 막대 값(SL)을 그대로 읽는다.
+// 공 임자 포함 모든 선수(선수 모드 내 선수도 — 같은 계산에서 몫을 나눔)에 첫째 임무가 늘 있다 (경기 중 · 공 임자 있을 때)
+void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS], int out2[PLAYERS] = nullptr);
 // uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 키퍼 = 우리 골대 칸 · 압박 = 공 임자 곁이거나 더 다가감 · 뒤에 남음 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
 // · 앞에 남음 = 우리 진영 맨 앞 줄 이상 · 폭 = 바깥 두 줄 · 침투 = 상대 마지막 필드 수비와 같은 깊이 이상 · 축·연결 = 공 임자에서 1~2칸 (tac = 그 팀 전술 · −1 = 없음)
 bool role_ok(const State &s, int tac, int role, int uid, V2 dest);
+// 수 a 가 임무 role 에 맞나 — 공 임자 임무(슛·전진·짧은 연결·롱볼·버티기)는 수 종류로 · 자리 임무는 도착 칸(이동) · 제자리(태세 — 압박 임무는 곁 태세 = 태클)
+bool role_act_ok(const State &s, int tac, int role, const Action &a);
 constexpr float ROLE_W = 1.0f;   // 대본 점수의 임무 맞춤 무게 — 맞으면 +ROLE_W · 깨면 −ROLE_W (허용 폭 TAC_EPS 안에서만 고르는 것은 그대로)
 void set_role_weight(float w);   // 대본의 임무 맞춤 무게 (측정 도구 — 기본 ROLE_W)
 float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)

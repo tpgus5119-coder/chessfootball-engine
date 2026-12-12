@@ -1,10 +1,10 @@
-// 위아래(y) 뒤집기 — 기보 증강(gen3.cpp)과 대칭 시험(test.cpp)이 같이 쓴다. 판 밖 표시(UNPLACED·UNSET)는 그대로
+// 위아래(y) 뒤집기 — 대칭 시험(test.cpp)이 망 입력 거울 표와 대조한다. 판 밖 표시(UNPLACED·UNSET)는 그대로
 #pragma once
 #include "../src/card.h"
 
 namespace flipy {
 inline cf::V2 v(cf::V2 p) {
-	if (p.x >= 0 && p.y >= 0 && p.x < cf::W && p.y < cf::H && !cf::is_goal(p))   // 골대 칸 = 두 칸을 한 칸처럼 (골대 안 키퍼는 대표 칸 그대로)
+	if (p.x >= 0 && p.y >= 0 && p.x < cf::W && p.y < cf::H && !cf::is_goal(p))   // 골대 칸 = 두 칸을 한 칸처럼 (골대 안 선수는 대표 칸 그대로)
 		p.y = cf::H - 1 - p.y;
 	return p;
 }
@@ -13,9 +13,5 @@ inline void state(cf::card::State &s) {
 		s.half_pos[i] = v(s.half_pos[i]);
 		s.players[i].pos = v(s.players[i].pos);
 	}
-}
-inline cf::card::Action act(cf::card::Action a) {
-	a.dest = v(a.dest);
-	return a;
 }
 } // namespace flipy

@@ -8,13 +8,14 @@
 #include <type_traits>
 
 #include "card_hash.h"
+#include "card_pocket.h"
 #include "card_tactic.h"
 
 using namespace godot;
 namespace ck = cf::card;
 
 static ck::az::Net g_card_net;   // 프로세스에 망 하나
-// 화면과 주고받는 수: [종류, uid, x, y, 다섯째] 5칸 — 다섯째 = 옛 스킬 칸(늘 0 · 0 아닌 수는 거절)
+// 화면과 주고받는 수: [종류, uid, x, y, 다섯째] 5칸 — 다섯째 = 스킬 칸(늘 0 · 0 아닌 수는 거절)
 static void put_action(PackedInt32Array &out, const ck::Action &a) {
 	out.push_back(a.t);
 	out.push_back(a.uid);
@@ -29,10 +30,12 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_trial", "team_n"), &CardNative::set_trial);
 	ClassDB::bind_method(D_METHOD("set_stamina", "team", "stam"), &CardNative::set_stamina);
 	ClassDB::bind_method(D_METHOD("choose_lineup", "team", "positions", "bonus", "stam", "opp_form", "forms", "sampled", "seed"), &CardNative::choose_lineup);
-	ClassDB::bind_static_method("CardNative", D_METHOD("stat_info", "position", "bonus"), &CardNative::stat_info);
+	ClassDB::bind_static_method(get_class_static(), D_METHOD("stat_info", "position", "bonus"), &CardNative::stat_info);
 	ClassDB::bind_method(D_METHOD("dev_stam", "uid", "stam"), &CardNative::dev_stam);
 	ClassDB::bind_method(D_METHOD("get_state"), &CardNative::get_state);
 	ClassDB::bind_method(D_METHOD("actions"), &CardNative::actions);
+	ClassDB::bind_method(D_METHOD("pocket_actions", "only_uid"), &CardNative::pocket_actions, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("pocket_move", "t", "uid", "dx", "dy", "only_uid"), &CardNative::pocket_move, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("apply", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::apply, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("events"), &CardNative::events);
 	ClassDB::bind_method(D_METHOD("preview", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::preview, DEFVAL(Array()));
@@ -47,14 +50,24 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("act_power", "uid", "use", "dist", "sk"), &CardNative::act_power, DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("ai_load", "bytes"), &CardNative::ai_load);
 	ClassDB::bind_method(D_METHOD("ai_ready"), &CardNative::ai_ready);
-	ClassDB::bind_method(D_METHOD("ai_pick", "sims", "seed", "exclude_uid"), &CardNative::ai_pick, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("ai_pick", "sims", "seed", "exclude_uid", "only_uid"), &CardNative::ai_pick, DEFVAL(-1), DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("ai_feed", "rank"), &CardNative::ai_feed);
 	ClassDB::bind_method(D_METHOD("ai_tactic", "team", "tac"), &CardNative::ai_tactic);
 	ClassDB::bind_method(D_METHOD("tac_slider", "tac", "i"), &CardNative::tac_slider);
-	ClassDB::bind_method(D_METHOD("set_tac_slider", "tac", "i", "v"), &CardNative::set_tac_slider);
+	ClassDB::bind_method(D_METHOD("roles", "team", "phase"), &CardNative::roles);
+	ClassDB::bind_method(D_METHOD("roles2", "team", "phase"), &CardNative::roles2);
+	ClassDB::bind_method(D_METHOD("role_ok", "uid", "role", "t", "x", "y"), &CardNative::role_ok);
+	ClassDB::bind_method(D_METHOD("role_info"), &CardNative::role_info);
+	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
+	ClassDB::bind_method(D_METHOD("slot_info", "tac"), &CardNative::slot_info);
+	ClassDB::bind_method(D_METHOD("set_pref", "uid", "group"), &CardNative::set_pref);
+	ClassDB::bind_method(D_METHOD("get_pref", "uid"), &CardNative::get_pref);
+	ClassDB::bind_method(D_METHOD("role_group", "role"), &CardNative::role_group);
 	ClassDB::bind_method(D_METHOD("state_hash"), &CardNative::state_hash);
 	ClassDB::bind_method(D_METHOD("save_state"), &CardNative::save_state);
 	ClassDB::bind_method(D_METHOD("load_state", "bytes"), &CardNative::load_state);
 }
+
 
 void CardNative::note() {
 	if (state.phase != cf::PLAY)
@@ -67,12 +80,14 @@ void CardNative::note() {
 
 void CardNative::new_match(int first) {
 	ck::new_match(state, first);
+	tac_of[0] = tac_of[1] = -1;
+	ck::az::clear_slots();   // 포메이션 자리 = 경기마다 (formation · choose_lineup 이 다시 정함)
 	state.golden = 1;   // 게임은 무승부 없음 — 골든골 (자가학습은 ck 를 바로 써서 0)
 	last_events.clear();
 	seen.clear();
 	goal_mark = 0, goal_sum = 0;
+	fed_from = fed_to = -1;
 }
-
 
 // 시험판 (혼자하기): 팀 필드 인원 — new_match 바로 뒤
 void CardNative::set_trial(int team_n) { ck::set_trial(state, team_n); }
@@ -80,8 +95,9 @@ void CardNative::set_trial(int team_n) { ck::set_trial(state, team_n); }
 void CardNative::set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus) {
 	if (team < 0 || team > 1 || positions.size() < 1)
 		return;
-	int pos[cf::PER_TEAM], b[cf::PER_TEAM][ck::GROW_K] = {};
-	const int w = ck::GROW_K;   // 한 선수 칸 수 — 4 (킥·무브·디펜스·체력 — 12-05 ⑬) · 모자라면 0
+	int pos[cf::PER_TEAM], b[cf::PER_TEAM][ck::GROW_W] = {};
+	const int n = std::max<int>(1, int(positions.size()));
+	const int w = bonus.size() >= n * ck::GROW_W ? ck::GROW_W : ck::GROW_K;   // 한 선수 칸 수 — 5 (킥·무브·디펜스·체력·직업 단계) 또는 4 (단계 없음 = 직업이면 1단계) · 모자라면 0
 	for (int i = 0; i < cf::PER_TEAM; i++) {
 		pos[i] = i < positions.size() ? int(positions[i]) : int(cf::PROSPECT);   // 모자라면 신입생
 		for (int k = 0; k < w; k++)
@@ -111,19 +127,71 @@ Dictionary CardNative::choose_lineup(int team, PackedInt32Array positions, Packe
 	const int n = std::min<int>(int(positions.size()), cf::PER_TEAM + 1);
 	if (!g_card_net.loaded() || team < 0 || team > 1 || n < cf::PER_TEAM || state.phase != cf::PLACEMENT)
 		return out;
-	int pos[cf::PER_TEAM + 1], b[cf::PER_TEAM + 1][ck::GROW_K] = {}, st[cf::PER_TEAM + 1];
+	int pos[cf::PER_TEAM + 1], b[cf::PER_TEAM + 1][ck::GROW_W] = {}, st[cf::PER_TEAM + 1];
+	const int w = bonus.size() >= int(positions.size()) * ck::GROW_W ? ck::GROW_W : ck::GROW_K;   // set_lineup 과 같다 (5칸 = 직업 단계까지)
 	for (int i = 0; i < n; i++) {
 		pos[i] = int(positions[i]);
-		for (int k = 0; k < ck::GROW_K; k++)
-			b[i][k] = i * ck::GROW_K + k < bonus.size() ? int(bonus[i * ck::GROW_K + k]) : 0;
+		for (int k = 0; k < w; k++)
+			b[i][k] = i * w + k < bonus.size() ? int(bonus[i * w + k]) : 0;
 		st[i] = i < stam.size() ? int(stam[i]) : 99;
 	}
 	std::vector<ck::az::Form> fs;
 	for (int at = 0; at + 2 * cf::PER_TEAM <= forms.size(); at += 2 * cf::PER_TEAM)
 		fs.push_back(form_of(forms, at));
-	const ck::az::LineupPick pk = ck::az::choose_lineup(state, team, n, pos, b, st, form_of(opp_form, 0), fs, std::max(0, sampled), (unsigned long long)(seed) * 2654435761ull + 1, g_card_net, style_team == team && style.tac >= 0 ? &style : nullptr);   // 전술 팀 = 그 전술 시작 대형 (ai_tactic 을 먼저 부른다)
+	const ck::az::Style st_t = team_style(team);
+	ck::az::g_team_tac[0] = tac_of[0];   // 망 입력의 전술 칸 = 두 팀 각자
+	ck::az::g_team_tac[1] = tac_of[1];
+	// 12-12 포메이션: 대형 = 그 팀 전술 자리(az::formation_of · assign_slots — 두 모드 같은 규칙) · 망은 선발(쉬는 한 명)만 고른다 (킥오프 가치 · 동전 두 경우 평균)
+	//   예전 = az::choose_lineup 대형 탐색(forms · sampled — 이제 안 씀 · 인자는 화면 호환으로 남김)
+	(void)fs, (void)st_t, (void)sampled, (void)seed;
+	ck::az::LineupPick pk;
+	int best_so[cf::PER_TEAM] = {};
+	const ck::az::Form opp = form_of(opp_form, 0);
+	ck::az::Slot sl[cf::PER_TEAM];
+	ck::az::formation_of(tac_of[team], sl);
+	for (int skip = n == cf::PER_TEAM ? -1 : 0; skip < (n == cf::PER_TEAM ? 0 : n); skip++) {
+		int sv5[cf::PER_TEAM], m = 0;
+		for (int i = 0; i < n; i++)
+			if (i != skip)
+				sv5[m++] = i;
+		int p5[cf::PER_TEAM], b5[cf::PER_TEAM][ck::GROW_W], s5[cf::PER_TEAM];
+		for (int i = 0; i < cf::PER_TEAM; i++) {
+			p5[i] = pos[sv5[i]], s5[i] = st[sv5[i]];
+			std::memcpy(b5[i], b[sv5[i]], sizeof(b5[i]));
+		}
+		ck::State s = state;
+		ck::set_lineup(s, team, p5, b5);
+		ck::set_stamina(s, team, s5);
+		int so[cf::PER_TEAM];
+		ck::az::assign_slots(s, team, tac_of[team], so);
+		ck::az::Form fm;
+		for (int i = 0; i < cf::PER_TEAM; i++)
+			fm.t[i] = sl[so[i]].t;
+		float v = 0.0f;
+		int k = 0;
+		for (int first = 0; first < 2; first++) {
+			ck::State t = s;
+			t.first_team = t.opener = t.turn_team = first;
+			t.role[first] = ck::R_DEF;
+			t.role[1 - first] = ck::R_ATK;
+			ck::az::Form f2[2];
+			f2[team] = fm, f2[1 - team] = opp;
+			ck::az::place_forms(t, f2);
+			if (t.phase != cf::PLAY)
+				continue;
+			v += ck::az::state_value(t, team, &g_card_net), k++, pk.evals++;
+		}
+		v = k ? v / float(k) : -2.0f;
+		if (v > pk.v) {
+			pk.v = v, pk.form = fm;
+			std::memcpy(pk.starters, sv5, sizeof(sv5));
+			std::memcpy(best_so, so, sizeof(so));
+		}
+	}
 	if (pk.evals == 0)
 		return out;
+	for (int i = 0; i < cf::PER_TEAM; i++)
+		ck::az::set_slot(team * cf::PER_TEAM + i, best_so[i]);   // 선발 순서 = set_lineup 순서 = uid 순
 	PackedInt32Array sv, fv;
 	for (int i = 0; i < cf::PER_TEAM; i++)
 		sv.append(pk.starters[i]);
@@ -141,6 +209,7 @@ PackedInt32Array CardNative::stat_info(int position, PackedInt32Array bonus) {
 	p.position = position;
 	for (int k = 0; k < ck::GROW_K && k < bonus.size(); k++)
 		p.bonus[k] = bonus[k];
+	p.lv = bonus.size() > ck::GW_LV ? int(bonus[ck::GW_LV]) : 0;   // 5칸째 = 직업 단계
 	return PackedInt32Array({ ck::stam_max(p), ck::rest_gain(position) });
 }
 
@@ -171,6 +240,16 @@ static Array to_events(const std::vector<ck::Event> &ev) {
 	return out;
 }
 
+// 화면이 넘긴 길 (Vector2i 배열) → 칸 목록
+static std::vector<cf::V2> to_path(const Array &path) {
+	std::vector<cf::V2> out;
+	for (int i = 0; i < path.size(); i++) {
+		const Vector2i v = path[i];
+		out.push_back({ v.x, v.y });
+	}
+	return out;
+}
+
 Dictionary CardNative::get_state() const {
 	const ck::State &s = state;
 	Dictionary d;
@@ -181,24 +260,17 @@ Dictionary CardNative::get_state() const {
 	d["turn_team"] = s.turn_team;
 	d["ball_owner"] = s.ball_owner;
 	d["pts"] = s.pts;
+	d["pts_turn"] = cf::POINTS_PER_TURN;   // 차례마다 포인트 (기본 2 · 실험 ③ 3 — 포인트 동그라미 수)
 	d["turn_count"] = s.turn_count;
-	d["half_turn"] = s.turn_count;   // 화면 이름 그대로 (전후반 없음 — 경기 차례 수)
+	d["half_turn"] = s.turn_count;   // 경기 차례 수 (turn_count 와 같은 값)
 	d["winner"] = s.winner;
-	d["half"] = 1;   // 화면 호환 (전후반 없음)
-	d["hold"] = s.hold;
-	d["touch_team"] = s.touch_team;
-	d["touch_mask"] = s.touch_mask;
+	d["half"] = 1;   // 늘 1
+	d["hold"] = s.hold;   // 버티는 힘
 	d["redeploy"] = s.redeploy;
 	d["opener"] = s.opener;
-	d["kickoff"] = ck::kickoff_turn(s);
 	d["ball_team"] = s.ball_team();
-	Array goals, role;
-	for (int t = 0; t < 2; t++) {
-		goals.push_back(s.goals[t]);
-		role.push_back(s.role[t]);
-	}
-	d["goals"] = goals;
-	// 골대 (12-05 ⑤ — 골대 칸에 선 선수 = 그 순간의 골키퍼): gk = 그 선수 uid (−1 = 빔) · ghp = 슛 판정 골대 체력 (디펜스 − 이번 머묾에 깎인 양 · 비면 0) · ghp_max = 그 선수 디펜스 (비면 0) · gdmg = 깎인 양
+	d["goals"] = Array::make(s.goals[0], s.goals[1]);
+	// 골대 (골대 칸에 선 선수 = 그 순간의 골키퍼): gk = 그 선수 uid (−1 = 빔) · ghp = 슛 판정 골대 체력 (디펜스 − 이번 머묾에 깎인 양 · 비면 0) · ghp_max = 그 선수 디펜스 (비면 0)
 	Array gk, ghp, gmax;
 	for (int t = 0; t < 2; t++) {
 		const int g = s.goalie(t);
@@ -207,44 +279,64 @@ Dictionary CardNative::get_state() const {
 		gmax.push_back(g < 0 ? 0 : ck::act_power(s, s.players[g], ck::U_STANCE));
 	}
 	d["gk"] = gk;
-	d["gdmg"] = Array::make(s.gdmg[0], s.gdmg[1]);
 	d["ghp"] = ghp;
 	d["ghp_max"] = gmax;
-	d["keeper"] = s.keeper;   // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 팀은 그 선수만 (킥·드리블·태세)
-	d["role"] = role;
+	d["pass_from"] = s.pass_from;   // 공 임자가 되돌려 줄 수 없는 선수 uid (바로 주고받기 금지 칸 표시 · −1 = 없음)
+	d["keeper"] = s.keeper;   // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 팀은 그 선수만 (킥·드리블)
 	Array ps;
 	for (const ck::Player &p : s.players) {
 		Dictionary q;
 		q["uid"] = p.uid;
 		q["team"] = p.team;
 		q["position"] = p.position;
-		q["tai"] = p.tai;   // 태세 1 = 태세 중 (존·버티기)
-		q["st_ord"] = p.st_ord;
-		q["bonus"] = Array::make(p.bonus[0], p.bonus[1], p.bonus[2], p.bonus[3]);   // 성장 킥·무브·디펜스·체력 (12-05 ⑬)
-		q["spec_lv"] = ck::spec_lv(p);   // 전문 단계 0·1 (2차 없음 — 12-05 ⑬)
+		q["tai"] = p.tai;   // 태세 1 = 태세 중 (존)
+		q["bonus"] = Array::make(p.bonus[0], p.bonus[1], p.bonus[2], p.bonus[3]);   // 성장 킥·무브·디펜스·체력
+		q["lv"] = ck::spec_lv(p);   // 직업 능력 단계 0 신입생 · 1 · 2
 		q["stam"] = ck::stam(p);   // 남은 체력
 		q["stam_max"] = ck::stam_max(p);
 		q["pos"] = Vector2i(p.pos.x, p.pos.y);
 		q["placed_order"] = p.placed_order;
-		q["stance"] = p.stance;
-		q["aut"] = p.aut;   // 1 = 상시 태세 (월 존 · 타워 버티기)
+		q["stance"] = p.stance;   // 태세 힘
+		q["acted"] = p.acted != 0;   // 이번 차례에 이미 행동함 (실험 모드 ③ — 다음 행동 포인트 second)
 		cf::V2 z[4];
 		const int nz = ck::zone_tiles(s, p, z);
 		Array za;
 		for (int k = 0; k < nz; k++)
 			za.push_back(Vector2i(z[k].x, z[k].y));
-		q["zone"] = za;   // 존 칸 (곁 네 칸)
+		q["zone"] = za;   // 존 칸 (곁 네 칸 · 스크린 칸 빠짐)
 		Array r;
 		for (int k = 0; k < ck::CARD_POOL_N; k++)
 			r.push_back(s.rep[p.uid][k]);
 		q["rep"] = r;
-		q["acted"] = p.acted;   // 이번 차례에 행동함
-		q["move_stat"] = ck::move_stat(p);   // 이동 수치 (= 버티는 힘)
+		q["move_stat"] = ck::move_stat(p);   // 무브 수치 (거리 전)
 		q["marked"] = ck::marked(s, p);
+		q["mark_lv"] = ck::mark_lv(s, p);   // 잡기 단계 (범위 −1·−2)
 		ps.push_back(q);
 	}
 	d["players"] = ps;
+	d["second"] = cf::SECOND_COST;   // 같은 선수의 그 차례 두 번째 행동 포인트
 	return d;
+}
+
+PackedInt32Array CardNative::pocket_actions(int only_uid) const {
+	std::vector<ck::Action> acts;
+	ck::enumerate_actions(state, acts);
+	const std::vector<char> box = ck::pocket_mask(state, acts, [&](int u) { return only_uid < 0 || u == only_uid; });
+	PackedInt32Array out;
+	for (size_t i = 0; i < acts.size(); i++)
+		if (box[i])
+			put_action(out, acts[i]);
+	return out;
+}
+
+bool CardNative::pocket_move(int t, int uid, int dx, int dy, int only_uid) const {
+	std::vector<ck::Action> acts;
+	ck::enumerate_actions(state, acts);
+	const std::vector<char> box = ck::pocket_mask(state, acts, [&](int u) { return only_uid < 0 || u == only_uid; });
+	for (size_t i = 0; i < acts.size(); i++)
+		if (box[i] && acts[i].t == t && acts[i].uid == uid && acts[i].dest == cf::V2{ dx, dy })
+			return true;
+	return false;
 }
 
 PackedInt32Array CardNative::actions() const {
@@ -256,55 +348,44 @@ PackedInt32Array CardNative::actions() const {
 	return out;
 }
 
-// 안 그린 길 (AI 수·탭): 결과가 다른 길 후보 중 망 가치가 가장 높은 길 (사용자 11-18 「길은 간 뒤의 상태로」). 망이 없으면 엔진 기본 길
-static void pick_path(const ck::State &s, const ck::Action &a, std::vector<cf::V2> &drawn) {
+// 수 하나를 s 에 둔다 (apply·preview 공용): 그린 길 그대로, 안 그린 길(AI 수·탭)은 결과가 다른 길 후보 중 망 가치가 가장 높은 길 (망이 없으면 엔진 기본 길).
+// sk = 스킬 칸 — 스킬은 없다 (0 아닌 수는 거절)
+static bool run_action(ck::State &s, int t, int uid, int dx, int dy, int sk, const Array &path, std::vector<ck::Event> &ev) {
+	if (sk > 0)
+		return false;
+	std::vector<cf::V2> drawn = to_path(path);
+	const ck::Action a{ t, uid, { dx, dy } };
 	if (drawn.empty() && g_card_net.loaded())
 		ck::value_path(s, a, ck::az::state_value, &g_card_net, drawn);
+	ck::g_events = &ev;
+	ck::g_path = drawn.empty() ? nullptr : &drawn;
+	const bool ok = ck::apply_action(s, a);
+	ck::g_path = nullptr;
+	ck::g_events = nullptr;
+	return ok;
 }
 
 bool CardNative::apply(int t, int uid, int dx, int dy, int sk, const Array &path) {
 	std::vector<ck::Event> ev;
-	std::vector<cf::V2> drawn;
-	for (int i = 0; i < path.size(); i++) {
-		Vector2i v = path[i];
-		drawn.push_back({ v.x, v.y });
-	}
-	if (sk > 0) {   // 옛 스킬 수 — 없다
-		last_events.clear();
-		return false;
-	}
-	const ck::Action a{ t, uid, { dx, dy } };
-	pick_path(state, a, drawn);
-	ck::g_events = &ev;
-	ck::g_path = drawn.empty() ? nullptr : &drawn;
-	const bool ok = ck::apply_action(state, a);
-	ck::g_path = nullptr;
-	ck::g_events = nullptr;
+	const bool ok = run_action(state, t, uid, dx, dy, sk, path, ev);
 	last_events = to_events(ev);
-	if (ok)
+	if (ok) {
 		note();
+		const int own = state.ball_owner;
+		if (t == ck::A_PASS && own >= 0 && own != uid && state.players[own].team == state.players[uid].team)
+			fed_from = uid, fed_to = own, fed_at = state.players[uid].pos;
+		else if (uid == fed_to || own != fed_to)
+			fed_from = fed_to = -1;
+	}
 	return ok;
 }
 
 Array CardNative::preview(int t, int uid, int dx, int dy, int sk, const Array &path) const {
 	ck::State c = state;
 	std::vector<ck::Event> ev;
-	std::vector<cf::V2> drawn;   // 그린 길 그대로 (apply 와 같다 — 경합 미리보기가 실제와 같게)
-	for (int i = 0; i < path.size(); i++) {
-		Vector2i v = path[i];
-		drawn.push_back({ v.x, v.y });
-	}
-	if (sk > 0)
-		return Array();
-	const ck::Action a{ t, uid, { dx, dy } };
-	pick_path(c, a, drawn);
-	ck::g_events = &ev;
-	ck::g_path = drawn.empty() ? nullptr : &drawn;
-	const bool ok = ck::apply_action(c, a);
-	ck::g_path = nullptr;
-	ck::g_events = nullptr;
-	// 사건 10 = 길 끝 남은 힘 (화면 미리보기 전용 · 12-05) — a 그 선수 · at 끝 칸 · va 남은 힘.
-	// 드리블 = 드리블 뒤 버티는 힘 · 패스 = 받은 선수 버티는 힘 (엔진 hold 그대로) · 이동 = 이동 힘 − 지나간 몸 피지컬 (run_zones 와 같은 셈의 결과 사건)
+	const bool ok = run_action(c, t, uid, dx, dy, sk, path, ev);   // apply 와 같다 — 경합 미리보기가 실제와 같게
+	// 사건 10 = 길 끝 남은 힘 (화면 미리보기 전용) — a 그 선수 · at 끝 칸 · va 남은 힘.
+	// 드리블 = 드리블 뒤 버티는 힘 · 패스 = 받은 선수 버티는 힘 (엔진 hold 그대로) · 이동 = 이동 힘 − 지나간 몸 디펜스 (run_zones 와 같은 셈의 결과 사건)
 	// 슛은 골대 칸 사건(2 골 · 9 막힘)이 이미 남은 힘을 준다
 	if (ok && t == ck::A_MOVE) {
 		int rem = 0;
@@ -321,11 +402,7 @@ Array CardNative::preview(int t, int uid, int dx, int dy, int sk, const Array &p
 }
 
 int CardNative::path_check(int t, int uid, int dx, int dy, const Array &path) const {
-	std::vector<cf::V2> drawn;
-	for (int i = 0; i < path.size(); i++) {
-		Vector2i v = path[i];
-		drawn.push_back({ v.x, v.y });
-	}
+	const std::vector<cf::V2> drawn = to_path(path);
 	if (drawn.empty())
 		return 0;
 	ck::State c = state;
@@ -351,7 +428,7 @@ void CardNative::force_end_turn() {
 	note();
 }
 
-// 그 선수의 범위 (want 0 패스 · 1 이동 · 3 슛 — 엔진이 거르는 범위와 같다) · sk = 옛 스킬 칸 (안 씀)
+// 그 선수의 범위 (want 0 패스 · 1 이동 · 3 슛 — 엔진이 거르는 범위와 같다) · sk = 스킬 칸 (안 씀)
 int CardNative::act_range(int uid, int want, int sk) const {
 	(void)sk;
 	if (uid < 0 || uid >= cf::PLAYERS)
@@ -359,7 +436,7 @@ int CardNative::act_range(int uid, int want, int sk) const {
 	return ck::act_range(state, state.players[uid], want == 0 ? ck::C_KICK : want == 3 ? ck::C_SHOT : ck::C_MOVE);
 }
 
-// 그 선수의 판정 힘 (use = card.h Use: 0 패스 · 1 슛 · 2 이동 · 3 드리블 · 4 태세 · dist = 킥 거리) · sk = 옛 스킬 칸 (안 씀)
+// 그 선수의 판정 힘 (use = card.h Use: 0 패스 · 1 슛 · 2 이동 · 3 드리블 · 4 태세 · dist = 킥 거리) · sk = 스킬 칸 (안 씀)
 int CardNative::act_power(int uid, int use, int dist, int sk) const {
 	(void)sk;
 	if (uid < 0 || uid >= cf::PLAYERS)
@@ -367,23 +444,23 @@ int CardNative::act_power(int uid, int use, int dist, int sk) const {
 	return ck::act_power(state, state.players[uid], use, dist);
 }
 
-
 bool CardNative::ai_load(const PackedByteArray &bytes) { return g_card_net.load_mem(bytes.ptr(), size_t(bytes.size())); }
 
 bool CardNative::ai_ready() const { return g_card_net.loaded(); }
 
 // 드래프트 AI 고르기 (겹쳐도 되지만 상대를 완전히 따라 고르지는 않게) — 규칙은 그대로, AI 고르는 법만:
-// 늘 같은 다섯을 고르던 것(탐색 1등만 집음)을 탐색 확률대로 뽑아 섞고, 상대가 고른 포지션과는 둘까지만 겹친다
+// 탐색 1등만 집으면 판마다 같은 선수단이라 탐색 확률대로 뽑아 섞고, 상대가 고른 직업과는 둘까지만 겹친다
 static ck::Action draft_vary(const ck::State &s, const ck::az::Result &r, unsigned long long seed) {
 	int team = s.turn_team;
 	int overlap = 0;
-	bool opp_has[16] = {}, mine[16] = {};
+	constexpr int NJ = cf::ENGINE + 1;   // 직업 번호 칸 수
+	bool opp_has[NJ] = {}, mine[NJ] = {};
 	for (const auto &q : s.players)
-		if (q.position >= 0 && q.position < 16)
+		if (q.position >= 0 && q.position < NJ)
 			(q.team == team ? mine : opp_has)[q.position] = true;
-	for (int k = 0; k < 16; k++)
+	for (int k = 0; k < NJ; k++)
 		overlap += (mine[k] && opp_has[k]) ? 1 : 0;
-	auto pos_of = [](int slot) { for (int k = 0; k < 16; k++) if (ck::pool_slot(k) == slot) return k; return -1; };
+	auto pos_of = [](int slot) { return slot >= 0 && slot < ck::CARD_POOL_N ? ck::DRAFT_POOL[slot] : -1; };
 	std::vector<int> ok;
 	double tot = 0.0;
 	for (size_t i = 0; i < r.acts.size(); i++) {
@@ -411,60 +488,153 @@ static ck::Action draft_vary(const ck::State &s, const ck::az::Result &r, unsign
 	return r.acts[ok.back()];
 }
 
-void CardNative::ai_tactic(int team, int tac) {   // 전술 대본 (card_tactic.cpp): tac 0 게겐 · 1 티키 · 2 카테 · −1 끔 — 그 팀에만
-	style_team = team;
-	style.tac = tac >= 0 && tac < ck::az::TAC_N ? tac : -1;
-	ck::az::g_team_tac[0] = ck::az::g_team_tac[1] = -1;   // 망 입력의 전술 칸 (12-07 전술 자가학습) — 전술 팀만
+void CardNative::ai_tactic(int team, int tac) {   // 전술 대본 (card_tactic.cpp): tac 0 게겐 · 1 티키 · 2 카테 · −1 끔 — 그 팀에만 (두 팀 따로 둔다)
 	if (team == 0 || team == 1)
-		ck::az::g_team_tac[team] = style.tac;
-	style.eps = style.tac >= 0 ? ck::az::tac_eps(style.tac) : 0.0f;
+		tac_of[team] = tac >= 0 && tac < ck::az::TAC_N ? tac : -1;
+}
+
+ck::az::Style CardNative::team_style(int team) const {
+	ck::az::Style st;
+	st.tac = team == 0 || team == 1 ? tac_of[team] : -1;
+	return st;
 }
 
 float CardNative::tac_slider(int tac, int i) const { return ck::az::tac_slider(tac, i); }
-void CardNative::set_tac_slider(int tac, int i, float v) {
-	ck::az::set_tac_slider(tac, i, v);
-	if (style.tac == tac)
-		style.eps = ck::az::tac_eps(tac);
+
+// 임무 = 그 팀이 지금 AI 대본으로 쓰는 전술(ai_tactic — 아니면 전술 없음)의 막대 그대로
+Array CardNative::roles2(int team, int phase) const {
+	int r1[cf::PLAYERS], r2[cf::PLAYERS];
+	ck::az::roles_of(state, team, team_style(team).tac, phase, r1, r2);
+	Array out;
+	for (int i = 0; i < cf::PLAYERS; i++) {
+		Array p;
+		p.append(r1[i]);
+		p.append(r2[i]);
+		out.append(p);
+	}
+	return out;
+}
+
+bool CardNative::role_ok(int uid, int role, int t, int x, int y) const {
+	if (uid < 0 || uid >= cf::PLAYERS)
+		return false;
+	return ck::az::role_act_ok(state, team_style(state.players[uid].team).tac, role, ck::Action{ t, uid, { x, y } });
+}
+
+void CardNative::set_pref(int uid, int group) { ck::az::set_role_pref(uid, group); }
+int CardNative::get_pref(int uid) const { return ck::az::role_pref(uid); }
+int CardNative::role_group(int role) const { return ck::az::role_group(role); }
+
+Array CardNative::formation(int team) {
+	Array out;
+	if (team < 0 || team > 1)
+		return out;
+	int so[cf::PER_TEAM];
+	ck::az::assign_slots(state, team, tac_of[team], so);
+	ck::az::Slot f[cf::PER_TEAM];
+	ck::az::formation_of(tac_of[team], f);
+	for (int i = 0; i < cf::PER_TEAM; i++) {
+		const int uid = team * cf::PER_TEAM + i;
+		ck::az::set_slot(uid, so[i]);
+		const ck::az::Slot &sl = f[so[i]];
+		out.append(Array::make(uid, team == cf::HOME ? sl.t.x : cf::W - 1 - sl.t.x, sl.t.y, sl.group, sl.name_role));
+	}
+	return out;
+}
+
+Array CardNative::slot_info(int tac) const {
+	Array out;
+	ck::az::Slot f[cf::PER_TEAM];
+	ck::az::formation_of(tac, f);
+	for (const ck::az::Slot &sl : f)
+		out.append(Array::make(sl.name_role, sl.group, sl.r[0], sl.r[1], sl.r[2], sl.r[3], sl.t.x, sl.t.y));
+	return out;
+}
+
+Array CardNative::role_info() const {
+	Array out;
+	for (int r = 0; r < ck::az::RL_N; r++) {
+		Array p;
+		p.append(String::utf8(ck::az::role_name(r)));
+		p.append(String::utf8(ck::az::role_desc(r)));
+		out.append(p);
+	}
+	return out;
+}
+
+PackedInt32Array CardNative::roles(int team, int phase) const {
+	int r[cf::PLAYERS];
+	ck::az::roles_of(state, team, team_style(team).tac, phase, r);
+	PackedInt32Array out;
+	for (int i = 0; i < cf::PLAYERS; i++)
+		out.append(r[i]);
+	return out;
 }
 
 // exclude_uid >= 0 (선수 모드 동료): 그 선수(유저)의 수는 두지 않는다 —
-// 탐색 결과가 그 선수 수면 개선 정책이 가장 높은 「다른 선수」 수를 고른다 (같은 탐색 · 같은 망)
-// 막힘 문턱: 골 없이 이만큼 수(두 팀 합 · 약 60차례)가 지나면 AI 탐색에 Gumbel 무작위 — 측정(12-05): 되풀이 피하기만으로는 600차례 넘게 골 없는 판이 남음
+// 뿌리 후보에서 그 선수 수를 빼고 탐색한다 · only_uid >= 0 (유저가 동료 하나를 짚음): 그 선수의 수만 (az::Params uid_mask — 같은 탐색 · 같은 망)
+// 막힘 문턱: 골 없이 이만큼 수(두 팀 합 · 약 60차례)가 지나면 AI 탐색에 Gumbel 무작위 — 되풀이 피하기만으로는 600차례 넘게 골 없는 판이 남는다
 static constexpr size_t STALL_PLIES = 120;
 
-PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid) const {
+// 선수 모드 동료가 유저(user)에게 주는 패스:
+// ① 유저가 방금 준 공을 받은 선수는 곧바로 되돌려주지 않는다 (같은 자리 왔다 갔다) — 다른 수가 있으면 그 가운데 개선 정책이 가장 높은 수
+// ② 그 밖에는 유저에게 가는 패스가 동료 수 가운데 개선 정책 feed 등 안이면 그 패스 (최선이 아니어도 차선이면 준다 — 늘 주지는 않는다)
+void CardNative::feed_user(ck::az::Result &r, int user) const {
+	const int own = state.ball_owner;
+	if (own < 0 || own == user || state.players[own].team != state.players[user].team)
+		return;
+	int to_user = -1, picked = -1, other = -1;
+	for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++) {
+		const ck::Action &a = r.acts[i];
+		if (a.t == ck::A_PASS && a.uid == own && a.dest == state.players[user].pos)
+			to_user = int(i);
+		else if (a.uid != user && (other < 0 || r.policy[i] > r.policy[size_t(other)]))
+			other = int(i);
+		if (a.t == r.action.t && a.uid == r.action.uid && a.dest == r.action.dest)
+			picked = int(i);
+	}
+	if (to_user < 0 || picked < 0)
+		return;
+	if (fed_from == user && fed_to == own && state.players[user].pos == fed_at) {
+		if (picked == to_user && other >= 0)
+			r.action = r.acts[size_t(other)];
+	} else if (picked != to_user && feed > 0) {
+		int better = 0;   // 유저에게 가는 패스보다 개선 정책이 높은 동료 수
+		for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
+			better += r.acts[i].uid != user && r.policy[i] > r.policy[size_t(to_user)];
+		if (better < feed && ck::az::fresh_action(state, r.acts[size_t(to_user)], seen, &g_card_net))
+			r.action = r.acts[size_t(to_user)];
+	}
+}
+
+PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int only_uid) const {
 	ck::az::Params p;
 	p.sims = sims;
 	p.seed = (unsigned long long)seed;
-	p.gumbel = seen.size() - goal_mark >= STALL_PLIES;   // 골 없이 오래(막힘) = Gumbel 탐색 (시드로 결정 — 온라인도 같은 결과 · 12-05)
+	p.gumbel = seen.size() - goal_mark >= STALL_PLIES;   // 골 없이 오래(막힘) = Gumbel 탐색 (시드로 결정 — 온라인도 같은 결과)
 	if (!g_card_net.loaded())
 		p.top_m = 1 << 20;   // 망 없음(손평가): 수 점수가 모두 0 이라 상위 16 = 목록 앞 16개뿐 — 뿌리 수를 모두 본다
-	p.style_team = style_team;
-	p.style = style;
+	p.style_team = state.turn_team;   // 두는 팀의 전술 (두 팀 따로)
+	p.style = team_style(state.turn_team);
+	ck::az::g_team_tac[0] = tac_of[0];   // 망 입력의 전술 칸 = 두 팀 각자
+	ck::az::g_team_tac[1] = tac_of[1];
+	p.uid_mask = only_uid >= 0 ? 1u << only_uid : exclude_uid >= 0 ? ~(1u << exclude_uid) : 0u;
 	PackedInt32Array out;
 	ck::az::Result r = ck::az::search(state, g_card_net, p);
 	if (!r.found)
 		return out;
 	if (state.phase == cf::PLACEMENT && !state.redeploy && r.action.t == ck::A_PLACE)
 		r.action = draft_vary(state, r, (unsigned long long)seed);
-	if (state.phase == cf::PLAY) {   // 이번 경기에 나온 판으로 돌아가는 수는 다른 수가 있으면 피함 (12-05 — 차례 제한이 없어 같은 판을 돌면 안 끝남)
-		const int k = ck::az::fresh_pick(state, r, seen, &g_card_net, exclude_uid);
+	if (state.phase == cf::PLAY) {   // 이번 경기에 나온 판으로 돌아가는 수는 다른 수가 있으면 피함 (같은 판을 돌면 안 끝남)
+		const int k = ck::az::fresh_pick(state, r, seen, &g_card_net, p.uid_mask);
 		if (k >= 0)
 			r.action = r.acts[size_t(k)];
 	}
-	if (exclude_uid >= 0 && r.action.uid == exclude_uid) {   // 그 선수가 두는 수 ×
-		int best = -1;
-		for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
-			if (r.acts[i].uid != exclude_uid && (best < 0 || r.policy[i] > r.policy[size_t(best)]))
-				best = int(i);
-		if (best < 0)
-			return out;   // 유저 말고는 둘 수가 없다
-		r.action = r.acts[size_t(best)];
-	}
+	if (exclude_uid >= 0 && only_uid < 0 && state.phase == cf::PLAY)
+		feed_user(r, exclude_uid);
 	put_action(out, r.action);
 	return out;
 }
-
 
 static_assert(std::is_trivially_copyable<ck::State>::value, "자동 저장은 State 를 바이트로 옮긴다");
 static_assert(std::has_unique_object_representations_v<ck::State>, "State 에 채움 바이트가 없어야 한다 (탐색이 바이트로 견준다)");
@@ -490,6 +660,7 @@ bool CardNative::load_state(const PackedByteArray &b) {
 	last_events.clear();
 	seen.clear();   // 불러온 판부터 다시 센다
 	goal_mark = 0, goal_sum = state.goals[0] + state.goals[1];
+	fed_from = fed_to = -1;
 	note();
 	return true;
 }
@@ -508,7 +679,7 @@ void CardNative::dev_set(int uid, int x, int y, int stance) {
 		s.players[uid].placed_order = uid;
 	s.players[uid].stance = stance;
 	s.players[uid].acted = 0;   // 앞 국면의 「행동함」도
-	s.players[uid].tai = stance > 0 ? 1 : 0;   // 태세 수치를 주면 태세 중 (12-03 — 존 = 태세 중인 공 없는 팀 선수)
+	s.players[uid].tai = stance > 0 ? 1 : 0;   // 태세 수치를 주면 태세 중 (존 = 태세 중인 공 없는 팀 선수)
 	s.players[uid].aut = 0;
 }
 
@@ -517,7 +688,7 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 	s.phase = cf::PLAY;
 	s.turn_team = turn_team;
 	s.pts = cf::POINTS_PER_TURN;
-	(void)x, (void)y;   // 옛 루즈볼 칸 자리 (화면 호환 — 안 씀)
+	(void)x, (void)y;   // 화면이 넘기는 칸 자리 — 안 씀
 	s.ball_owner = owner;
 	s.keeper = -1;   // 판을 새로 짜면 키퍼가 쥔 공도 비운다
 	const int bt = s.ball_team();
@@ -525,7 +696,6 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 		s.role[t] = t == bt ? ck::R_ATK : ck::R_DEF;
 	s.hold = owner >= 0 ? ck::move_stat(s.players[owner]) : 0;
 }
-
 
 void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 체력 놓기 = 깎인 양을 맞춘다 (디펜스보다 크면 디펜스 성장 · 골대가 비면 아무 일 없음)
 	if (team != 0 && team != 1)

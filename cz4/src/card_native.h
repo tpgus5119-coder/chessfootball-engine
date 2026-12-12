@@ -15,30 +15,37 @@ class CardNative : public RefCounted {
 
 	cf::card::State state;
 	Array last_events;
-	std::vector<uint32_t> seen;   // 이번 경기에 나온 판 (az::pos_key) — AI 가 같은 판으로 돌아가는 수를 피한다 (12-05 · fresh_pick)
+	std::vector<uint32_t> seen;   // 이번 경기에 나온 판 (az::pos_key) — AI 가 같은 판으로 돌아가는 수를 피한다 (fresh_pick)
 	size_t goal_mark = 0;          // 마지막 골이 난 때의 seen 길이 — 골 없이 오래 가면(막힘) AI 탐색에 Gumbel 무작위(시드)를 켠다
 	int goal_sum = 0;
+	int fed_from = -1, fed_to = -1;   // 방금 패스 준 선수 → 받은 선수 (받은 선수가 공을 쥔 채 아직 아무것도 안 한 동안만)
+	cf::V2 fed_at = cf::UNPLACED;   // 준 선수가 패스한 자리 — 그 자리에 그대로면 바로 되돌려주지 않는다 (자리를 옮겼으면 주고 뛰고 받기)
 	void note();
+	void feed_user(cf::card::az::Result &r, int user) const;
 
 protected:
 	static void _bind_methods();
 
 public:
 	void new_match(int first);
-	void set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus);   // 출전 4 · 성장 4×6 (킥·무브·디펜스·피지컬·체력 · 2차 성장) — 키퍼 지정 없음 (12-05)
-	// 경기 전 결정 (망 가치 — 망이 없으면 빈 사전): 선수단 n(≤ 5)명 · 성장 n×6 · 체력 n · 상대 대형 8칸 · 후보 대형 k×8 · 무작위 대형 수
+	void set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus);   // 출전 4 · 성장 4×4 (킥·무브·디펜스·체력) — 키퍼 지정 없음
+	// 경기 전 결정 (망 가치 — 망이 없으면 빈 사전): 선수단 n(≤ 5)명 · 성장 n×4 · 체력 n · 상대 대형 8칸 · 후보 대형 k×8 · 무작위 대형 수
 	// → {starters: 선수단 번호 4 (대형 순서), form: 8칸 [x, y] × 4, v, evals}. 지금 state(상대 선수단이 정해진 배치 전 판)를 틀로 쓴다
 	Dictionary choose_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus, PackedInt32Array stam, PackedInt32Array opp_form, PackedInt32Array forms, int sampled, int seed);
 	void set_stamina(int team, PackedInt32Array stam);   // 경기 시작 체력 (출전 4칸 순서 · set_lineup 뒤 · 0~최대로 자름 — 안 부르면 가득)
-	static PackedInt32Array stat_info(int position, PackedInt32Array bonus);   // [체력 최대, 회복(행동 안 한 차례·경기 사이)] — 12-05 ⑪ 피지컬 없앰
+	static PackedInt32Array stat_info(int position, PackedInt32Array bonus);   // [체력 최대, 경기 사이 회복]
 	void dev_stam(int uid, int stam);   // 개발·시험용 — 남은 체력 놓기
 	void set_trial(int team_n);   // 시험판 (혼자하기 — 팀 필드 인원)
 	Dictionary get_state() const;
-	PackedInt32Array actions() const;             // [종류, uid, x, y, 0(옛 스킬 칸)] × n
+	PackedInt32Array actions() const;             // [종류, uid, x, y, 0(스킬 칸)] × n
+	// 유저가 못 두는 수 (성 ① — 두면 우리 공 임자가 주머니 · 이미 주머니면 깨지 않는 수) = AI 뿌리와 같은 판정 (card_pocket.h · spec 2.4)
+	// only_uid >= 0 = 선수 모드 내 선수 (그 선수 수만 보고 · 그 수가 모두 성 ①이면 하나도 막지 않음) · −1 = 감독 모드 (차례 팀 모든 수)
+	PackedInt32Array pocket_actions(int only_uid = -1) const;   // [종류, uid, x, y, 0] × n
+	bool pocket_move(int t, int uid, int dx, int dy, int only_uid = -1) const;
 	bool apply(int t, int uid, int dx, int dy, int sk, const Array &path = Array());   // path = 유저가 그린 길 (Vector2i 배열, 비면 엔진이 고른다)
 	Array events() const { return last_events; }
 	Array preview(int t, int uid, int dx, int dy, int sk, const Array &path = Array()) const;
-	int path_check(int t, int uid, int dx, int dy, const Array &path) const;   // 그리는 길 (12-04 이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
+	int path_check(int t, int uid, int dx, int dy, const Array &path) const;   // 그리는 길 (이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
 	Array shot_tiles(int uid) const;   // 슛이 이기는 길로 닿는 골대 칸 (Vector2i)
 	void force_end_turn();
 	void dev_set(int uid, int x, int y, int stance);
@@ -49,15 +56,34 @@ public:
 	int act_power(int uid, int use, int dist = 0, int sk = 0) const;
 	bool ai_load(const PackedByteArray &bytes);
 	bool ai_ready() const;
-	PackedInt32Array ai_pick(int sims, int seed, int exclude_uid = -1) const;   // exclude_uid = 그 선수 수는 빼고 (선수 모드 동료)
-	void ai_tactic(int team, int tac);                     // 전술 대본 — 막대 = docs/전술_대본_2026-11-22.md 3절
-	float tac_slider(int tac, int i) const;                // 막대 0~13 (문서 번호 −1) · 값 0~10
-	void set_tac_slider(int tac, int i, float v);
-	int style_team = -1;
-	cf::card::az::Style style;
-	int state_hash() const;                        // 온라인 2인 — 판 지문 (card_hash.h, 맥·웹 같은 값)
+	PackedInt32Array ai_pick(int sims, int seed, int exclude_uid = -1, int only_uid = -1) const;   // exclude_uid = 그 선수 수는 빼고 · only_uid = 그 선수 수만 (선수 모드 동료)
+	int feed = FEED;   // 선수 모드 동료: 유저에게 가는 패스가 동료 수 가운데 이 등수 안이면 그 패스를 준다 (2 = 차선이어도 · 0 = 끔 · 측정 도구가 고친다)
+	static constexpr int FEED = 2;
+	void ai_feed(int rank) { feed = rank; }
+	void ai_tactic(int team, int tac);                     // 전술 대본 — 막대 10개 = card_tactic.cpp
+	float tac_slider(int tac, int i) const;
+	// 임무 둘 (uid 순 [[첫째, 둘째], …] · 없으면 0 · 다른 팀 [0, 0]) — 같은 az::roles_of (내 선수 포함 한 계산 · 12-12) · roles() = 첫째만 (옛 꼴)
+	Array roles2(int team, int phase) const;
+	// uid 선수의 수 (t, x, y) 가 임무 role 에 맞나 — az::role_act_ok (그 팀 전술 · 공 임자 임무 = 수 종류 · 자리 임무 = 도착 칸 · 태세 = 제자리)
+	bool role_ok(int uid, int role, int t, int x, int y) const;
+	// 임무 표 [[짧은 이름, 쉬운 설명], …] (번호 = 임무 번호 · 0 = 없음 "") — 엔진 한 곳 (az::role_name·role_desc)
+	Array role_info() const;
+	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록(roles 가 자리 임무로) → [[uid, x, y, 묶음, 자리 이름 임무 번호] × PER_TEAM] (판 좌표 · 원정 거울)
+	// set_lineup 뒤 배치 단계에서 · 선수 모드 내 선수 선호(set_pref)를 먼저 · new_match 가 자리를 지운다
+	Array formation(int team);
+	// 전술 자리 표 [[자리 이름 임무, 기본 묶음, 공격 · 수비 · 공격 전환 · 수비 전환 국면 임무, x, y] × PER_TEAM] (홈 좌표 · tac −1 = 없음 · 국면 몫 = role_group(임무))
+	Array slot_info(int tac) const;
+	// 선수 모드 내 선수 선호 묶음 (12-12 「선호 포지션 그대로 넣어」): group −1 없음 · 0 공격 · 1 미드 · 2 수비 — roles·roles2·AI 대본이 모두 이 몫으로 (az::set_role_pref · 엔진 전역 — 새 경기에도 남으니 화면이 매번 정함)
+	void set_pref(int uid, int group);
+	int get_pref(int uid) const;
+	// 임무 묶음 (−1 묶음 없음 · 0 공격 · 1 미드 · 2 수비) — az::role_group
+	int role_group(int role) const;
+	PackedInt32Array roles(int team, int phase) const;   // 임무 번호 (uid 순 · az::roles_of — 전술 = ai_tactic 로 준 그 팀 전술)
+	cf::card::az::Style team_style(int team) const;
+	int tac_of[2] = {-1, -1};   // 팀마다 전술 (선수 모드 = 우리 팀도 AI 감독 전술 · 12-12)
+	int state_hash() const;                        // 온라인 2인 — 판 지문 (card_hash.h — 기계가 달라도 같은 값)
 	PackedByteArray save_state() const;            // 자동 저장 (core/save_slot.gd) — 판 전부 (State 는 값만 든 구조체)
-	bool load_state(const PackedByteArray &b);     // 크기·표시가 다르면(엔진이 바뀐 옛 판) false
+	bool load_state(const PackedByteArray &b);     // 크기·표시가 다르면(다른 엔진 판으로 저장한 것) false
 };
 
 } // namespace godot

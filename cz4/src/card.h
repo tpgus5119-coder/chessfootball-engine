@@ -75,8 +75,9 @@ struct State {
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][CARD_POOL_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다)
 	unsigned char golden = 0;     // 1 = 실제 게임: TURN_CAP 끝에 같으면 골든골(다음 골이 이김) · 0 = 자가학습: 무승부
-	unsigned char steal_pt[2] = {};   // 1 = 상대 차례에 공을 뺏음 → 그 팀 다음 차례 포인트 +1 (12-11)
-	unsigned char spare[1] = {};  // 채움 바이트 없음: rep 8×12 + 4 = 100 (4 배수)
+	// 뺏기 덤 (12-12 사용자 「내가 하라는 대로」 — 옛 뺏으면 포인트 +1 · steal_pt 를 갈아끼움): uid + 1 (0 = 없음 — 옛 저장 판의 0 바이트 = 덤 없음)
+	unsigned char bonus1 = 0;          // 지금 공짜 한 번(포인트 0) 둘 수 있는 선수 = 내 차례에 뺏은 선수 · 상대 차례에 뺏었으면 우리 차례 시작에 · 다른 수를 두면 사라짐
+	unsigned char bonus_next1[2] = {}; // 팀마다: 상대 차례에 뺏은 선수 → 그 팀 다음 차례 시작에 bonus1 로 (채움 바이트 없음: rep 8×12 + 4 = 100)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)

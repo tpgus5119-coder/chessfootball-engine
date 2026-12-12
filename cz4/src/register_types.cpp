@@ -1,4 +1,5 @@
 #include "card_native.h"
+#include "crawler_native.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
@@ -12,6 +13,7 @@ static void initialize_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	ClassDB::register_class<CardNative>();   // 감독·선수 모드 엔진
+	ClassDB::register_class<CrawlerNative>();   // 크롤러 모드 (실험 · crawler.h — 카드 엔진과 따로)
 }
 
 static void uninitialize_module(ModuleInitializationLevel p_level) {}
