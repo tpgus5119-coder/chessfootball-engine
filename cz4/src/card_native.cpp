@@ -58,6 +58,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("role_able", "uid", "role"), &CardNative::role_able);
 	ClassDB::bind_method(D_METHOD("why_not", "t", "uid", "dx", "dy", "path"), &CardNative::why_not, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("keeper_meaning", "uid", "t", "x", "y"), &CardNative::keeper_meaning);
+	ClassDB::bind_method(D_METHOD("wall_back", "uid", "x", "y"), &CardNative::wall_back);
 	ClassDB::bind_method(D_METHOD("crisis_guard", "uid"), &CardNative::crisis_guard);
 	ClassDB::bind_method(D_METHOD("role_info"), &CardNative::role_info);
 	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
@@ -537,6 +538,14 @@ Dictionary CardNative::why_not(int t, int uid, int dx, int dy, const Array &path
 bool CardNative::role_able(int uid, int role) const {
 	return uid >= 0 && uid < cf::PLAYERS && ck::az::role_able(role, state.players[uid]);
 }
+PackedInt32Array CardNative::wall_back(int uid, int x, int y) const {
+	std::vector<int> w;
+	ck::az::wall_back(state, uid, cf::V2{ x, y }, w);
+	PackedInt32Array out;
+	for (const int u : w)
+		out.push_back(u);
+	return out;
+}
 int CardNative::keeper_meaning(int uid, int t, int x, int y) const {
 	return ck::az::keeper_meaning(state, ck::Action{ t, uid, cf::V2{ x, y } });
 }
@@ -662,6 +671,8 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 		ck::az::crisis_pick(state, g_card_net.loaded() ? &g_card_net : nullptr, r.action, p.uid_mask);
 	if (state.phase == cf::PLAY)   // 키퍼는 의미 있는 수만 (12-12 「키퍼가 의미 없이 나가는 게 이상한 거임」 — 두 모드 AI · 유저가 두는 수는 안 거침): 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
 		ck::az::keeper_research(state, g_card_net, p, r.action);
+	if (state.phase == cf::PLAY)   // 의미 없이 두지 않기 (12-12 「모든 선수 모든 행동 가능, 그러나 의미 없이 하지 마라」 · docs/AI진단_1212.md 방안 A·B·C)
+		ck::az::meaning_pick(state, g_card_net.loaded() ? &g_card_net : nullptr, r.action, p.uid_mask);
 	if (exclude_uid >= 0 && only_uid < 0 && state.phase == cf::PLAY)
 		feed_user(r, exclude_uid);
 	put_action(out, r.action);

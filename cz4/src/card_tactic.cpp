@@ -2,6 +2,7 @@
 // 대본 점수가 높은 수 넷은 꼭 탐색 · 값이 최선 − TAC_EPS 안인 수 중 점수가 가장 높은 수를 둔다 · 이기는 쪽 슛은 가로채지 않는다(보이면 슛).
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "card_az.h"
 #include "card_hash.h"
@@ -10,6 +11,9 @@
 namespace cf {
 namespace card {
 namespace az {
+
+static int g_meaning_rule = 7;   // 의미 없이 두지 않기 비트 (1 A · 2 B · 4 C · 8 D 대본 · 16 E 되풀이) — 기본 = A·B·C
+static bool meaning_null_cached(const State &s, const Action &a);
 
 namespace {
 
@@ -428,6 +432,287 @@ bool keeper_research(const State &s, const Net &net, const Params &p0, Action &a
 	}
 	return keeper_pick(s, net.loaded() ? &net : nullptr, a, p0.uid_mask);
 }
+// ---------- 의미 없이 두지 않기 (12-12 · docs/AI진단_1212.md — 판정 = 진단 도구 diag.cpp 와 같은 정의) ----------
+static int m_depth(int team, V2 t) { return team == HOME ? t.x : W - 1 - t.x; }
+MFeat meaning_feat(const State &s, int T) {
+	MFeat f;
+	if (s.phase != PLAY)
+		return f;
+	const int O = opponent(T);
+	const int bt = s.ball_team();
+	f.own = bt == T;
+	f.goalie = s.goalie(T) >= 0;
+	std::vector<Action> v;
+	bool seen[2][NT];
+	for (int t = 0; t < 2; t++) {
+		memset(seen, 0, sizeof(seen));
+		State o = s;
+		o.turn_team = t, o.pts = POINTS_PER_TURN;
+		enumerate_actions(o, v);
+		for (const Action &a : v) {
+			if (a.t == A_SHOT)
+				(t == T ? f.shotT : f.shotO)++;
+			else if (a.t == A_PASS && in_bounds(a.dest) && !seen[0][idx(a.dest)])
+				seen[0][idx(a.dest)] = true, (t == T ? f.passT : f.passO)++;
+			else if (t == O && a.t == A_DRIBBLE && a.uid == s.ball_owner && in_bounds(a.dest) && !seen[1][idx(a.dest)])
+				seen[1][idx(a.dest)] = true, f.reachO++;
+		}
+	}
+	if (bt == O && s.ball_owner >= 0) {
+		int g[2];
+		V2 at[2];
+		f.crisis = crisis_guards(s, T, g, at);
+		for (const Player &q : s.players)
+			if (q.placed() && q.team == T && !is_goal(q.pos))
+				f.pressD = std::min(f.pressD, manhattan(q.pos, s.players[s.ball_owner].pos));
+		f.ohold = s.hold;
+	}
+	if (bt == T && s.ball_owner >= 0)
+		f.bdepth = m_depth(T, s.players[s.ball_owner].pos);
+	return f;
+}
+static int m_improved(const MFeat &a, const MFeat &b) {
+	int m = 0;
+	const bool def = !a.own && !b.own;
+	if (b.shotT > a.shotT && b.own) m |= 1;
+	if (a.own && b.own && b.passT > a.passT) m |= 2;
+	if (a.own && b.own && b.bdepth > a.bdepth) m |= 4;
+	if (b.shotO < a.shotO) m |= 8;
+	if (def && b.crisis < a.crisis) m |= 16;
+	if (def && b.pressD < a.pressD) m |= 32;
+	if (def && b.passO < a.passO) m |= 64;
+	if (def && b.reachO < a.reachO) m |= 128;
+	if (!a.goalie && b.goalie) m |= 256;
+	if (def && b.ohold < a.ohold) m |= 512;
+	return m;
+}
+static int m_worsened(const MFeat &a, const MFeat &b) {
+	int m = 0;
+	if (b.shotO > a.shotO) m |= 1;
+	if (!a.own && !b.own && b.crisis > a.crisis) m |= 2;
+	if (a.goalie && !b.goalie) m |= 4;
+	if (a.own && !b.own) m |= 8;
+	return m;
+}
+static bool m_roles(const State &s, const State &u, const Action &a, int T) {
+	if (s.ball_owner < 0)
+		return false;
+	const int tac = g_team_tac[T];
+	int r1[PLAYERS], r2[PLAYERS];
+	roles_of(s, T, tac, phase_of(s, T), r1, r2);
+	for (const int role : { r1[a.uid], r2[a.uid] }) {
+		if (role == RL_NONE)
+			continue;
+		if (role >= RL_SHOOT && role <= RL_HOLD) {
+			if (role_act_ok(s, tac, role, a))
+				return true;
+		} else if (a.t == A_STANCE) {
+			if ((role == RL_PRESS1 || role == RL_CAGE || role == RL_PRESS) && manhattan(s.players[a.uid].pos, s.players[s.ball_owner].pos) == 1)
+				return true;
+		} else if (u.phase == PLAY) {
+			if (role_hold_ok(u, tac, role, a.uid) && !role_hold_ok(s, tac, role, a.uid))
+				return true;
+		}
+	}
+	return false;
+}
+Meaning judge_meaning(const State &s, const State &u, const Action &a, int T, const MFeat &f0) {
+	Meaning j;
+	if (a.t == A_SHOT || u.goals[T] != s.goals[T]) {
+		j.cls = MN_SHOTG;
+		return j;
+	}
+	const bool own0 = s.ball_team() == T;
+	const bool own1 = u.phase == PLAY ? u.ball_team() == T : false;
+	if (!own0 && own1) {
+		j.cls = MN_GAIN;
+		return j;
+	}
+	const MFeat f1 = meaning_feat(u, T);
+	j.imp = m_improved(f0, f1);
+	j.wor = m_worsened(f0, f1);
+	if (own0 && !own1 && u.phase == PLAY) {
+		j.cls = MN_LOSE;
+		return j;
+	}
+	if (j.imp) {
+		j.cls = MN_REAL;
+		return j;
+	}
+	j.role = m_roles(s, u, a, T);
+	j.cls = j.role ? MN_ROLE : MN_NULL;
+	return j;
+}
+Meaning act_meaning(const State &s, const Action &a) {
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = nullptr, g_path = nullptr;
+	Meaning j;
+	State u = s;
+	if (s.phase == PLAY && apply_action(u, a))
+		j = judge_meaning(s, u, a, s.turn_team, meaning_feat(s, s.turn_team));
+	g_events = ev, g_path = gp;
+	return j;
+}
+void set_meaning_rule(int m) { g_meaning_rule = m; }
+static bool meaning_null_cached(const State &s, const Action &a) {
+	static thread_local State last;
+	static thread_local bool have = false;
+	static thread_local MFeat f0;
+	if (!have || std::memcmp(&last, &s, sizeof(State)) != 0)
+		last = s, have = true, f0 = meaning_feat(s, s.turn_team);
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = nullptr, g_path = nullptr;
+	State u = s;
+	const bool ok = apply_action(u, a);
+	g_events = ev, g_path = gp;
+	return ok && judge_meaning(s, u, a, s.turn_team, f0).cls == MN_NULL;
+}
+static bool m_real(int cls) { return cls == MN_SHOTG || cls == MN_GAIN || cls == MN_REAL; }
+// 차례 끝에 키퍼만 남음: 아직 우리 차례이고 둘 수 있는 수가 모두 키퍼 자리 선수의 의미 없는 수
+static bool keeper_dead_end(const State &u, int T) {
+	if (u.phase != PLAY || u.turn_team != T || keeper_of(u, T) < 0)
+		return false;
+	std::vector<Action> v;
+	enumerate_actions(u, v);
+	if (v.empty())
+		return false;
+	for (const Action &x : v)
+		if (keeper_meaning(u, x) != 0)
+			return false;   // 키퍼 아닌 선수의 수(−1) · 의미 있는 키퍼 수가 있음
+	return true;
+}
+bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask) {
+	if (!g_meaning_rule || s.phase != PLAY)
+		return false;
+	const int T = s.turn_team;
+	const int km = keeper_meaning(s, a);
+	if (km > 0)
+		return false;   // 의미 있는 키퍼 수
+	int cg[2];
+	V2 cat[2];
+	const int cn = crisis_guards(s, T, cg, cat);
+	if (cn && block_move(s, a, cg, cat, cn))
+		return false;   // 위기 막는 수
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = nullptr, g_path = nullptr;
+	const MFeat f0 = meaning_feat(s, T);
+	State ua = s;
+	const bool aok = apply_action(ua, a);
+	const Meaning ja = aok ? judge_meaning(s, ua, a, T, f0) : Meaning{};
+	const bool dead_a = aok && keeper_dead_end(ua, T);
+	const float va = !aok ? -2.0f : net ? state_value(ua, T, net) : 0.0f;
+	const bool want_a = (g_meaning_rule & 1) && ja.cls == MN_NULL;
+	const bool want_b = (g_meaning_rule & 2) && dead_a;
+	const bool want_c = (g_meaning_rule & 4) && ja.cls == MN_NULL && (ja.wor & 7);
+	if (!want_a && !want_b && !want_c) {
+		g_events = ev, g_path = gp;
+		return false;
+	}
+	std::vector<Action> v;
+	enumerate_actions(s, v);
+	struct C { size_t i; float val; };
+	std::vector<C> cand;
+	std::vector<State> after(v.size());
+	for (size_t i = 0; i < v.size(); i++) {
+		if (uid_mask && !(uid_mask >> v[i].uid & 1u))
+			continue;
+		if (v[i].t == a.t && v[i].uid == a.uid && v[i].dest == a.dest)
+			continue;
+		if (km != 0 && keeper_meaning(s, v[i]) == 0)
+			continue;   // 의미 없는 키퍼 수는 대안이 아님 (keeper_pick 과 같음) — 고른 수가 이미 의미 없는 키퍼 수(키퍼만 둘 수 있음)면 덜 나쁜 키퍼 수(C)는 됨
+		after[i] = s;
+		if (!apply_action(after[i], v[i]))
+			continue;
+		cand.push_back({ i, net ? state_value(after[i], T, net) : 0.0f });
+	}
+	std::stable_sort(cand.begin(), cand.end(), [](const C &x, const C &y) { return x.val > y.val; });
+	int pick = -1;
+	// A: 실질 이득 수 (값 ≥ 고른 수 − TAC_EPS · 차례 끝 키퍼만 남지 않음) — B 로 바꿀 때는 고른 수가 의미 있으면 의미 있는 수 먼저
+	if (want_a || (want_b && ja.cls != MN_NULL)) {
+		const float floor = va - (want_a ? TAC_EPS : GUARD_EPS);
+		for (const C &c : cand) {
+			if (c.val < floor)
+				break;
+			const Meaning j = judge_meaning(s, after[c.i], v[c.i], T, f0);
+			if ((want_a ? m_real(j.cls) : j.cls != MN_NULL) && !(j.wor & 7) && !keeper_dead_end(after[c.i], T)) {
+				pick = int(c.i);
+				break;
+			}
+		}
+	}
+	// B · C: 해롭지 않고 차례 끝에 키퍼만 남지 않는 수 (값 ≥ 고른 수 − GUARD_EPS)
+	if (pick < 0 && (want_b || want_c)) {
+		for (const C &c : cand) {
+			if (c.val < va - GUARD_EPS)
+				break;
+			if (keeper_dead_end(after[c.i], T))
+				continue;
+			const Meaning j = judge_meaning(s, after[c.i], v[c.i], T, f0);
+			if (!(j.wor & 7) || (!want_c && j.cls != MN_NULL)) {
+				pick = int(c.i);
+				break;
+			}
+		}
+	}
+	// C 마지막: 해롭지 않은 수가 없으면 덜 해로운 수 — 해로움 가짓수 적게 · 골대를 비우는 키퍼는 골대 곁 칸(골대 칸에서 가까운 칸)
+	if (pick < 0 && want_c) {
+		auto bad = [&](const Action &x, int wor) {
+			int b = __builtin_popcount(unsigned(wor & 7)) * 16;
+			if (wor & 4)
+				b += manhattan(x.dest, s.players[x.uid].pos);   // 골대 칸에서 떠난 거리
+			return b;
+		};
+		int best = bad(a, ja.wor);
+		float bv = va;
+		for (const C &c : cand) {
+			if (c.val < va - GUARD_EPS)
+				break;
+			if (keeper_dead_end(after[c.i], T))
+				continue;
+			const Meaning j = judge_meaning(s, after[c.i], v[c.i], T, f0);
+			const int b = bad(v[c.i], j.wor);
+			if (b < best || (b == best && pick >= 0 && c.val > bv))
+				best = b, bv = c.val, pick = int(c.i);
+		}
+	}
+	g_events = ev, g_path = gp;
+	if (pick < 0)
+		return false;
+	a = v[size_t(pick)];
+	return true;
+}
+void wall_back(const State &s, int uid, V2 t, std::vector<int> &out) {
+	out.clear();
+	if (s.phase != PLAY || uid < 0 || uid >= PLAYERS)
+		return;
+	const int team = opponent(s.players[uid].team);
+	std::vector<int> off;
+	for (const Player &q : s.players)
+		if (q.team == team && q.position == WALL && spec_lv(q) >= 2 && q.placed() && !q.tai && manhattan(q.pos, t) == 1)
+			off.push_back(q.uid);
+	if (off.empty())
+		return;
+	std::vector<Event> evs;
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = &evs, g_path = nullptr;
+	State u = s;
+	while (u.phase == PLAY && u.turn_team != team)   // 그 월 팀의 다음 차례 시작까지 (엔진 end_turn → turn_start 그대로)
+		end_turn(u);
+	g_events = ev, g_path = gp;
+	if (u.turn_team != team)
+		return;
+	for (const int w : off) {
+		bool stood = (u.players[w].tai && u.players[w].aut) || u.ball_owner == w;   // 다시 섬 (곁 공 임자를 바로 뺏었으면 공 임자)
+		for (const Event &e : evs)
+			stood = stood || (e.kind == 0 && (e.a == w || e.b == w));   // 다시 서며 겨룸 (지면 꺼짐)
+		if (stood)
+			out.push_back(w);
+	}
+}
 bool crisis_guard(const State &s, int uid) {
 	if (uid < 0 || uid >= PLAYERS)
 		return false;
@@ -477,7 +762,10 @@ float score(const State &s, const Action &a, const Style &st) {
 		return 0.0f;
 	const float *S = SL[st.tac];
 	const Sit x = read(s);
-	return (x.atk ? (s.ball_owner == a.uid ? holder(s, x, S, p, a) : runner(s, x, S, p, a)) : defend(s, x, S, p, a)) + role_term(s, x, st.tac, p, a);
+	const float sc = (x.atk ? (s.ball_owner == a.uid ? holder(s, x, S, p, a) : runner(s, x, S, p, a)) : defend(s, x, S, p, a)) + role_term(s, x, st.tac, p, a);
+	if ((g_meaning_rule & 8) && meaning_null_cached(s, a))   // D (12-12 AI 진단): 엔진 판정으로 의미 없는 수 = 대본 점수 0 이하 − 임무 무게 (칸 막대 점수만으로 고르지 않게 · 꼭 탐색할 넷에도 안 듦)
+		return std::min(sc, 0.0f) - g_role_w;
+	return sc;
 }
 
 // 시작 대형 점수: 경기 중 대본과 같은 막대로 — 8 라인 자리(자기 진영까지) · 3 폭 · 10 앞에 남김(가장 앞 선수는 우리 진영 맨 앞 줄)
@@ -1259,6 +1547,8 @@ int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &see
 		if (may(r.acts[i].uid) && r.policy[i] > 0.0f)   // 정책 0 = 탐색 뿌리에서 뺀 수 (성 ① — card_az search)
 			ord.push_back(int(i));
 	std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return r.policy[size_t(a)] > r.policy[size_t(b)]; });
+	if (g_meaning_rule & 16)   // E (12-12 AI 진단): 되풀이 피하기 대안 = 의미 있는 수 먼저 (그 안에서 정책 순)
+		std::stable_partition(ord.begin(), ord.end(), [&](int i) { return act_meaning(s, r.acts[size_t(i)]).cls != MN_NULL; });
 	for (int i : ord)
 		if (fresh(r.acts[size_t(i)]))
 			return i;

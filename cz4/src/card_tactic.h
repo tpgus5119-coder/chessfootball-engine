@@ -91,6 +91,31 @@ void set_keeper_rule(bool on);   // 측정 도구만 (기본 켬 — 끄면 키�
 bool keeper_research(const State &s, const Net &net, const Params &p, Action &a);   // 의미 없는 키퍼 수 = 키퍼 빼고 다시 탐색 (게임 ai_pick · gen3 · 측정 — crisis_pick 다음)
 bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 void set_guard_eps(float e);   // 측정 도구만 (기본 GUARD_EPS)
+// 의미 없이 두지 않기 (12-12 사용자 「모든 선수 모든 행동 가능, 그러나 의미 없이 하지 마라」 · AI 행동 — 규칙 아님 · docs/AI진단_1212.md):
+//   act_meaning = 수 a 의 분류 (진단 도구와 같은 정의 하나) — 두는 팀 쪽에서 둔 앞뒤 판을 엔진 판정 값(공·슛 길·패스 길·공 깊이·상대 슛 길·위기·압박 거리·
+//   상대 패스 길·상대 드리블 칸·상대 버티는 힘·골대)으로 견줌 · 아무것도 안 나아지면 임무(roles_of)가 새로 맞는지
+enum { MN_SHOTG, MN_GAIN, MN_LOSE, MN_REAL, MN_ROLE, MN_NULL };
+struct Meaning {
+	int cls = MN_NULL;   // MN_*
+	int imp = 0, wor = 0;   // 나아진 것 · 나빠진 것 비트 (wor: 1 상대 슛 길 늘림 · 2 위기 늘림 · 4 골대 비움 · 8 공 잃음)
+	bool role = false;   // 임무가 새로 맞음
+};
+struct MFeat {
+	int own = 0, shotT = 0, shotO = 0, passT = 0, passO = 0, reachO = 0, crisis = 0, pressD = 99, bdepth = -1, goalie = 0, ohold = 0;
+};
+MFeat meaning_feat(const State &s, int team);
+Meaning judge_meaning(const State &s, const State &u, const Action &a, int team, const MFeat &f0);   // u = a 를 둔 뒤 판
+Meaning act_meaning(const State &s, const Action &a);   // 엔진 기본 길로 둬 봄
+//   meaning_pick = 게임 ai_pick · 측정 모두 keeper_research 다음 (gen3 은 측정 뒤):
+//   A 고른 수가 의미 없음이면 같은 판의 실질 이득 수(슛·공 얻음·실질 이득) 가운데 1수 값(망)이 고른 수 − TAC_EPS 이상인 것 중 값 최선으로 바꿈
+//   B 이 수를 두면 남은 포인트로 둘 수 있는 수가 「의미 없는 키퍼 수」뿐인 수(차례 끝에 키퍼만 남음)는 피함 (GUARD_EPS 안 다른 수)
+//   C 실질 이득 수를 못 찾은 채우기 수가 해로우면(상대 슛 길·위기 늘림·골대 비움) GUARD_EPS 안의 해롭지 않은 수로 (골대 칸 키퍼 = 다른 골대 칸 · 태세 등)
+//   의미 있는 키퍼 수 · 위기 막는 수는 그대로 둠 (keeper_meaning > 0 · crisis block)
+bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
+void set_meaning_rule(int mask);   // 측정 도구만 (기본 7 = A·B·C 모두 · 0 끔)
+// 월 곁 주의 (12-12 사용자 확정 — 꺼진 상시 존 월 곁에 멈추는 수는 둘 수 있음 · 화면은 주의 표시만): uid 의 상대 팀 월 가운데 능력 2단계 · 상시 존이 지금 꺼짐 ·
+//   다음 상대 차례 시작에 다시 서는 월(엔진 turn_start 를 판 사본에 그대로 돌려 봄 — 골대 칸·체력 0·회복 포함) 중 t 가 곁(1칸)인 월 uid
+void wall_back(const State &s, int uid, V2 t, std::vector<int> &out);
 constexpr float ROLE_W = 1.0f;   // 대본 점수의 임무 맞춤 무게 — 맞으면 +ROLE_W · 깨면 −ROLE_W (허용 폭 TAC_EPS 안에서만 고르는 것은 그대로)
 void set_role_weight(float w);   // 대본의 임무 맞춤 무게 (측정 도구 — 기본 ROLE_W)
 float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)

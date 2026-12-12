@@ -230,6 +230,8 @@ int main(int argc, char **argv) {
 				az::crisis_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
 			if (s.phase == cf::PLAY)   // 키퍼는 의미 있는 수만 (게임 ai_pick 과 같음 · 자리 있는 판만): 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
 				az::keeper_research(s, mine ? fnet : fonet, p, a);
+			if (s.phase == cf::PLAY)   // 의미 없이 두지 않기 (게임 ai_pick 과 같음 · 12-12 A·B·C — docs/AI진단_1212.md)
+				az::meaning_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
 			if (mine && (s.phase == cf::PLAY || s.phase == cf::PLACEMENT)) {
 				const bool exact = az::mirror_exact(s);
 				az::Rec frec;
