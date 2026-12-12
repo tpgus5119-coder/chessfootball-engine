@@ -55,6 +55,10 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("roles2", "team", "phase"), &CardNative::roles2);
 	ClassDB::bind_method(D_METHOD("role_ok", "uid", "role", "t", "x", "y", "path"), &CardNative::role_ok, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("role_hold_ok", "uid", "role"), &CardNative::role_hold_ok);
+	ClassDB::bind_method(D_METHOD("role_able", "uid", "role"), &CardNative::role_able);
+	ClassDB::bind_method(D_METHOD("why_not", "t", "uid", "dx", "dy", "path"), &CardNative::why_not, DEFVAL(Array()));
+	ClassDB::bind_method(D_METHOD("keeper_meaning", "uid", "t", "x", "y"), &CardNative::keeper_meaning);
+	ClassDB::bind_method(D_METHOD("crisis_guard", "uid"), &CardNative::crisis_guard);
 	ClassDB::bind_method(D_METHOD("role_info"), &CardNative::role_info);
 	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
 	ClassDB::bind_method(D_METHOD("slot_info", "tac"), &CardNative::slot_info);
@@ -259,6 +263,7 @@ Dictionary CardNative::get_state() const {
 	d["turn_team"] = s.turn_team;
 	d["ball_owner"] = s.ball_owner;
 	d["pts"] = s.pts;
+	d["role_phase"] = Array::make(ck::az::phase_of(s, cf::HOME), ck::az::phase_of(s, cf::AWAY));   // 팀마다 임무 국면 (0 공격 · 1 수비 · 2 공격 전환 · 3 수비 전환) — 바뀌면 임무가 새로 정해짐 (12-12 「국면 바뀔 때만」)
 	d["bonus"] = int(s.bonus1) - 1;   // 뺏기 덤 = 지금 포인트 0 으로 한 번 둘 수 있는 선수 uid (−1 = 없음 · 12-12)
 	d["pts_turn"] = cf::POINTS_PER_TURN;   // 차례마다 포인트 (기본 2 · 실험 ③ 3 — 포인트 동그라미 수)
 	d["turn_count"] = s.turn_count;
@@ -504,11 +509,45 @@ bool CardNative::role_ok(int uid, int role, int t, int x, int y, const Array &pa
 	return ck::az::role_act_ok(state, team_style(state.players[uid].team).tac, role, a, drawn.empty() ? nullptr : &drawn);
 }
 
+// 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」) — 엔진 why_not 그대로 (ok = 열거 · 길 주면 그 길로 apply)
+Dictionary CardNative::why_not(int t, int uid, int dx, int dy, const Array &path) const {
+	const std::vector<cf::V2> drawn = to_path(path);
+	const ck::WhyNot w = ck::why_not(state, t, uid, cf::V2{ dx, dy }, drawn.empty() ? nullptr : &drawn);
+	auto arr = [](const std::vector<cf::V2> &v) {
+		Array a;
+		for (const cf::V2 &p : v)
+			a.append(Vector2i(p.x, p.y));
+		return a;
+	};
+	Dictionary d;
+	d["ok"] = w.ok;
+	d["reason"] = String::utf8(w.reason);
+	d["need"] = w.need;
+	d["have"] = w.have;
+	d["at"] = Vector2i(w.at.x, w.at.y);
+	d["block"] = arr(w.block);
+	Array by;
+	for (int u : w.by)
+		by.append(u);
+	d["by"] = by;
+	d["path"] = arr(w.path);
+	return d;
+}
+
+bool CardNative::role_able(int uid, int role) const {
+	return uid >= 0 && uid < cf::PLAYERS && ck::az::role_able(role, state.players[uid]);
+}
+int CardNative::keeper_meaning(int uid, int t, int x, int y) const {
+	return ck::az::keeper_meaning(state, ck::Action{ t, uid, cf::V2{ x, y } });
+}
+
 bool CardNative::role_hold_ok(int uid, int role) const {
 	if (uid < 0 || uid >= cf::PLAYERS)
 		return false;
 	return ck::az::role_hold_ok(state, team_style(state.players[uid].team).tac, role, uid);
 }
+
+bool CardNative::crisis_guard(int uid) const { return ck::az::crisis_guard(state, uid); }
 
 void CardNative::set_pref(int uid, int group) { ck::az::set_role_pref(uid, group); }
 int CardNative::get_pref(int uid) const { return ck::az::role_pref(uid); }
@@ -536,7 +575,7 @@ Array CardNative::slot_info(int tac) const {
 	ck::az::Slot f[cf::PER_TEAM];
 	ck::az::formation_of(tac, f);
 	for (const ck::az::Slot &sl : f)
-		out.append(Array::make(sl.name_role, sl.group, sl.r[0], sl.r[1], sl.r[2], sl.r[3], sl.t.x, sl.t.y));
+		out.append(Array::make(sl.name_role, sl.group, sl.r[0], sl.r[1], sl.r[2], sl.r[3], sl.t.x, sl.t.y, sl.r2[0], sl.r2[1], sl.r2[2], sl.r2[3]));   // 8~11 = 국면 둘째 임무 (SLOT_ROLES2)
 	return out;
 }
 
@@ -619,6 +658,10 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 		if (k >= 0)
 			r.action = r.acts[size_t(k)];
 	}
+	if (state.phase == cf::PLAY && p.style.tac >= 0)   // 실점 위기 막기 (12-12 — 막는 선수 1~2명은 허용 폭 GUARD_EPS · 상한 card_tactic crisis_pick)
+		ck::az::crisis_pick(state, g_card_net.loaded() ? &g_card_net : nullptr, r.action, p.uid_mask);
+	if (state.phase == cf::PLAY)   // 키퍼는 의미 있는 수만 (12-12 「키퍼가 의미 없이 나가는 게 이상한 거임」 — 두 모드 AI · 유저가 두는 수는 안 거침): 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
+		ck::az::keeper_research(state, g_card_net, p, r.action);
 	if (exclude_uid >= 0 && only_uid < 0 && state.phase == cf::PLAY)
 		feed_user(r, exclude_uid);
 	put_action(out, r.action);

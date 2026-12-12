@@ -1,6 +1,6 @@
 // 위아래(y) 뒤집기 — 대칭 시험(test.cpp)이 망 입력 거울 표와 대조한다. 판 밖 표시(UNPLACED·UNSET)는 그대로
 #pragma once
-#include "../src/card.h"
+#include "../../gdext/src/card.h"
 
 namespace flipy {
 inline cf::V2 v(cf::V2 p) {

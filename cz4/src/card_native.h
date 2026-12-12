@@ -63,7 +63,11 @@ public:
 	Array roles2(int team, int phase) const;
 	// uid 선수의 수 (t, x, y) 가 임무 role 에 맞나 — az::role_act_ok (그 팀 전술 · 공 임자 임무 = 수 종류 · 자리 임무 = 도착 칸 · 태세 = 제자리)
 	bool role_ok(int uid, int role, int t, int x, int y, const Array &path = Array()) const;   // path = apply 에 넘길 그린 길 (버티기 판정이 실제와 같게 · 12-12)
-	bool role_hold_ok(int uid, int role) const;   // 자리 임무를 지금 칸에서 해내나 (차례 끝 퀘스트 셈 · 12-12)
+	bool role_hold_ok(int uid, int role) const;
+	bool role_able(int uid, int role) const;
+	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)   // 그 선수가 능력상 해낼 수 있는 임무 (능력값만 · 12-12)
+	int keeper_meaning(int uid, int t, int x, int y) const;   // 키퍼 자리 선수 수의 뜻 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기 · 3 패스 배급 · 4 골대 복귀
+	bool crisis_guard(int uid) const;   // 지금 판에서 그 선수가 실점 위기를 막으러 가는 1~2명인가 (그 차례 임무 셈에서 뺌 · 12-12)   // 자리 임무를 지금 칸에서 해내나 (차례 끝 퀘스트 셈 · 12-12)
 	// 임무 표 [[짧은 이름, 쉬운 설명], …] (번호 = 임무 번호 · 0 = 없음 "") — 엔진 한 곳 (az::role_name·role_desc)
 	Array role_info() const;
 	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록(roles 가 자리 임무로) → [[uid, x, y, 묶음, 자리 이름 임무 번호] × PER_TEAM] (판 좌표 · 원정 거울)

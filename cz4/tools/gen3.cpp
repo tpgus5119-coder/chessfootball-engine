@@ -9,6 +9,7 @@
 //   학습 방법: 위아래 거울은 학습기가 한다(국면마다 정확한지 표시 — game 맨 위 비트) · 표본 무게 = 정책 놀람(풀탐색만) · 판 중간 시작 CF_BRANCH(기본 0.15) · 앞 12수 정책 표본 · 가치 목표 λ 0.7 · 보조 목표(공 얻음·잃음·골)
 //   stderr 끝 줄 #gen3 …
 #include "../src/card_az.h"
+#include "../src/card_tactic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -188,6 +189,13 @@ int main(int argc, char **argv) {
 			br_games++, br_kind[bsrc]++;
 		}
 		lg_games += vs_league;
+		az::clear_slots();   // 포메이션 자리 = 게임과 같음 (12-12 — 두 팀 모두 assign_slots · 자리 × 국면 임무 표 · 대본 role_term 이 씀)
+		for (int t = 0; t < 2; t++) {
+			int so[PER_TEAM];
+			az::assign_slots(s, t, tac[t], so);
+			for (int i = 0; i < PER_TEAM; i++)
+				az::set_slot(t * PER_TEAM + i, so[i]);
+		}
 		const size_t r0 = fout.size();
 		std::vector<int> mover;
 		std::vector<float> trk, qv;
@@ -218,6 +226,10 @@ int main(int argc, char **argv) {
 						break;
 					}
 			}
+			if (mt >= 0 && s.phase == cf::PLAY)   // 실점 위기 막기 (게임 ai_pick 과 같음)
+				az::crisis_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
+			if (s.phase == cf::PLAY)   // 키퍼는 의미 있는 수만 (게임 ai_pick 과 같음 · 자리 있는 판만): 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
+				az::keeper_research(s, mine ? fnet : fonet, p, a);
 			if (mine && (s.phase == cf::PLAY || s.phase == cf::PLACEMENT)) {
 				const bool exact = az::mirror_exact(s);
 				az::Rec frec;

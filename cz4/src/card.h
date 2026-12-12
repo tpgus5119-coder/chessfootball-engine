@@ -139,6 +139,20 @@ int shot_tiles(const State &s, const Player &p, V2 out[GOAL_N]);   // 슛이 이
 bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p);   // 그리는 중인 길(화면): 이어진 칸 · 범위 안 · 가장 센 힘으로 이어 갈 수 있나
 bool apply_action(State &s, const Action &a);
 void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>> &out);
+// 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」 — 셈은 열거·apply 와 같은 함수):
+//   ok = 그 수가 합법 수인가 (길 없음 = enumerate_actions 에 있음 · 길 있음 = 그 길로 apply 됨) · reason = 처음 걸리는 것 (ok 면 "")
+//   힘: "zone"(존 — 이동·드리블·땅볼 길·받는 칸·공중볼 떨어지는 칸) · "body"(몸 통과) — need = 이기려면 있어야 하는 처음 힘 · have = 그 길 처음 힘 · at = 처음 지는 칸 · block = 그 길에서 겨룬 존·몸 칸 · by = 처음 지는 칸에서 겨룬 상대
+//   규칙: "성" · "골대 곁" · "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "포인트" · "키퍼" · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · "기타"(시험 0)
+//   path = 기준 길 (주어진 길 · 없으면 처음 힘 − need 가 가장 큰 길 = 가장 덜 지는 길)
+struct WhyNot {
+	bool ok = false;
+	const char *reason = "";
+	int need = 0, have = 0;
+	V2 at{ -1, -1 };
+	std::vector<V2> block, path;
+	std::vector<int> by;
+};
+WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *path = nullptr);
 typedef float (*PathValue)(const State &s, int team, const void *ctx);
 bool value_path(const State &s, const Action &a, PathValue val, const void *ctx, std::vector<V2> &out);
 int assist_value(const State &s, int team);

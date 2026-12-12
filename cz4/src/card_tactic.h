@@ -35,6 +35,7 @@ struct Slot {
 	int name_role = RL_NONE;   // 자리 이름 = 이 임무 이름 (role_name)
 	int group = RG_NONE;       // 기본 묶음 (선호가 고르는 자리) 0 공격 · 1 미드 · 2 수비 · 키퍼 = −1
 	int r[4] = {};             // 국면(Phase 순 — 공격 · 수비 · 공격 전환 · 수비 전환) 첫째 임무 · 그 국면 몫 = role_group(r[국면])
+	int r2[4] = {};            // 국면 둘째 임무 (없음 = 0 — SLOT_ROLES2 · 12-12 「국면마다 임무 1~2개」)
 	V2 t{};                    // 시작·골 뒤 재시작 칸 (홈 좌표)
 };
 void formation_of(int tac, Slot out[PER_TEAM]);
@@ -58,6 +59,12 @@ enum Phase { PH_ATK, PH_DEF, PH_ATK_TR, PH_DEF_TR };
 // team 선수마다 지금 임무 (out[uid] 첫째 · out2[uid] 둘째 — 없으면 RL_NONE · 다른 팀 = RL_NONE) — tac = 그 팀 전술(−1 = 없음) · 막대 값(SL)을 그대로 읽는다.
 // 공 임자 포함 모든 선수(선수 모드 내 선수도 — 같은 계산에서 몫을 나눔)에 첫째 임무가 늘 있다 (경기 중 · 공 임자 있을 때)
 void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS], int out2[PLAYERS] = nullptr);
+// 능력상 해낼 수 있는 임무만 (12-12 사용자 「감독은 그 선수가 능력상 해낼 수 없는 임무를 주지 않는다」) — roles_of 가 끝에 거른다 (게임·gen3 공통)
+//   판정 = 능력값만 (직업·단계·성장 · 마커·체력 같은 판 상황 안 봄 = 결정론) · 못 하면 그 전술의 다음 공 임자 임무 (카테 롱볼 → 전진 · 키퍼 롱볼 → 짧은 연결)
+int kick_reach(const Player &p);   // 능력 최대 킥 범위 (멀티 체력 가득 포함 · 마커 없음)
+int move_reach(const Player &p);   // 능력 최대 무브 범위
+bool role_able(int role, const Player &p);
+int able_role(int tac, int role, int other, const Player &p, bool keeper);
 // 그 팀 지금 국면 (State.poss_team · poss_tc — 화면 player_mode.phase_of 와 같은 셈 · 대본 role_term 이 씀)
 int phase_of(const State &s, int team);
 // uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 키퍼 = 우리 골대 칸 · 압박 = 공 임자 곁 1칸 안 (12-12 도착만) · 뒤에 남음 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
@@ -67,6 +74,23 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 dest);
 bool role_act_ok(const State &s, int tac, int role, const Action &a, const std::vector<V2> *path = nullptr);   // path = 실제로 둘 길 (버티기 판정 — nullptr = 엔진 기본 길)
 // 자리 임무를 지금 칸에서 해내고 있나 (12-12 — 퀘스트는 우리 차례가 끝날 때 이것으로 셈 · 가만히 지킨 것도 1) · 공 임자 임무 = false
 bool role_hold_ok(const State &s, int tac, int role, int uid);
+// 실점 위기 막기 (12-12 「실제 축구처럼」): team 이 수비일 때 위기를 막을 선수 0~2명 (uid · 위기 칸) — 대본은 그 선수만 임무 대신 막기 · 퀘스트는 그 차례 임무 셈에서 뺌
+int crisis_guards(const State &s, int team, int uid_out[2], V2 at_out[2]);
+bool crisis_guard(const State &s, int uid);
+void set_crisis(bool on);   // 측정 도구만 (기본 켬)
+// 위기 막기 고르기 (전술 팀 AI 가 탐색 뒤 부름 — 게임·자가학습·측정 같음): 위기인데 고른 수 a 가 막는 수가 아니면, 막는 선수의 막는 수 가운데
+//   한 수 뒤 망 값이 a 보다 GUARD_EPS 넘게 낮지 않고 · 그 수로 상대 슛 골이 새로 열리지 않는 것 중 값이 가장 높은 수로 바꾼다 (uid_mask = 둘 수 있는 선수 · 0 모두)
+constexpr float GUARD_EPS = 0.15f;
+bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
+// 키퍼는 의미 있는 수만 (12-12 사용자 「키퍼가 의미 없이 나가는 게 이상한 거임. 의미 있이 나가는 건 완전 좋지」 · AI 행동 — 규칙 아님 · 잠그지 않음):
+//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴
+//   keeper_pick = 고른 수가 0 이면 키퍼 수 아닌 것·의미 있는 키퍼 수 가운데 1수 값(망) 최선으로 바꿈 · 게임 ai_pick · gen3 · 측정 모두 crisis_pick 다음
+int keeper_of(const State &s, int team);   // 그 팀 키퍼 자리 선수 uid (자리 없음 = −1)
+int keeper_meaning(const State &s, const Action &a);
+void set_keeper_rule(bool on);   // 측정 도구만 (기본 켬 — 끄면 키퍼 위기 후보·keeper_pick 모두 끔)
+bool keeper_research(const State &s, const Net &net, const Params &p, Action &a);   // 의미 없는 키퍼 수 = 키퍼 빼고 다시 탐색 (게임 ai_pick · gen3 · 측정 — crisis_pick 다음)
+bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
+void set_guard_eps(float e);   // 측정 도구만 (기본 GUARD_EPS)
 constexpr float ROLE_W = 1.0f;   // 대본 점수의 임무 맞춤 무게 — 맞으면 +ROLE_W · 깨면 −ROLE_W (허용 폭 TAC_EPS 안에서만 고르는 것은 그대로)
 void set_role_weight(float w);   // 대본의 임무 맞춤 무게 (측정 도구 — 기본 ROLE_W)
 float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)
