@@ -98,11 +98,12 @@ enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
 int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리
 int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
-// 포위 (spec 2.4 · 12-11): 상하좌우 네 면이 모두 막힘(판 밖·적·아군) — 저장 없이 그 순간 판에서. 수치는 그대로, 공만:
-// 포위된 동료에게 패스 × · 우리 공 임자를 가두는 우리 수 × · 상대 이동이 마지막 면을 막으면 막은 선수가 공(사건 11) · 포위된 선수 태클은 못 뺏음
-bool surrounded(const State &s, const Player &p);
-bool caged(const State &s, const Player &p);   // 포위 묶음 = 네 면 포위 · 공 임자 갇힘(빈칸길 주머니 — 상대가 곁에 올 빈칸길 없음) — spec 2.4
-int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (포위 묶음 = 4 — caged 와 같은 판정) — 망 포위 힌트 (card_az.h CAGE_HINT)
+// 성 꼴 판정 — 규칙 아님 (포위 규칙은 12-12 사용자 확정으로 없앰 「포위라는 것을 없앨 거야. 그냥 AI만 스스로 그렇게 안 하면 됨」).
+// AI 버릇(card_az 탐색 뿌리 — 우리 공 임자를 주머니에 가두는 수를 안 둠)과 망 힌트만 쓴다. 저장 없이 그 순간 판에서
+bool surrounded(const State &s, const Player &p);   // 상하좌우 네 면이 모두 막힘 (판 밖·선수)
+bool caged(const State &s, const Player &p);   // 네 면 막힘 · 공 임자 주머니(상대가 곁에 올 빈칸길 없음 = 성 ① — tools/cz/castle.cpp)
+bool ball_pocketed(const State &s);            // 지금 공 임자가 주머니 = 성 ① (AI 가 스스로 만들지 않는 꼴)
+int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (caged = 4) — 망 힌트 (card_az.h CAGE_HINT)
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 + 직업 단계 (1·2)
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
@@ -118,7 +119,7 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
 struct Event {
-	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음 · 11 포위로 뺏음(a 막은 선수 · b 잃은 선수 · 겨룸 없음) · 12 포위로 날아감(실험 모드 — a 그 선수 · b 이 수를 둔 팀 · at 내린 칸 · path {떠난 칸, 내린 칸})
+	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음 · 12 포위로 날아감(실험 모드 — a 그 선수 · b 이 수를 둔 팀 · at 내린 칸 · path {떠난 칸, 내린 칸})
 	int a, b;
 	V2 at;
 	int va, vb, win;

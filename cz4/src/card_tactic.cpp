@@ -210,6 +210,22 @@ float defend(const State &s, const Sit &x, const float *S, const Player &p, cons
 			- 0.2f * (std::fabs(float(mate_gap(s, p, a.dest)) - g) - std::fabs(float(mate_gap(s, p, p.pos)) - g));   // 9 간격
 }
 
+float g_role_w = ROLE_W;   // 임무 맞춤 무게 (측정 도구만 set_role_weight 로 바꿈)
+
+// 공 없는 선수의 임무 맞춤: 이 수 뒤 임무에 맞으면 +무게 · 맞던 것을 깨면 −무게 · 압박 임무의 태클(곁 태세) = +무게 (공 임자는 holder 가 맡음)
+float role_term(const State &s, const Sit &x, int tac, const Player &p, const Action &a) {
+	if (g_role_w == 0.0f || (a.t != A_MOVE && a.t != A_STANCE) || s.ball_owner == p.uid)
+		return 0.0f;
+	int r[PLAYERS];
+	roles_of(s, x.team, tac, x.atk ? PH_ATK : PH_DEF, r);   // 화면 이름표와 같은 계산 (전환 국면 셈은 화면 몫 — 대본은 공격·수비 둘)
+	const int role = r[p.uid];
+	if (role == RL_NONE)
+		return 0.0f;
+	if (a.t == A_STANCE)
+		return (role == RL_PRESS1 || role == RL_CAGE || role == RL_PRESS) && manhattan(p.pos, x.ball) == 1 ? g_role_w : 0.0f;
+	return g_role_w * (float(role_ok(s, tac, role, p.uid, a.dest)) - float(role_ok(s, tac, role, p.uid, p.pos)));
+}
+
 float score(const State &s, const Action &a, const Style &st) {
 	if (s.phase != PLAY || s.ball_owner < 0 || a.uid < 0 || a.uid >= PLAYERS || st.tac < 0 || st.tac >= TAC_N)
 		return 0.0f;
@@ -218,7 +234,7 @@ float score(const State &s, const Action &a, const Style &st) {
 		return 0.0f;
 	const float *S = SL[st.tac];
 	const Sit x = read(s);
-	return x.atk ? (s.ball_owner == a.uid ? holder(s, x, S, p, a) : runner(s, x, S, p, a)) : defend(s, x, S, p, a);
+	return (x.atk ? (s.ball_owner == a.uid ? holder(s, x, S, p, a) : runner(s, x, S, p, a)) : defend(s, x, S, p, a)) + role_term(s, x, st.tac, p, a);
 }
 
 // 시작 대형 점수: 경기 중 대본과 같은 막대로 — 8 라인 자리(자기 진영까지) · 3 폭 · 10 앞에 남김(가장 앞 선수는 우리 진영 맨 앞 줄)
@@ -316,6 +332,45 @@ void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS]) {
 	}
 }
 
+bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
+	const Player &p = s.players[uid];
+	const int team = p.team;
+	bool hb = false;
+	const Sit x = read_team(s, team, hb);
+	const V2 b = x.ball;
+	switch (role) {
+		case RL_KEEPER:
+			return is_goal_of(team, d);
+		case RL_PRESS1: case RL_CAGE: case RL_PRESS:
+			return manhattan(d, b) <= 1 || manhattan(d, b) < manhattan(p.pos, b);
+		case RL_LAST: case RL_LIBERO: case RL_BLOCK: {
+			if (x.atk)   // 공격 = 라인(막대 8) 위로 안 올라감 · 전술 없음 = 우리 진영
+				return depth(team, d) <= (tac >= 0 && tac < TAC_N ? line_c(SL[tac]) + 1 : W / 2 - 1);
+			const int db = depth(team, b), dd = depth(team, d);   // 수비 = 공과 우리 골대 가운데를 잇는 줄 ±1
+			const float gy = 0.5f * float(H - 1), yl = gy + (float(b.y) - gy) * float(dd) / float(std::max(1, db));
+			return dd < db && std::fabs(float(d.y) - yl) <= 1.5f;
+		}
+		case RL_FRONT: case RL_COUNTER:
+			return depth(team, d) >= W / 2 - 1;
+		case RL_WIDE:
+			return d.y <= 1 || d.y >= H - 2;
+		case RL_RUN: {
+			int last = 0;   // 상대 필드 선수 가운데 그 골대에 가장 가까운 깊이 (우리 쪽에서 본 깊이 = 큰 값)
+			for (const Player &q : s.players)
+				if (q.placed() && q.team != team && !is_goal(q.pos))
+					last = std::max(last, depth(team, q.pos));
+			return depth(team, d) >= last;
+		}
+		case RL_PIVOT: case RL_LINK: {
+			const int m = manhattan(d, b);
+			return m >= 1 && m <= 2;
+		}
+	}
+	return false;
+}
+
+void set_role_weight(float w) { g_role_w = w; }
+
 float tac_slider(int tac, int i) { return tac >= 0 && tac < TAC_N && i >= 0 && i < SL_N ? SL[tac][i] : 5.0f; }
 void set_tac_slider(int tac, int i, float v) {
 	if (tac >= 0 && tac < TAC_N && i >= 0 && i < SL_N)
@@ -356,7 +411,7 @@ int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &see
 		return first;
 	std::vector<int> ord;
 	for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
-		if (may(r.acts[i].uid))
+		if (may(r.acts[i].uid) && r.policy[i] > 0.0f)   // 정책 0 = 탐색 뿌리에서 뺀 수 (성 ① — card_az search)
 			ord.push_back(int(i));
 	std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return r.policy[size_t(a)] > r.policy[size_t(b)]; });
 	for (int i : ord)
