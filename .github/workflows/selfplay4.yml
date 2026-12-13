@@ -45,7 +45,7 @@ jobs:
           CF_BRANCH: "0.3"
           CF_KO: "0.5"
           CF_MODE: "card"
-          CF_TAC: "0.3"
+          CF_TAC: "0.6"
           CF_TAC_GOAL: "0.3"
           CF_PLACE_SEARCH: "0.5"
         run: |
@@ -77,7 +77,7 @@ jobs:
           merge-multiple: true
       - name: pack
         run: |
-          RULES=$(cat cz4/src/card.cpp cz4/src/card.h cz4/src/card_az.cpp cz4/src/card_az.h cz4/src/engine.h cz4/src/card_tactic.cpp cz4/src/card_tactic.h | sha256sum | cut -c1-10)
+          RULES=$( (cat cz4/src/card.cpp cz4/src/card.h cz4/src/card_az.cpp cz4/src/card_az.h cz4/src/engine.h cz4/src/card_tactic.cpp cz4/src/card_tactic.h; grep -v '^#include "' cz4/tools/gen3.cpp) | sha256sum | cut -c1-10)
           echo "RULES=$RULES" >> $GITHUB_ENV
           cat recs/*.bin | xz -6 -T0 > recs4-${{ github.run_id }}-$RULES.bin.xz
           ls -la recs4-*.bin.xz
