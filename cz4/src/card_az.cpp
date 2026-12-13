@@ -542,6 +542,8 @@ static void evaluate(const Net &net, const State &s, const std::vector<Action> &
 int g_team_tac[2] = { -1, -1 };
 float (*g_tac_score)(const State &s, const Action &a, const Style &st) = nullptr;
 float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st) = nullptr;
+float (*g_tac_shape)(const State &s, int team, const Style &st) = nullptr;
+float g_shape_w = 1.0f;
 
 // ---------- 탐색 ----------
 namespace {
@@ -625,6 +627,10 @@ struct Tree {
 			Eval e;
 			evaluate(net, s, nd.acts, e);
 			nd.v = e.v;   // s.turn_team(= mover) 관점
+			if (g_tac_shape && g_shape_w > 0.0f && p.style.tac >= 0 && p.style_team >= 0 && s.phase == PLAY) {   // 팀 모양 (12-13 — 전술 팀 관점 → mover 관점)
+				const float b = g_shape_w * g_tac_shape(s, p.style_team, p.style);
+				nd.v = std::max(-1.0f, std::min(1.0f, nd.v + (nd.mover == p.style_team ? b : -b)));
+			}
 			nd.logits = std::move(e.logits);
 			nd.child.assign(nd.acts.size(), -1);
 			nd.n.assign(nd.acts.size(), 0);
@@ -789,6 +795,25 @@ Result search(const State &s0, const Net &net, const Params &p) {
 			ord[i] = int(i);
 		std::sort(ord.begin(), ord.end(), [&](int a, int b) { return ts[a] > ts[b]; });
 		for (int j = 0, add = 0; j < int(k) && add < 4; j++)
+			if (p.may(r0.acts[ord[j]].uid) && std::find(cand.begin(), cand.end(), ord[j]) == cand.end()) {
+				cand.push_back(ord[j]);
+				add++;
+			}
+		m = int(cand.size());
+	}
+	if (g_tac_shape && g_shape_w > 0.0f && p.style.tac >= 0 && r0.mover == p.style_team) {   // 팀 모양을 가장 많이 올리는 수 SHAPE_CAND 개도 꼭 탐색 (12-13 — 망 상위 후보에 뒤 선수 올리기가 잘 안 들어옴)
+		constexpr int SHAPE_CAND = 4;
+		std::vector<float> sh(k);
+		for (size_t i = 0; i < k; i++) {
+			State t = s0;
+			apply_action(t, r0.acts[i]);
+			sh[i] = g_tac_shape(t, p.style_team, p.style);
+		}
+		std::vector<int> ord(k);
+		for (size_t i = 0; i < k; i++)
+			ord[i] = int(i);
+		std::sort(ord.begin(), ord.end(), [&](int a, int b) { return sh[a] > sh[b]; });
+		for (int j = 0, add = 0; j < int(k) && add < SHAPE_CAND; j++)
 			if (p.may(r0.acts[ord[j]].uid) && std::find(cand.begin(), cand.end(), ord[j]) == cand.end()) {
 				cand.push_back(ord[j]);
 				add++;

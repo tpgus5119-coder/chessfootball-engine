@@ -604,6 +604,14 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 	const Meaning ja = aok ? judge_meaning(s, ua, a, T, f0) : Meaning{};
 	const bool dead_a = aok && keeper_dead_end(ua, T);
 	const float va = !aok ? -2.0f : net ? state_value(ua, T, net) : 0.0f;
+	if (aok && g_shape_w > 0.0f && g_tac_shape && g_team_tac[T] >= 0) {   // 팀 모양을 만드는 수 = 의미 있음 (전술 팀 · 12-13)
+		Style sty;
+		sty.tac = g_team_tac[T];
+		if (g_tac_shape(ua, T, sty) > g_tac_shape(s, T, sty) + 1e-4f) {
+			g_events = ev, g_path = gp;
+			return false;
+		}
+	}
 	const bool want_a = (g_meaning_rule & 1) && ja.cls == MN_NULL;
 	const bool want_b = (g_meaning_rule & 2) && dead_a;
 	const bool want_c = (g_meaning_rule & 4) && ja.cls == MN_NULL && (ja.wor & 7);
@@ -789,8 +797,95 @@ float form_score(const State &, int, const V2 tiles[PER_TEAM], const Style &st) 
 	return S[OUT] >= 1 ? b - float(top - front) : b;
 }
 
+// 팀 모양 점수 (12-13 대표님 「팀 모양 목표」 — 수 하나 점수가 아니라 차례 끝 팀 배치가 목표 모양에 가까운 정도) — 탐색이 마디 값에 더한다 (card_az g_tac_shape)
+//   필드 선수 = 골대 칸·키퍼 자리 빼고 · 깊이 = 우리 골 0 → 상대 골 W−1 · 띠에서 벗어난 칸 수(zone_gap) 평균의 음수 = 0 이 목표
+//   게겐 (무게 0.1): 상대 공 = 전원 상대 진영(W/2~) + 가장 가까운 선수가 공 곁 · 우리 공 = 높은 선(상대 진영 띠 · 반 무게 — 잃자마자 압박할 자리)
+//   티키 (0.05): 우리 공 = 전원 공 깊이 −2 ~ +1 (함께 전진) + 공 곁 2칸 안 동료 둘 (짧은 패스 길)
+//   카테 (0.3): 상대 공 = 가장 앞 한 명은 상대 진영(W/2~) · 나머지는 뒤 1/3(~3)
+//     우리 공 = 「더 기다렸다가 한 번에 역습」(대표님 12-13): 상대 필드 3명 미만이 우리 진영이면 기다림(우리 진영에서 공 지킴 덤)
+//     · 3명 이상 들어오면(뒷공간 — 측정 근거 docs/전술_1213.md) 공 임자 빼고 가장 깊은 한 명이 공이 올 수 있는 칸(엔진 패스 판정 why_not + 실제로 차서 공이 남음)에 서면 덤 · 상대 마지막 필드 줄 뒤면 가장 큼
+//   우리 공 덤은 0 이상 (벌점 꼴이면 뺏는 순간이 나빠 보여 뺏기가 4.0 → 2.3/판으로 줄었음)
+static float shape_raw(const State &s, int team, int tac) {
+	if (s.phase != PLAY || (s.ball_owner < 0 && s.keeper < 0))
+		return 0.0f;
+	bool hb = false;
+	const Sit x = read_team(s, team, hb);
+	int d[PLAYERS], u[PLAYERS], n = 0;
+	for (int i = 0; i < x.nn; i++) {
+		const int q = x.deep[i];
+		if (is_goal_of(team, s.players[q].pos) || g_slot1[q] == 1)
+			continue;
+		u[n] = q, d[n++] = depth(team, s.players[q].pos);   // 얕은 → 깊은 순
+	}
+	if (!n)
+		return 0.0f;
+	const int bd = depth(team, x.ball);
+	float gap = 0.0f, extra = 0.0f;
+	if (tac == 0) {
+		if (x.atk) {
+			for (int i = 0; i < n; i++)
+				gap += float(zone_gap(d[i], W / 2, W - 1));
+			return -0.5f * gap / float(n);
+		}
+		int near = 99;
+		for (int i = 0; i < n; i++)
+			gap += float(zone_gap(d[i], W / 2, W - 1)), near = std::min(near, manhattan(s.players[u[i]].pos, x.ball));
+		extra = float(std::max(0, near - 1));
+	} else if (tac == 1) {
+		if (!x.atk)
+			return 0.0f;
+		int sup = 0;
+		for (int i = 0; i < n; i++) {
+			gap += float(zone_gap(d[i], bd - 2, bd + 1));
+			sup += u[i] != s.ball_owner && manhattan(s.players[u[i]].pos, x.ball) <= 2;
+		}
+		extra = float(std::max(0, 2 - sup));
+	} else {
+		if (x.atk) {
+			if (s.ball_owner < 0)
+				return 0.0f;
+			int k = 0, last = 0;
+			for (const Player &q : s.players)
+				if (q.placed() && q.team != team && !is_goal(q.pos) && g_slot1[q.uid] != 1) {
+					k += depth(team, q.pos) <= W / 2 - 1;
+					last = std::max(last, depth(team, q.pos));
+				}
+			if (k < 3)
+				return bd <= W / 2 - 1 ? 0.5f : 0.25f;   // 기다림 = 우리 진영에서 공 지킴
+			int r = -1;
+			for (int i = n - 1; i >= 0; i--)
+				if (u[i] != s.ball_owner) {
+					r = i;
+					break;
+				}
+			if (r < 0)
+				return 0.5f;
+			const V2 rp = s.players[u[r]].pos;
+			bool ok = why_not(s, A_PASS, s.ball_owner, rp).ok;
+			if (ok) {
+				State t = s;
+				ok = apply_action(t, Action{ A_PASS, s.ball_owner, rp }) && t.ball_team() == team;
+			}
+			if (!ok)
+				return 0.5f;
+			const float run = d[r] > last ? 1.0f : 0.5f * std::max(0.0f, 1.0f - float(zone_gap(d[r], W / 2 + 1, W - 1)) / float(W / 2));
+			return 0.5f + 0.5f * run;
+		}
+		for (int i = 0; i < n; i++)
+			gap += float(i == n - 1 ? zone_gap(d[i], W / 2, W - 1) : zone_gap(d[i], 0, 3));
+	}
+	return -(gap / float(n) + 0.5f * extra);
+}
+
+float shape_score(const State &s, int team, const Style &st) {
+	static constexpr float SHAPE_W[TAC_N] = { 0.1f, 0.05f, 0.3f };   // 게겐·티키·카테 (256탐색 200판 짝 비교로 고름 — docs/전술_1213.md)
+	if (st.tac < 0 || st.tac >= TAC_N)
+		return 0.0f;
+	return SHAPE_W[st.tac] * shape_raw(s, team, st.tac);
+}
+
 struct Reg {
-	Reg() { g_tac_score = score, g_tac_form = form_score; }
+	Reg() { g_tac_score = score, g_tac_form = form_score, g_tac_shape = shape_score; }
 } reg;
 
 } // namespace
