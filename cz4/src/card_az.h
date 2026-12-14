@@ -45,8 +45,12 @@ constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 �
 // 포위 힌트 (12-11 · 켤지 사용자에게 묻는 중 — 켜고 끄는 곳은 이 상수 하나): 선수마다 막힌 면 수 0~4 (card.cpp cage_sides — 포위·갇힘 판정과 같은 함수 · 갇힘 = 4)
 constexpr bool CAGE_HINT = true;
 constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 수)·NF + 칸 (골대 칸 선수 = 두 칸 모두) · 끄면 0칸
-constexpr int SPARSE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
-static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 9746 : 8786), "입력 칸 수 (판 12×8 · 5명 · 직업 12 · 성장 5단계) — tools/az/train.py 와 같게 (gen3 --tables)");
+// 임무 (12-13 대표님 「망이 전술이랑 임무도 직접 배우게」): 선수마다 지금 임무 첫째·둘째 (card_tactic roles_of — 그 팀 전술 g_team_tac · 국면 phase_of · 대본·화면과 같은 계산)
+//   (rel·ROLE_IN + 임무 − 1)·NF + 칸 · 임무 없음은 칸 없음 · 맨 뒤에 붙여 옛 입력 번호는 그대로 (망 수술 = 새 판 줄기 무게 0 — tools/az/train.py --grow)
+constexpr int ROLE_IN = 21;                            // card_tactic.h RL_N − 1 (임무 없음 뺌 — 거기서 static_assert)
+constexpr int OFF_ROLE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
+constexpr int SPARSE = OFF_ROLE + 2 * ROLE_IN * NF;
+static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 13778 : 12818), "입력 칸 수 (판 12×8 · 5명 · 직업 12 · 성장 5단계 · 임무 21) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 320;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·5대5)
 
@@ -85,10 +89,11 @@ const Mirror &mirror();
 bool mirror_exact(const State &s);
 
 // ---------- 망 — 머리표 MAGIC = 망 형식 판 · fp32 · ResNet 만 (다른 망은 거절 → 망 없음 = 탐색+손평가) ----------
-// "CFZ5" 10×6·4대4 (옛) · "CFZ6"·"CFZ7" 12×8·5대5 (포위 힌트 끔·켬 — 12-11) · "CFZ8" + 성장 5단계 (스탯 눈금 3 · 직업 2단계 · 수 범위 9) · "CFZ9" + 되돌림 패스 금지 칸 (12-12) — 입력·수 칸 수가 바뀌면 올린다
+// "CFZ5" 10×6·4대4 (옛) · "CFZ6"·"CFZ7" 12×8·5대5 (포위 힌트 끔·켬 — 12-11) · "CFZ8" + 성장 5단계 (스탯 눈금 3 · 직업 2단계 · 수 범위 9) · "CFZ9" + 되돌림 패스 금지 칸 (12-12)
+// · "CFZB" + 임무 판 42장 (12-13 — CFZ9 망은 train.py --grow 로 옮김) — 입력·수 칸 수가 바뀌면 올린다
 // KataGo 꼴 작은 판: 칸 입력 판 P장(W×H) 3×3 줄기 + 칸 없는 입력 → 채널 덤 · 잔차 블록 B개(3×3 두 번 · 가운데 전역 평균 덤)
 //   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치·정책 머리 (파일의 보조 머리는 학습 목표용 — 건너뜀)
-constexpr int MAGIC = CAGE_HINT ? 0x395A4643 : 0x415A4643;   // "CFZ9" (힌트 켬 — 지금) · "CFZA" (힌트 끔)
+constexpr int MAGIC = CAGE_HINT ? 0x425A4643 : 0x435A4643;   // "CFZB" (힌트 켬 — 지금) · "CFZC" (힌트 끔)
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 struct Net {
 	bool ok = false;
@@ -120,6 +125,11 @@ extern float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM]
 //   탐색이 마디 값에 더하고(뿌리 전술 팀 관점) · 뿌리 후보에 모양을 가장 많이 올리는 수 SHAPE_CAND 개를 꼭 넣는다
 extern float (*g_tac_shape)(const State &s, int team, const Style &st);
 extern float g_shape_w;   // 더하는 배율 (기본 1 · 0 = 끔 — 측정 도구용)
+// 임무 덤 (card_tactic.cpp role_reward — 12-13 · 없으면 끔): 전술 팀이 둔 수 a 가 그 선수 임무를 따르는 정도 (대본 임무 맞춤과 같은 셈 × 무게).
+//   탐색이 가지(수)마다 보상으로 더한다 — 뿌리에서 잎까지 지난 전술 팀 수의 덤 합이 그 가지 값에 들어가 개선 정책(학습 목표)으로 배어든다
+extern float (*g_tac_role)(const State &s, const Action &a, const Style &st);
+// 망 입력 임무 (card_tactic.cpp roles_of — 없으면 임무 칸 없음): team 선수마다 첫째·둘째 임무 (그 팀 g_team_tac · phase_of)
+extern void (*g_tac_roles)(const State &s, int team, int out[PLAYERS], int out2[PLAYERS]);
 
 struct Params {
 	int style_team = -1;   // 이 팀 뿌리에만 전술 대본 (−1 = 없음)

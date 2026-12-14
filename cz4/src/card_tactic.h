@@ -16,6 +16,7 @@ constexpr int SL_N = 10;    // 막대 수 (번호 1~10 = 칸 0~9)
 // 14~ = 12-12 「감독이 모든 선수에게 임무 · 내 선수 포함 · 한 상황에 둘까지」: 공 임자 5 (슛·전진·짧은 연결·롱볼·버티기) · 빈칸 채움 3 (좁히기·패스길 막기·대인 마크)
 enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_LIBERO, RL_BLOCK, RL_PRESS1, RL_CAGE, RL_FRONT, RL_COUNTER, RL_PIVOT, RL_LINK, RL_RUN, RL_WIDE, RL_PRESS,
 	RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_LONG, RL_HOLD, RL_SHIFT, RL_LANE, RL_MARK, RL_N };
+static_assert(RL_N - 1 == ROLE_IN, "망 입력 임무 판 수 (card_az.h ROLE_IN) = 임무 수 − 없음 — 임무를 늘리면 망 형식(MAGIC)도 올린다");
 const char *role_name(int role);   // 짧은 이름 (RL_NONE = "")
 // 임무 묶음 (선호 포지션 — 12-12 사용자 「선호 포지션 그대로 넣어」): 0 공격 · 1 미드 · 2 수비 · −1 = 묶음 없음(없음·키퍼) — 표·이유 = card_tactic.cpp role_group
 enum RoleGroup { RG_NONE = -1, RG_ATK = 0, RG_MID = 1, RG_DEF = 2 };
@@ -118,6 +119,10 @@ void set_meaning_rule(int mask);   // 측정 도구만 (기본 7 = A·B·C 모�
 void wall_back(const State &s, int uid, V2 t, std::vector<int> &out);
 constexpr float ROLE_W = 1.0f;   // 대본 점수의 임무 맞춤 무게 — 맞으면 +ROLE_W · 깨면 −ROLE_W (허용 폭 TAC_EPS 안에서만 고르는 것은 그대로)
 void set_role_weight(float w);   // 대본의 임무 맞춤 무게 (측정 도구 — 기본 ROLE_W)
+// 탐색 임무 덤 (12-13 대표님 「망이 임무도 직접 배우게」 · card_az g_tac_role): 전술 팀 수마다 대본 임무 맞춤(임무 하나 ±ROLE_W) × 이 값을 가지 보상으로.
+//   임무 둘을 다 따르는 수 = 2 × 0.03 = 0.06 = TAC_EPS — 대본이 「값이 최선 − 허용 폭 안이면 임무 쪽」으로 고르던 폭과 같은 크기를 탐색 값에 준다 (팀 모양 덤과 같은 꼴 · 정책 목표로 배어듦)
+constexpr float ROLE_SEARCH_W = TAC_EPS / 2.0f;
+void set_role_search(float w);   // 측정 도구만 (0 = 임무 덤 끔)
 float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)
 void set_tac_slider(int tac, int i, float v);  // 측정 도구가 고친다
 

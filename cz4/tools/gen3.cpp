@@ -3,7 +3,8 @@
 //     - = 망 없음 (손평가 가치 탐색 — 첫 바퀴) · 망 이름 앞 「이름:」 앞머리는 떼고 읽는다 (loopf.py 가 붙임)
 //     상대 망 + 리그 비율 = 그 비율의 판은 배우는 쪽(무작위 한 팀)만 이 망, 상대는 상대 망 — 배우는 쪽 수만 남긴다
 //   판: 경기 전 무작위 (card_az random_prematch — 75 % 무작위 선수단 6명 중 선발 5 · 25 % 드래프트 · 대형 = 팀마다 40 % 망이 찾은 배치(search_form) · 나머지 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
-//     CF_PLACE_SEARCH(기본 0) 몫의 판은 배치 단계도 탐색해 기록 · CF_TAC(기본 0.3) = 팀마다 전술 대본 확률
+//     CF_PLACE_SEARCH(기본 1 — 12-13 판 중간 시작 빼고 모든 판 · 판당 시간 +6 %) 몫의 판은 배치 단계도 탐색해 기록 · 나머지 판의 CF_GAME_FORM(기본 0.5) 몫 = 게임 대형(전술 포메이션) 킥오프 · CF_TAC(기본 0.3) = 팀마다 전술 대본 확률
+//     전술 팀 수는 탐색이 팀 모양(마디 값)·임무 덤(가지 보상)을 더한 개선 정책을 정책 목표로 남긴다 — 망 입력의 전술·임무 칸과 함께 망이 전술·임무를 직접 배운다 (12-13)
 //   gen3 --tables <파일> = 거울·판 입력 표를 써 두고 끝 (tools/az/train.py 가 읽는다)
 //   점수: 승 +1 · 무 0 · 패 −1 (엔진 규칙 — 2골 먼저 또는 TURN_CAP 차례에 골 많은 팀 · 같으면 무승부 — 자가학습 판은 golden 0)
 //   학습 방법: 위아래 거울은 학습기가 한다(국면마다 정확한지 표시 — game 맨 위 비트) · 표본 무게 = 정책 놀람(풀탐색만) · 판 중간 시작 CF_BRANCH(기본 0.15) · 앞 12수 정책 표본 · 가치 목표 λ 0.7 · 보조 목표(공 얻음·잃음·골)
@@ -148,7 +149,9 @@ int main(int argc, char **argv) {
 	constexpr double LAMBDA = 0.7, MISS_V = 1.0;   // 가치 목표 λ · 「가치가 크게 틀림」 문턱
 	std::vector<az::Rec> fout;
 	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {}, place_games = 0;
-	const double place_frac = envf("CF_PLACE_SEARCH", 0.0);   // 배치를 탐색해 배우는 판 몫
+	const double place_frac = envf("CF_PLACE_SEARCH", 1.0);   // 배치를 탐색해 배우는 판 몫 (12-13 대표님 「배치도 마스터」 — 모든 판)
+	const double gform_frac = envf("CF_GAME_FORM", 0.5);   // 배치 탐색이 아닌 판 가운데 게임 대형(전술 포메이션) 킥오프 몫 (12-14) — 나머지 = random_prematch
+	long long gform_games = 0;
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
 	State pool[3];   // 판 중간 시작 후보 — 0 가치가 크게 틀림 · 1 골 직전 · 2 공 뺏긴 직후 (갈래마다 저수지 표본 하나)
@@ -182,6 +185,20 @@ int main(int argc, char **argv) {
 				for (int t = 0; t < 2; t++)
 					az::random_lineup(s, t, rng.next());
 			place_games++;
+		} else if (rng.unit() < gform_frac) {   // 게임 대형 (12-14): 게임은 킥오프를 전술 포메이션 칸(formation_of · assign_slots — card_native choose_lineup)에서 시작한다 → 그 킥오프도 배운다
+			for (int t = 0; t < 2; t++)
+				az::random_lineup(s, t, rng.next());
+			az::Form f[2];
+			for (int t = 0; t < 2; t++) {
+				int so[PER_TEAM];
+				az::Slot sl[PER_TEAM];
+				az::assign_slots(s, t, tac[t], so);
+				az::formation_of(tac[t], sl);
+				for (int i = 0; i < PER_TEAM; i++)
+					f[t].t[i] = sl[so[i]].t;
+			}
+			az::place_forms(s, f);
+			gform_games++;
 		} else
 			az::random_prematch(s, rng.next(), &fnet);   // 팀마다 40 % 는 지금 망이 찾은 배치
 		if (bsrc >= 0) {
@@ -302,8 +319,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2],
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games);
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games);
 	return 0;
 }

@@ -125,6 +125,17 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		if (CAGE_HINT && s.phase == PLAY)   // 포위 힌트: 막힌 면 수 0~4 (갇힘 = 4)
 			addp(in, OFF_BLOCK + (rel * 5 + cage_sides(s, q)) * NF, q, team);
 	}
+	if (g_tac_roles && s.phase == PLAY)   // 임무 첫째·둘째 (팀마다 그 팀 전술·국면 — 대본·화면과 같은 계산)
+		for (int t = 0; t < 2; t++) {
+			int r1[PLAYERS], r2[PLAYERS];
+			g_tac_roles(s, t, r1, r2);
+			const int rel = t == team ? 0 : 1;
+			for (const Player &q : s.players)
+				if (q.team == t && q.placed())
+					for (const int r : { r1[q.uid], r2[q.uid] })
+						if (r > 0 && r <= ROLE_IN)
+							addp(in, OFF_ROLE + (rel * ROLE_IN + r - 1) * NF, q, team);
+		}
 	if (s.phase == PLAY && s.turn_team >= 0)   // 두는 팀: 이번 차례에 행동한 선수 칸
 		for (const Player &q : s.players)
 			if (q.placed() && q.team == s.turn_team && q.acted)
@@ -250,7 +261,7 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 } };
+		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 }, { OFF_ROLE, 2 * ROLE_IN } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -326,7 +337,12 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	};
 	ok = false;
 	int head[10];
-	if (!take(head, sizeof(head)) || head[0] != MAGIC || head[1] != 1 || head[2] != SPARSE || head[3] != DENSE || head[6] != NA ||
+	// 옛 형식 CFZ9 (임무 판 42장 없음 — 12-13 전 망 · 게임 assets/ai/card.bin)도 받는다: 빠진 판 무게 = 0 (train.py --grow 와 같은 망 수술 · 값·정책 그대로)
+	constexpr int MAGIC_CFZ9 = 0x395A4643, SPARSE_CFZ9 = SPARSE - 2 * ROLE_IN * NF;
+	if (!take(head, sizeof(head)))
+		return false;
+	const bool old9 = CAGE_HINT && head[0] == MAGIC_CFZ9 && head[2] == SPARSE_CFZ9;
+	if ((!old9 && (head[0] != MAGIC || head[2] != SPARSE)) || head[1] != 1 || head[3] != DENSE || head[6] != NA ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
 	h2 = head[5];
@@ -335,7 +351,9 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	ch = head[9];
 	const Mirror &m = mirror();
 	const size_t C = size_t(ch);
-	bool good = takev(ws, size_t(m.planes) * 9 * C) && takev(wg, size_t(m.globs + DENSE) * C) && takev(bs, C);
+	const size_t planes_in = size_t(m.planes - (old9 ? 2 * ROLE_IN : 0));
+	bool good = takev(ws, planes_in * 9 * C) && takev(wg, size_t(m.globs + DENSE) * C) && takev(bs, C);
+	ws.resize(size_t(m.planes) * 9 * C, 0.0f);   // 옛 형식이면 임무 판 줄기 0
 	c1.resize(blocks), cb1.resize(blocks), q.resize(blocks), c2.resize(blocks), cb2.resize(blocks);
 	for (int k = 0; k < blocks && good; k++)
 		good = takev(c1[k], 9 * C * C) && takev(cb1[k], C) && takev(q[k], C * C) && takev(c2[k], 9 * C * C) && takev(cb2[k], C);
@@ -544,6 +562,8 @@ float (*g_tac_score)(const State &s, const Action &a, const Style &st) = nullptr
 float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st) = nullptr;
 float (*g_tac_shape)(const State &s, int team, const Style &st) = nullptr;
 float g_shape_w = 1.0f;
+float (*g_tac_role)(const State &s, const Action &a, const Style &st) = nullptr;
+void (*g_tac_roles)(const State &s, int team, int out[PLAYERS], int out2[PLAYERS]) = nullptr;
 
 // ---------- 탐색 ----------
 namespace {
@@ -599,6 +619,7 @@ struct Node {
 	std::vector<int> child;    // 마디 번호 (−1 = 아직)
 	std::vector<int> n;        // 자식 방문 수
 	std::vector<double> w;     // 자식 가치 합 (이 마디 mover 관점)
+	std::vector<float> rw;     // 수마다 임무 덤 (전술 팀 관점 · 자식을 만들 때 셈 — 전술 팀 마디만 · 비면 0)
 	int N = 0;                 // 자식 방문 합
 };
 
@@ -635,6 +656,8 @@ struct Tree {
 			nd.child.assign(nd.acts.size(), -1);
 			nd.n.assign(nd.acts.size(), 0);
 			nd.w.assign(nd.acts.size(), 0.0);
+			if (g_tac_role && p.style.tac >= 0 && nd.mover == p.style_team && s.phase == PLAY)
+				nd.rw.assign(nd.acts.size(), 0.0f);
 		}
 		nodes.push_back(std::move(nd));
 		return int(nodes.size()) - 1;
@@ -707,6 +730,8 @@ struct Tree {
 			Node &nd = nodes[cur];
 			path.push_back({ cur, ai });
 			if (nd.child[ai] == -1) {
+				if (!nd.rw.empty())   // 임무 덤 (12-13 — 가지 보상: 이 수를 지나는 모든 시뮬레이션 값에 들어간다)
+					nd.rw[ai] = g_tac_role(nd.s, nd.acts[ai], p.style);
 				State c = nd.s;
 				apply_action(c, nd.acts[ai]);
 				int ci = make(c, nd.mover);
@@ -724,15 +749,18 @@ struct Tree {
 			}
 			ai = pick_child(cn);
 		}
+		double acc = 0.0;   // 이 가지 아래(이 수 포함) 임무 덤 합 — 전술 팀 관점
 		for (auto it = path.rbegin(); it != path.rend(); ++it) {
 			Node &nd = nodes[it->first];
-			double val = nd.mover == leaf_mover ? leaf : -leaf;
+			if (!nd.rw.empty())
+				acc += nd.rw[it->second];
+			double val = (nd.mover == leaf_mover ? leaf : -leaf) + (nd.mover == p.style_team ? acc : -acc);
 			nd.n[it->second] += 1;
 			nd.w[it->second] += val;
 			nd.N += 1;
 		}
 		Node &r = nodes[root];
-		return r.mover == leaf_mover ? leaf : -leaf;
+		return (r.mover == leaf_mover ? leaf : -leaf) + (r.mover == p.style_team ? acc : -acc);
 	}
 };
 
@@ -891,7 +919,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	double rv = 0.0;
 	for (size_t i = 0; i < k; i++)
 		rv += pi[i] * q[i];
-	res.root_v = float(rv);
+	res.root_v = float(std::max(-1.0, std::min(1.0, rv)));   // 덤(모양·임무)이 더해져도 가치 목표 범위 안
 	return res;
 }
 

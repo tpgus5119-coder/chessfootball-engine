@@ -878,14 +878,28 @@ static float shape_raw(const State &s, int team, int tac) {
 }
 
 float shape_score(const State &s, int team, const Style &st) {
-	static constexpr float SHAPE_W[TAC_N] = { 0.1f, 0.05f, 0.3f };   // 게겐·티키·카테 (256탐색 200판 짝 비교로 고름 — docs/전술_1213.md)
+	static constexpr float SHAPE_W[TAC_N] = { 0.5f, 0.1f, 0.5f };   // 게겐·티키·카테 — 대표님 12-14 (나) 확정 (3×3 상성만 기준 · docs/전술_1213.md)
 	if (st.tac < 0 || st.tac >= TAC_N)
 		return 0.0f;
 	return SHAPE_W[st.tac] * shape_raw(s, team, st.tac);
 }
 
+// 탐색 임무 덤 (card_az g_tac_role — 12-13): 대본 임무 맞춤(role_term · 위기 막기 먼저)과 같은 셈 × 무게 — 대본이 따로 셈하지 않게 한 함수
+float g_role_search = ROLE_SEARCH_W;
+float role_reward(const State &s, const Action &a, const Style &st) {
+	if (g_role_search == 0.0f || s.phase != PLAY || s.ball_owner < 0 || a.uid < 0 || a.uid >= PLAYERS || st.tac < 0 || st.tac >= TAC_N)
+		return 0.0f;
+	const Player &p = s.players[a.uid];
+	if (p.team != s.turn_team || !p.placed())
+		return 0.0f;
+	return g_role_search * role_term(s, read(s), st.tac, p, a);
+}
+
+// 망 입력 임무 (card_az g_tac_roles): 그 팀 전술·국면 그대로 — 화면 이름표·대본과 같은 계산
+void roles_now(const State &s, int team, int out[PLAYERS], int out2[PLAYERS]) { roles_of(s, team, g_team_tac[team], phase_of(s, team), out, out2); }
+
 struct Reg {
-	Reg() { g_tac_score = score, g_tac_form = form_score, g_tac_shape = shape_score; }
+	Reg() { g_tac_score = score, g_tac_form = form_score, g_tac_shape = shape_score, g_tac_role = role_reward, g_tac_roles = roles_now; }
 } reg;
 
 } // namespace
@@ -1326,7 +1340,8 @@ const int SLOT_ROLES2[TAC_N + 1][PER_TEAM][4] = {
 	{ {}, {}, { 0, 0, 0, RL_LANE }, {}, { 0, 0, 0, RL_LANE } },
 	{ {}, {}, {}, { 0, 0, 0, RL_MARK }, { 0, 0, RL_RUN, 0 } },
 };
-// 자리 맞는 직업 [전술 + 1][자리][직업 번호 0~15] — 0 안 맞음 · 1 보통 · 2 잘 맞음. 측정 전 = 모두 보통 (docs/전술설계_1212.md 측정으로 채움)
+// 자리 맞는 직업 [전술 + 1][자리][직업 번호 0~15] — 0 안 맞음 · 1 보통 · 2 잘 맞음. 12-14 측정으로 채움 (docs/전술_1213.md 직업×자리 180칸 — 64탐색 6,000판 ·
+//   같은 자리 평균 대비 승률 효과가 95 % 폭의 1.5배 넘게 0 에서 먼 칸만 · 나머지 보통). 전술 없음 = 세 전술 모두 같은 쪽으로 뚜렷한 키퍼 칸만 (헌터 +21~24 · 스프린터 −13~−14 %p)
 int JOB_FIT[TAC_N + 1][PER_TEAM][16];
 struct FitInit {
 	FitInit() {
@@ -1334,6 +1349,33 @@ struct FitInit {
 			for (auto &b : a)
 				for (int &v : b)
 					v = 1;
+		JOB_FIT[0][0][6] = 2;   // 없음 자리 0 헌터
+		JOB_FIT[0][0][10] = 0;   // 없음 자리 0 스프린터
+		JOB_FIT[1][0][6] = 2;   // 게겐 자리 0 헌터
+		JOB_FIT[1][0][10] = 0;   // 게겐 자리 0 스프린터
+		JOB_FIT[1][1][10] = 2;   // 게겐 자리 1 스프린터
+		JOB_FIT[1][1][15] = 0;   // 게겐 자리 1 엔진
+		JOB_FIT[1][2][15] = 0;   // 게겐 자리 2 엔진
+		JOB_FIT[1][3][15] = 0;   // 게겐 자리 3 엔진
+		JOB_FIT[1][4][2] = 0;   // 게겐 자리 4 타워
+		JOB_FIT[1][4][15] = 0;   // 게겐 자리 4 엔진
+		JOB_FIT[2][0][6] = 2;   // 티키 자리 0 헌터
+		JOB_FIT[2][0][10] = 0;   // 티키 자리 0 스프린터
+		JOB_FIT[2][1][15] = 0;   // 티키 자리 1 엔진
+		JOB_FIT[2][3][15] = 0;   // 티키 자리 3 엔진
+		JOB_FIT[2][4][15] = 0;   // 티키 자리 4 엔진
+		JOB_FIT[3][0][2] = 2;   // 카테 자리 0 타워
+		JOB_FIT[3][0][3] = 0;   // 카테 자리 0 트릭스터
+		JOB_FIT[3][0][6] = 2;   // 카테 자리 0 헌터
+		JOB_FIT[3][0][10] = 0;   // 카테 자리 0 스프린터
+		JOB_FIT[3][1][8] = 2;   // 카테 자리 1 월
+		JOB_FIT[3][1][15] = 0;   // 카테 자리 1 엔진
+		JOB_FIT[3][2][14] = 2;   // 카테 자리 2 부스터
+		JOB_FIT[3][2][15] = 0;   // 카테 자리 2 엔진
+		JOB_FIT[3][3][14] = 2;   // 카테 자리 3 부스터
+		JOB_FIT[3][3][15] = 0;   // 카테 자리 3 엔진
+		JOB_FIT[3][4][10] = 2;   // 카테 자리 4 스프린터
+		JOB_FIT[3][4][15] = 0;   // 카테 자리 4 엔진
 	}
 } fit_init;
 
@@ -1598,6 +1640,7 @@ const char *role_desc(int r) {
 }
 
 void set_role_weight(float w) { g_role_w = w; }
+void set_role_search(float w) { g_role_search = w; }
 
 float tac_slider(int tac, int i) { return tac >= 0 && tac < TAC_N && i >= 0 && i < SL_N ? SL[tac][i] : 5.0f; }
 void set_tac_slider(int tac, int i, float v) {
