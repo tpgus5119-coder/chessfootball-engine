@@ -1,0 +1,45 @@
+name: kv
+# 킥오프 가치 검증 (cz4/tools/kv.cpp) — 작업 10개 × 코어 4개. 망 = release "exp" 자산
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {description: "pair · slot · grow", required: true}
+      net: {description: "망 (release exp 자산)", required: true}
+      env: {description: "환경 변수들", default: "KV_LV=1 KV_T=9"}
+      n: {description: "프로세스당 짝 수", default: "5"}
+      games: {description: "짝마다 판수", default: "16"}
+      sims: {description: "탐색", default: "64"}
+      seed: {description: "시드", default: "1"}
+run-name: "kv ${{ github.event.inputs.mode }} · ${{ github.event.inputs.env }}"
+permissions:
+  contents: read
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - run: c++ -O3 -std=c++17 -march=native -ffp-contract=off cz4/tools/kv.cpp cz4/src/card.cpp cz4/src/card_az.cpp cz4/src/card_tactic.cpp -o kv
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          M: ${{ github.event.inputs.mode }}
+          F: ${{ github.event.inputs.net }}
+          E: ${{ github.event.inputs.env }}
+          C: ${{ github.event.inputs.n }}
+          G: ${{ github.event.inputs.games }}
+          N: ${{ github.event.inputs.sims }}
+          D: ${{ github.event.inputs.seed }}
+        run: |
+          gh release download exp -p "$F" -D . --clobber
+          for i in 0 1 2 3; do env $E ./kv "$M" "$F" "$C" "$G" "$N" "$((D * 1000 + ${{ matrix.k }} * 10 + i))" > "k_${{ matrix.k }}_$i.txt" & done
+          wait
+          cat k_*.txt | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kv-${{ matrix.k }}
+          path: k_*.txt
+          retention-days: 3
