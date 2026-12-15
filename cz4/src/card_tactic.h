@@ -1,5 +1,5 @@
 #pragma once
-// 전술 대본 막대 12개 — 값과 뜻 = card_tactic.cpp 머리
+// 전술 대본 막대 11개 — 값과 뜻 = card_tactic.cpp 머리
 // 막대 표는 여기 한 곳뿐 — 커리어(core/career.gd)는 전술 번호만 넘긴다. 허용 폭 = card_az.h TAC_EPS 하나 (게임·자가학습 같음)
 #include <cstdint>
 #include <vector>
@@ -11,13 +11,13 @@ namespace card {
 namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
-constexpr int SL_N = 12;    // 막대 수 (번호 1~12 = 칸 0~11 · 11·12 = 키퍼 전진)
+constexpr int SL_N = 11;    // 막대 수 (번호 1~11 = 칸 0~10 · 11 = 키퍼 나가 뺏기)
 // 임무(역할) 번호 — 이름·설명 = role_name·role_desc (이 표 한 곳 · 화면은 CardNative.role_info) · 대본 점수가 임무 맞춤(role_act_ok)을 더한다 (12-12)
 // 14~ = 12-12 「감독이 모든 선수에게 임무 · 내 선수 포함 · 한 상황에 둘까지」: 공 임자 5 (슛·전진·짧은 연결·롱볼·버티기) · 빈칸 채움 3 (좁히기·패스길 막기·대인 마크)
 enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_LIBERO, RL_BLOCK, RL_PRESS1, RL_CAGE, RL_FRONT, RL_COUNTER, RL_PIVOT, RL_LINK, RL_RUN, RL_WIDE, RL_PRESS,
 	RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_LONG, RL_HOLD, RL_SHIFT, RL_LANE, RL_MARK, RL_N,
-	RL_SWEEPER = RL_N, RL_BUILDER, RL_ALL };   // 키퍼 자리 이름 둘 (스위퍼 키퍼 · 빌드업 키퍼 — 전술 막대 11·12 가 켜진 팀): 판정·묶음은 키퍼와 같은 함수 · 망 입력은 키퍼 칸 그대로(net_role — 망 형식 안 바뀜)
-inline bool keeper_role(int r) { return r == RL_KEEPER || r == RL_SWEEPER || r == RL_BUILDER; }
+	RL_SWEEPER = RL_N, RL_ALL };   // 키퍼 자리 이름 하나 더 (스위퍼 키퍼 — 전술 막대 11 이 켜진 팀): 판정·묶음은 키퍼와 같은 함수 · 망 입력은 키퍼 칸 그대로(net_role — 망 형식 안 바뀜)
+inline bool keeper_role(int r) { return r == RL_KEEPER || r == RL_SWEEPER; }
 inline int net_role(int r) { return keeper_role(r) ? int(RL_KEEPER) : r; }
 static_assert(RL_N - 1 == ROLE_IN, "망 입력 임무 판 수 (card_az.h ROLE_IN) = 임무 수 − 없음 — 임무를 늘리면 망 형식(MAGIC)도 올린다");
 const char *role_name(int role);   // 짧은 이름 (RL_NONE = "")
@@ -90,14 +90,12 @@ void set_crisis(bool on);   // 측정 도구만 (기본 켬)
 constexpr float GUARD_EPS = 0.15f;
 bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 // 키퍼는 의미 있는 수만 (12-12 사용자 「키퍼가 의미 없이 나가는 게 이상한 거임. 의미 있이 나가는 건 완전 좋지」 · AI 행동 — 규칙 아님 · 잠그지 않음):
-//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴 · 5 나가 뺏기 · 6 빌드업 받을 곳 (keeper_out)
+//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴 · 5 나가 뺏기 (keeper_out)
 //   keeper_pick = 고른 수가 0 이면 키퍼 수 아닌 것·의미 있는 키퍼 수 가운데 1수 값(망) 최선으로 바꿈 · 게임 ai_pick · gen3 · 측정 모두 crisis_pick 다음
 int keeper_of(const State &s, int team);   // 그 팀 키퍼 자리 선수 uid (자리 없음 = −1)
-// 키퍼 전진 (12-15 대표님 — 두 장면 · 함수 하나 · 전술 막대 11·12 값만 다름): 키퍼 자리 선수 uid 가 칸 d 로 나가는 것이 뜻 있는 자리인가
-//   KO_SWEEP = 나가 뺏기 (막대 11 = 공 깊이 한도) · KO_BUILD = 빌드업 받을 곳 (막대 12 = 나가는 칸 수) · KO_NONE = 아님 — 조건·근거 = card_tactic.cpp keeper_out
-//   keeper_meaning 5 = 나가 뺏기 · 6 = 빌드업 · role_ok(키퍼 임무) 도 이 함수 · 게임 AI·자가학습·측정 같음
-enum KeeperOut { KO_NONE, KO_SWEEP, KO_BUILD };
-int keeper_out(const State &s, int uid, V2 d, bool strong = false);
+// 키퍼 전진 = 나가 뺏기 (12-15 대표님 · 전술 막대 11 = 공 깊이 한도 · 0 = 안 나감): 키퍼 자리 선수 uid 가 칸 d 로 나가는 것이 뜻 있는 자리인가 — 조건·근거 = card_tactic.cpp
+//   keeper_meaning 5 · role_ok(키퍼 임무) 도 이 함수 · 게임 AI·자가학습·측정 같음
+bool keeper_out(const State &s, int uid, V2 d, bool strong = false);
 void set_keeper_out(bool on);   // 측정 도구만 (기본 켬)
 int keeper_meaning(const State &s, const Action &a);
 void set_keeper_rule(bool on);   // 측정 도구만 (기본 켬 — 끄면 키퍼 위기 후보·keeper_pick 모두 끔)

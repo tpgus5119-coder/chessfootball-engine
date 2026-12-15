@@ -122,7 +122,7 @@ int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 +1)
 int spec_lv(const Player &p);    // 직업 능력 단계: 0 신입생 · 1 전직 · 2 2단계 (Player.lv == 2)
 int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −1 = 신입생) — 킥 = 스나이퍼·캐논·타워 · 무브 = 스프린터·트릭스터·타이탄 · 디펜스 = 헌터·월·마커 · 체력 = 멀티·부스터·엔진
 int stam(const Player &p);       // 남은 체력
-bool engine_free(const Player &p);   // 2단계 엔진이 지금 공짜 행동(포인트 0 · 체력 ENGINE_COST)으로 두나 — 체력 2 이상이면 늘
+bool engine_free(const State &s, const Player &p);   // 2단계 엔진이 지금 공짜 행동(포인트 0 · 체력 ENGINE_COST · 강하게 +1 · 부스터 곁 −1)으로 두나 — 드는 체력이 있으면 늘
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
 // 멀티 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 (2단계 = 곁 아군 차례 회복 +1 더)
 constexpr int BOOSTER_RANGE = 1;

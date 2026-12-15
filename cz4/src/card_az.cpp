@@ -222,7 +222,9 @@ int action_index(const State &s, const Action &a) {
 			if (!in_bounds(ref))
 				return -1;
 			// 골대 안 선수: dy = 골대 가운데(GOAL_Y0 + 0.5) 기준 — 아래 칸들 1·2·… · 위 칸들 −1·−2·… (0 없음 · 위아래 거울에서 dy → −dy · 칸마다 다름)
-			const int dy = is_goal(ref) ? (a.dest.y > GOAL_Y0 ? a.dest.y - GOAL_Y0 : a.dest.y - GOAL_Y0 - 1) : a.dest.y - ref.y;
+			const int dy = is_goal(ref) ? (a.dest.y > GOAL_Y0 ? a.dest.y - GOAL_Y0 : a.dest.y - GOAL_Y0 - 1)
+					: is_goal(a.dest) ? (ref.y <= GOAL_Y0 ? GOAL_Y0 : GOAL_Y0 + GOAL_N - 1) - ref.y   // 골대 칸 동료에게 패스 = 차는 선수 쪽 골대 칸까지 (위아래 거울에서 dy → −dy)
+					: a.dest.y - ref.y;
 			const int r = g_rel.of((a.dest.x - ref.x) * forward_dir(team), dy);
 			if (r < 0)
 				return -1;
@@ -691,6 +693,8 @@ struct Node {
 	std::vector<int> child;    // 마디 번호 (−1 = 아직)
 	std::vector<int> n;        // 자식 방문 수
 	std::vector<double> w;     // 자식 가치 합 (이 마디 mover 관점)
+	float pv = 0.0f;           // v 에서 전술 덤(모양)을 뺀 값 — 학습 가치 목표(root_v)는 이 값만 쓴다 (12-15: 덤이 승률로 배워지던 것 고침)
+	std::vector<double> pw;    // w 에서 전술 덤(모양·임무)을 뺀 합 (전술 팀 탐색만 · 비면 w 와 같음)
 	std::vector<float> rw;     // 수마다 임무 덤 (전술 팀 관점 · 자식을 만들 때 셈 — 전술 팀 마디만 · 비면 0)
 	int N = 0;                 // 자식 방문 합
 };
@@ -715,11 +719,12 @@ struct Tree {
 			nd.terminal = true;
 			nd.mover = parent_mover < 0 ? s.turn_team : parent_mover;
 			nd.v = s.winner == -1 ? 0.0f : (s.winner == nd.mover ? 1.0f : -1.0f);   // 비김 = 0
+			nd.pv = nd.v;
 		} else {
 			nd.mover = s.turn_team;
 			Eval e;
 			evaluate(net, s, nd.acts, e);
-			nd.v = e.v;   // s.turn_team(= mover) 관점
+			nd.v = nd.pv = e.v;   // s.turn_team(= mover) 관점
 			if (g_tac_shape && g_shape_w > 0.0f && p.style.tac >= 0 && p.style_team >= 0 && s.phase == PLAY) {   // 팀 모양 (12-13 — 전술 팀 관점 → mover 관점)
 				const float b = g_shape_w * g_tac_shape(s, p.style_team, p.style);
 				nd.v = std::max(-1.0f, std::min(1.0f, nd.v + (nd.mover == p.style_team ? b : -b)));
@@ -728,6 +733,8 @@ struct Tree {
 			nd.child.assign(nd.acts.size(), -1);
 			nd.n.assign(nd.acts.size(), 0);
 			nd.w.assign(nd.acts.size(), 0.0);
+			if (p.style.tac >= 0)
+				nd.pw.assign(nd.acts.size(), 0.0);
 			if (g_tac_role && p.style.tac >= 0 && nd.mover == p.style_team && s.phase == PLAY)
 				nd.rw.assign(nd.acts.size(), 0.0f);
 		}
@@ -744,7 +751,10 @@ struct Tree {
 	}
 
 	// 완성된 Q (Gumbel 논문 식): 방문한 수는 평균값, 안 한 수는 v_mix
-	void completed_q(const Node &nd, std::vector<double> &q) const {
+	//   pure = 전술 덤을 뺀 승패 값으로 (root_v)
+	void completed_q(const Node &nd, std::vector<double> &q, bool pure = false) const {
+		const std::vector<double> &w = pure && !nd.pw.empty() ? nd.pw : nd.w;
+		const double v = pure ? nd.pv : nd.v;
 		const size_t k = nd.acts.size();
 		std::vector<double> pi(nd.logits.begin(), nd.logits.end());
 		softmax(pi);
@@ -752,15 +762,15 @@ struct Tree {
 		for (size_t i = 0; i < k; i++) {
 			if (nd.n[i] > 0) {
 				vis_pi += pi[i];
-				vis_piq += pi[i] * (nd.w[i] / nd.n[i]);
+				vis_piq += pi[i] * (w[i] / nd.n[i]);
 			}
 		}
-		double vmix = nd.v;
+		double vmix = v;
 		if (nd.N > 0 && vis_pi > 0.0)
-			vmix = (nd.v + nd.N * (vis_piq / vis_pi)) / (1.0 + nd.N);
+			vmix = (v + nd.N * (vis_piq / vis_pi)) / (1.0 + nd.N);
 		q.resize(k);
 		for (size_t i = 0; i < k; i++)
-			q[i] = nd.n[i] > 0 ? nd.w[i] / nd.n[i] : vmix;
+			q[i] = nd.n[i] > 0 ? w[i] / nd.n[i] : vmix;
 	}
 
 	// 개선된 정책 π' = softmax(logits + σ(완성된 Q))
@@ -796,7 +806,7 @@ struct Tree {
 		std::vector<std::pair<int, int>> path;   // (마디, 자식 번호)
 		int cur = root;
 		int ai = a;
-		double leaf = 0.0;
+		double leaf = 0.0, pure = 0.0;   // pure = 전술 덤 없는 값
 		int leaf_mover = -1;
 		for (;;) {
 			Node &nd = nodes[cur];
@@ -808,14 +818,14 @@ struct Tree {
 				apply_action(c, nd.acts[ai]);
 				int ci = make(c, nd.mover);
 				nodes[cur].child[ai] = ci;
-				leaf = nodes[ci].v;
+				leaf = nodes[ci].v, pure = nodes[ci].pv;
 				leaf_mover = nodes[ci].mover;
 				break;
 			}
 			cur = nd.child[ai];
 			Node &cn = nodes[cur];
 			if (cn.terminal) {
-				leaf = cn.v;
+				leaf = cn.v, pure = cn.pv;
 				leaf_mover = cn.mover;
 				break;
 			}
@@ -829,6 +839,8 @@ struct Tree {
 			double val = (nd.mover == leaf_mover ? leaf : -leaf) + (nd.mover == p.style_team ? acc : -acc);
 			nd.n[it->second] += 1;
 			nd.w[it->second] += val;
+			if (!nd.pw.empty())
+				nd.pw[it->second] += nd.mover == leaf_mover ? pure : -pure;
 			nd.N += 1;
 		}
 		Node &r = nodes[root];
@@ -845,12 +857,12 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	const int root = tree.make(s0, -1);
 	Node &r0 = tree.nodes[root];
 	if (r0.s.turn_team != s0.turn_team || r0.s.turn_count != s0.turn_count || r0.s.phase != s0.phase) {
-		res.root_v = r0.v;   // 지금 차례에 둘 수가 없다 — make 가 차례를 넘긴 국면의 수(상대 수)를 돌려주면 부른 쪽 판에선 거절돼 끝없이 돈다
+		res.root_v = r0.pv;   // 지금 차례에 둘 수가 없다 — make 가 차례를 넘긴 국면의 수(상대 수)를 돌려주면 부른 쪽 판에선 거절돼 끝없이 돈다
 		return res;          // found = false → 부른 쪽이 end_turn
 	}
 	res.acts = r0.acts;
 	if (r0.terminal || r0.acts.empty()) {
-		res.root_v = r0.v;
+		res.root_v = r0.pv;
 		return res;
 	}
 	const size_t k = r0.acts.size();
@@ -878,7 +890,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		if (p.may(r0.acts[i].uid))
 			cand.push_back(int(i));
 	if (cand.empty()) {
-		res.root_v = r0.v;
+		res.root_v = r0.pv;
 		return res;
 	}
 	if (p.root_all) {
@@ -999,11 +1011,11 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		res.surprise = float(std::max(0.0, kl));
 	}
 	std::vector<double> q;
-	tree.completed_q(r, q);
+	tree.completed_q(r, q, true);
 	double rv = 0.0;
 	for (size_t i = 0; i < k; i++)
 		rv += pi[i] * q[i];
-	res.root_v = float(std::max(-1.0, std::min(1.0, rv)));   // 덤(모양·임무)이 더해져도 가치 목표 범위 안
+	res.root_v = float(std::max(-1.0, std::min(1.0, rv)));   // 승패 값만 — 전술 덤(모양·임무)은 수 고르기(π')에만 들어간다 (12-15 전: 덤이 가치 목표로 새어 게겐을 실제보다 낮게 · 카테를 높게 배웠다)
 	return res;
 }
 

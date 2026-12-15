@@ -162,7 +162,7 @@ int main(int argc, char **argv) {
 	}
 	const bool pick = envf("CF_PICK", 0.0) > 0.0;   // 탐색 뒤 손 규칙 덮어쓰기(위기·키퍼·의미) — 자가학습은 끔: 뿌리에서 모든 수를 평가하면 없이도 강하고, 기보 시간의 54 %를 먹었다 (12-15)
 	const double branch_frac = envf("CF_BRANCH", 0.15);
-	// 전술 자가학습: 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic 막대 12개)대로 둔다 — 게임과 같은 허용 폭(TAC_EPS).
+	// 전술 자가학습: 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic 막대 11개)대로 둔다 — 게임과 같은 허용 폭(TAC_EPS).
 	//   망 입력 전술 칸(g_team_tac) 켬 · 리그 상대(지난 망)는 전술 없음. 대본이 링크 안 됐으면 꺼짐
 	const double tac_frac = az::g_tac_score ? envf("CF_TAC", 0.3) : 0.0;
 	long long tac_games[3] = {}, tac_win[3] = {}, tac_loss[3] = {};

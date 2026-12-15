@@ -114,7 +114,7 @@ struct Net {
 // 망 한 번 (입력 그대로) — 가치(tanh) · 수 칸 logits (ai 칸들 · 범위 밖 0). 시험·학습기 대조용
 float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *logits);
 
-// 전술 (card_tactic.cpp 막대 12개 대본). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
+// 전술 (card_tactic.cpp 막대 11개 대본). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
 constexpr float TAC_EPS = 0.06f;   // 허용 폭 하나 — 게임·자가학습 같음 (온 경기 실측: 0.15 면 뺏김 1.10 → 1.95 · 0.06 이면 승률 그대로)
 struct Style {
 	int tac = -1;           // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오 · −1 없음
@@ -151,7 +151,7 @@ struct Params {
 struct Result {
 	bool found = false;
 	Action action;
-	float root_v = 0.0f;
+	float root_v = 0.0f;         // 탐색이 본 승패 값 (두는 팀 관점) — 전술 덤(모양·임무)은 안 들어간다 (가치 목표 · 12-15)
 	std::vector<Action> acts;
 	std::vector<float> policy;   // 개선 정책 π' (acts 순서)
 	float surprise = 0.0f;       // KL(π' ‖ 망 정책) — 표본 무게 (KataGo 정책 놀람)
