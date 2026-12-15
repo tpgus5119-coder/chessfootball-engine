@@ -10,7 +10,7 @@ on:
     inputs:
       games:
         description: "프로세스당 판수"
-        default: "120"
+        default: "70"
       sims:
         description: "풀탐색 횟수"
         default: "256"

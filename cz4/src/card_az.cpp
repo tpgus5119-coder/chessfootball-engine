@@ -385,6 +385,9 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 // 커널 k = ky·3 + kx · d = (kx − 1, ky − 1) = PyTorch conv2d(padding 1) 와 같은 뜻. CT = 채널 수를 틀 인자로 (고리를 펼친다) · 0 = 실행 값 Cr (최대 128)
 template <int CT>
 static void conv3_t(const float *in, const float *w, const float *bias, float *out, int Cr) {
+#ifdef __clang__
+#pragma clang fp contract(fast)   // 곱셈·덧셈 한 번에 (빌드 깃발 -ffp-contract=off 는 규칙 셈용 — 망만 켠다)
+#endif
 	const int C = CT ? CT : Cr;
 	for (int y = 0; y < H; y++)
 		for (int x = 0; x < W; x++) {
@@ -401,7 +404,16 @@ static void conv3_t(const float *in, const float *w, const float *bias, float *o
 						continue;
 					const float *iv = in + size_t(yy * W + xx) * C;
 					const float *wk = w + size_t(ky * 3 + kx) * C * C;
-					for (int ci = 0; ci < C; ci++) {
+					int ci = 0;
+					for (; ci + 4 <= C; ci += 4) {   // 넷씩 — 더한 값을 덜 읽고 쓴다
+						const float v0 = iv[ci], v1 = iv[ci + 1], v2 = iv[ci + 2], v3 = iv[ci + 3];
+						if (v0 == 0.0f && v1 == 0.0f && v2 == 0.0f && v3 == 0.0f)
+							continue;
+						const float *r0 = wk + size_t(ci) * C, *r1 = r0 + C, *r2 = r1 + C, *r3 = r2 + C;
+						for (int co = 0; co < C; co++)
+							o[co] += v0 * r0[co] + v1 * r1[co] + v2 * r2[co] + v3 * r3[co];
+					}
+					for (; ci < C; ci++) {
 						const float v = iv[ci];
 						const float *row = wk + size_t(ci) * C;
 						for (int co = 0; co < C; co++)
@@ -777,7 +789,7 @@ struct Tree {
 Result search(const State &s0, const Net &net, const Params &p) {
 	Result res;
 	Tree tree(net, p);
-	tree.nodes.reserve(size_t(p.sims) * 2 + 8);
+	tree.nodes.reserve(size_t(p.sims) * 2 + 1032);
 	const int root = tree.make(s0, -1);
 	Node &r0 = tree.nodes[root];
 	if (r0.s.turn_team != s0.turn_team || r0.s.turn_count != s0.turn_count || r0.s.phase != s0.phase) {
@@ -817,7 +829,19 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		res.root_v = r0.v;
 		return res;
 	}
-	std::sort(cand.begin(), cand.end(), [&](int a, int b) { return g[a] + r0.logits[a] > g[b] + r0.logits[b]; });
+	if (p.root_all) {
+		for (int a : cand)
+			tree.simulate(root, a);
+		Node &r = tree.nodes[root];
+		std::vector<double> cq;
+		tree.completed_q(r, cq);
+		const double sc = tree.sigma_scale(r);
+		std::vector<double> key(k);
+		for (size_t i = 0; i < k; i++)
+			key[i] = g[i] + r.logits[i] + sc * cq[i];
+		std::sort(cand.begin(), cand.end(), [&](int a, int b) { return key[a] > key[b]; });
+	} else
+		std::sort(cand.begin(), cand.end(), [&](int a, int b) { return g[a] + r0.logits[a] > g[b] + r0.logits[b]; });
 	int m = std::min<int>(p.top_m, int(cand.size()));
 	cand.resize(m);
 	std::vector<float> ts;   // 전술 대본 점수 — 높은 수 넷은 꼭 탐색한다

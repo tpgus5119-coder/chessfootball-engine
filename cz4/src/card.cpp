@@ -1113,6 +1113,9 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 		if (in_bounds(aim[k]))
 			want[idx(aim[k])] = true;
 	used[idx(from)] = true;
+	int fv[W + H + 2];   // 길이마다 처음 힘 — 길마다 다시 세지 않는다
+	for (int k = 0; k < W + H + 2; k++)
+		fv[k] = fval(f, k);
 	auto go = [&](auto &&self, V2 at, int steps, const Run &r) -> void {
 		for (const V2 &d : DIRS) {
 			const V2 t = at + d;
@@ -1129,9 +1132,9 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 					if (e.need <= cap)
 						need[i] = std::min(need[i], e.need);
 				} else {   // 이 길의 힘 = 지나간 칸 수(steps+1)로 — 부르는 쪽은 직선 거리 힘과 견주므로 그 기준으로 옮겨 적는다
-					const int pv = fval(f, steps + 1);
+					const int pv = fv[steps + 1];
 					if (e.need <= pv)
-						need[i] = std::min(need[i], e.need - pv + fval(f, manhattan(from, t)));
+						need[i] = std::min(need[i], e.need - pv + fv[manhattan(from, t)]);
 				}
 			}
 			if (goal || steps + 1 >= rng)
@@ -1145,7 +1148,7 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 			}
 			Run c = r;
 			run_tile(T, t, false, c);
-			if (c.need > (f.use < 0 ? cap : fval(f, steps + 1)))   // 더 가면 힘은 줄기만 한다
+			if (c.need > (f.use < 0 ? cap : fv[steps + 1]))   // 더 가면 힘은 줄기만 한다
 				continue;
 			used[i] = true;
 			self(self, t, steps + 1, c);
@@ -1168,7 +1171,62 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 		foe = foe || (q.placed() && q.team != me.team && manhattan(from, q.pos) <= rng + (f.zone ? 1 : 0));
 	if (foe) {
 		make_tiles(s, me, f.zone, T);
-		go(go, from, 0, Run());
+		// 걸음 층마다 넓이 우선: 같은 칸 · 같은 겨룬 상대(met)면 덜 깎인 것만 남긴다 — 빙 돌아 같은 칸에 온 길은 짧은 길보다 나을 수 없다 (모든 안 겹치는 길 훑기와 결과 같음)
+		struct Q { V2 at; Run r; };
+		static thread_local std::vector<Q> cur, nxt;
+		static thread_local std::vector<Run> seen[NT];
+		static thread_local std::vector<int> hit;
+		for (int i : hit)
+			seen[i].clear();
+		hit.clear();
+		cur.clear();
+		cur.push_back({ from, Run() });
+		for (int steps = 0; steps < rng && !cur.empty(); steps++) {
+			nxt.clear();
+			const int pv = f.use < 0 ? cap : fv[steps + 1];
+			for (const Q &c0 : cur)
+				for (const V2 &d : DIRS) {
+					const V2 t = c0.at + d;
+					if (!in_bounds(t) || t == from)
+						continue;
+					const int i = idx(t);
+					const bool goal = is_goal(t);
+					if (goal && (end_goal < 0 || !is_goal_of(end_goal, t)))
+						continue;
+					if (!na || want[i]) {
+						Run e = c0.r;
+						run_tile(T, t, true, e);
+						if (e.need <= pv)
+							need[i] = std::min(need[i], f.use < 0 ? e.need : e.need - pv + fv[manhattan(from, t)]);
+					}
+					if (goal || steps + 1 >= rng)
+						continue;
+					if (na) {
+						int lb = NO_WAY;
+						for (int k = 0; k < na; k++)
+							lb = std::min(lb, manhattan(t, aim[k]));
+						if (steps + 1 + lb > rng)
+							continue;
+					}
+					Run c = c0.r;
+					run_tile(T, t, false, c);
+					if (c.need > pv)
+						continue;
+					bool dom = false;
+					for (const Run &o : seen[i])
+						if (o.met == c.met && o.spent <= c.spent && o.need <= c.need) {
+							dom = true;
+							break;
+						}
+					if (dom)
+						continue;
+					if (seen[i].empty())
+						hit.push_back(i);
+					seen[i].push_back(c);
+					nxt.push_back({ t, c });
+				}
+			std::swap(cur, nxt);
+		}
 		return;
 	}
 	Reach r;

@@ -49,25 +49,31 @@ void fill_rec(az::Rec &rec, const State &s, const std::vector<Action> &acts, con
 	for (size_t i = 0; i < order.size(); i++)
 		order[i] = int(i);
 	std::sort(order.begin(), order.end(), [&](int a, int b) { return pol[a] > pol[b]; });
-	float mass = 0.0f;
-	int kk = 0;
+	int kk = 0, nl = 0;
 	for (int i : order) {
 		if (kk >= az::PI_K || !use_pi)
 			break;
 		const int ai = az::action_index(s, acts[i]);
 		if (ai < 0)
 			continue;
-		rec.pi_idx[kk] = uint16_t(ai), rec.pi_p[kk] = pol[i], mass += pol[i], kk++;
+		rec.pi_idx[kk] = uint16_t(ai), rec.pi_p[kk] = pol[i], kk++;
 	}
-	for (int i = 0; i < kk; i++)
-		rec.pi_p[i] /= std::max(mass, 1e-6f);
+	for (int i : order) {   // 합법 수 전체 (정책 손실의 나눗수)
+		if (nl >= az::LEG_K || !use_pi)
+			break;
+		const int ai = az::action_index(s, acts[i]);
+		if (ai >= 0)
+			rec.legal[nl++] = uint16_t(ai);
+	}
+	for (int i = nl; i < az::LEG_K; i++)
+		rec.legal[i] = 0xFFFF;
 	for (int i = kk; i < az::PI_K; i++)
 		rec.pi_idx[i] = 0xFFFF, rec.pi_p[i] = 0.0f;
 }
 
 } // namespace
 
-// 표 파일: int32 SPARSE · NA · planes · globs · 그다음 uint16 in[SPARSE] · act[NA] · int16 plane[SPARSE] · tile[SPARSE] · glob[SPARSE] · 끝 int32 W · H · MAX_ACTIVE · 1 · MAGIC
+// 표 파일: int32 SPARSE · NA · planes · globs · 그다음 uint16 in[SPARSE] · act[NA] · int16 plane[SPARSE] · tile[SPARSE] · glob[SPARSE] · 끝 int32 W · H · MAX_ACTIVE · LEG_K · MAGIC
 static int write_tables(const char *path) {
 	const az::Mirror &m = az::mirror();
 	FILE *f = fopen(path, "wb");
@@ -80,7 +86,7 @@ static int write_tables(const char *path) {
 	fwrite(m.plane.data(), 2, m.plane.size(), f);
 	fwrite(m.tile.data(), 2, m.tile.size(), f);
 	fwrite(m.glob.data(), 2, m.glob.size(), f);
-	const int32_t wh[5] = { cf::W, cf::H, az::MAX_ACTIVE, 1, az::MAGIC };   // 판 크기 · 기록 입력 칸 수 · 점수 목표 있음 · 망 형식 판 (train.py 가 기록 꼴·머리표를 이것으로 안다)
+	const int32_t wh[5] = { cf::W, cf::H, az::MAX_ACTIVE, az::LEG_K, az::MAGIC };   // 판 크기 · 기록 입력 칸 수 · 기록 합법 수 칸 수 · 망 형식 판 (train.py 가 기록 꼴·머리표를 이것으로 안다)
 	fwrite(wh, 4, 5, f);
 	fclose(f);
 	return 0;
@@ -141,6 +147,7 @@ int main(int argc, char **argv) {
 		}
 		league_frac = atof(argv[9]);
 	}
+	const bool pick = envf("CF_PICK", 0.0) > 0.0;   // 탐색 뒤 손 규칙 덮어쓰기(위기·키퍼·의미) — 자가학습은 끔: 뿌리에서 모든 수를 평가하면 없이도 강하고, 기보 시간의 54 %를 먹었다 (12-15)
 	const double branch_frac = envf("CF_BRANCH", 0.15);
 	// 전술 자가학습: 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic 막대 10개)대로 둔다 — 게임과 같은 허용 폭(TAC_EPS).
 	//   망 입력 전술 칸(g_team_tac) 켬 · 리그 상대(지난 망)는 전술 없음. 대본이 링크 안 됐으면 꺼짐
@@ -225,7 +232,7 @@ int main(int argc, char **argv) {
 			const int sims = full ? full_sims : fast_sims;
 			const bool mine = !vs_league || s.turn_team == learner;
 			az::Params p;
-			p.sims = sims, p.seed = rng.next(), p.dirichlet_eps = mine ? 0.25 : 0.0, p.top_m = 16;
+			p.sims = sims, p.seed = rng.next(), p.dirichlet_eps = mine ? 0.25 : 0.0, p.top_m = 16, p.root_all = true;
 			const int mt = tac[s.turn_team];
 			if (mt >= 0 && s.phase == cf::PLAY)   // 전술 대본 (허용 폭 = 게임과 같은 TAC_EPS)
 				p.style_team = s.turn_team, p.style.tac = mt;
@@ -243,19 +250,19 @@ int main(int argc, char **argv) {
 						break;
 					}
 			}
-			if (mt >= 0 && s.phase == cf::PLAY)   // 실점 위기 막기 (게임 ai_pick 과 같음)
+			if (pick && mt >= 0 && s.phase == cf::PLAY)   // 실점 위기 막기 (게임 ai_pick 과 같음)
 				az::crisis_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
-			if (s.phase == cf::PLAY)   // 키퍼는 의미 있는 수만 (게임 ai_pick 과 같음 · 자리 있는 판만): 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
+			if (pick && s.phase == cf::PLAY)   // 키퍼는 의미 있는 수만 (게임 ai_pick 과 같음 · 자리 있는 판만): 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
 				az::keeper_research(s, mine ? fnet : fonet, p, a);
-			if (s.phase == cf::PLAY)   // 의미 없이 두지 않기 (게임 ai_pick 과 같음 · 12-12 A·B·C — docs/AI진단_1212.md)
+			if (pick && s.phase == cf::PLAY)   // 의미 없이 두지 않기 (게임 ai_pick 과 같음 · 12-12 A·B·C — docs/AI진단_1212.md)
 				az::meaning_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
 			if (mine && (s.phase == cf::PLAY || s.phase == cf::PLACEMENT)) {
 				const bool exact = az::mirror_exact(s);
 				az::Rec frec;
-				fill_rec(frec, s, r.acts, r.policy, full);
+				fill_rec(frec, s, r.acts, r.policy, true);   // 뿌리에서 모든 합법 수를 평가하므로 빠른 탐색 줄도 정책 목표로 쓴다 (12-15)
 				frec.q = r.root_v;
 				frec.z = frec.aux = frec.sd = 0.0f, frec.game = (gid & 0x7FFFFFFFu) | (exact ? 0u : 0x80000000u);
-				frec.w = full ? r.surprise : -1.0f;   // −1 = 빠른 탐색 (정책 목표 없음 — 학습기가 무게 1)
+				frec.w = r.surprise;
 				fout.push_back(frec);
 				flipped += !exact;
 				mover.push_back(s.turn_team);

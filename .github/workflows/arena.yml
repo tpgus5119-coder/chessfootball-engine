@@ -1,0 +1,43 @@
+name: arena
+# 두 망(또는 탐색 방법) 맞대결 — release "exp" 의 망 두 개를 작업 10개 × 코어 4개로 나눠 붙인다. env 칸 예: "ALL_A=1 RAW_A=1 ALL_B=1 RAW_B=1"
+on:
+  workflow_dispatch:
+    inputs:
+      a: {description: "A 망 (release exp 자산)", required: true}
+      b: {description: "B 망", required: true}
+      env: {description: "환경 변수들", default: "ALL_A=1 RAW_A=1 ALL_B=1 RAW_B=1"}
+      games: {description: "프로세스당 판수 (짝수)", default: "20"}
+      sims: {description: "탐색", default: "64"}
+      seed: {description: "시드", default: "1"}
+run-name: "arena ${{ github.event.inputs.a }} vs ${{ github.event.inputs.b }} · ${{ github.event.inputs.env }}"
+permissions:
+  contents: read
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - run: c++ -O3 -std=c++17 -march=native -ffp-contract=off cz4/tools/arena_x.cpp cz4/src/card.cpp cz4/src/card_az.cpp cz4/src/card_tactic.cpp -o arena
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          A: ${{ github.event.inputs.a }}
+          B: ${{ github.event.inputs.b }}
+          E: ${{ github.event.inputs.env }}
+          G: ${{ github.event.inputs.games }}
+          N: ${{ github.event.inputs.sims }}
+          D: ${{ github.event.inputs.seed }}
+        run: |
+          gh release download exp -p "$A" -p "$B" -D . --clobber
+          for i in 0 1 2 3; do env $E ./arena "$A" "$B" "$G" "$N" "$((D * 1000 + ${{ matrix.k }} * 10 + i))" > "r_${{ matrix.k }}_$i.txt" & done
+          wait
+          grep -h '#arena3' r_*.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena-${{ matrix.k }}
+          path: r_*.txt
+          retention-days: 3

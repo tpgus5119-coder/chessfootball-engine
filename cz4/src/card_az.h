@@ -143,6 +143,7 @@ struct Params {
 	bool may(int uid) const { return uid_mask == 0 || (uid >= 0 && (uid_mask >> uid & 1u)); }
 	bool gumbel = true;
 	double c_visit = 50.0, c_scale = 1.0;
+	bool root_all = false;   // 뿌리 합법 수를 모두 한 번씩 평가하고(탐색 횟수에 안 셈) 그 값까지 넣은 개선 점수로 후보 top_m 을 고른다 — 합법 수 평균 316개라 망 확률만으로 고른 16개는 좋은 수를 놓쳤다 (12-15)
 	unsigned long long seed = 1;
 	double dirichlet_eps = 0.0, dirichlet_alpha = 0.3;
 };
@@ -159,18 +160,20 @@ Result search(const State &s, const Net &net, const Params &p);
 
 // ---------- 기보 ----------
 constexpr int PI_K = 32;
+constexpr int LEG_K = 512;   // 합법 수 칸 (정책 손실은 합법 수 전체로 나눈다 — 저장 32수 안에서만 세면 나머지 수가 나쁘다는 것을 못 배움 · 실측: 망 확률의 77 %가 저장 안 된 수 · 12-15)
 struct Rec {
 	uint16_t idx[MAX_ACTIVE];
 	float dense[DENSE];
 	uint16_t pi_idx[PI_K];
-	float pi_p[PI_K];
+	float pi_p[PI_K];      // 개선 정책 그대로 (합 ≤ 1 — 모자란 몫 = 저장 안 된 합법 수들의 확률 합)
+	uint16_t legal[LEG_K];   // 합법 수 칸 (정책 줄만 · 넘치면 개선 정책이 낮은 수부터 버림 · 0xFFFF = 빈 칸)
 	float z, q, aux;
 	float w;         // 표본 무게 (정책 놀람 — 빠른 탐색 줄은 1)
 	uint32_t game;   // 판 번호 · 맨 위 비트 = 위아래 거울이 정확하지 않은 국면 (mirror_exact 거짓 — 증강에서 뺀다)
 	float sd;        // 점수 목표: 그 판 최종 골 차(두는 팀 기준) / 2 · −1~1 로 자름
 };
 static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
-static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 24 && sizeof(Rec) == 1088, "(12-15 6대6 MAX_ACTIVE 384 · 옛 960) 기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
+static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 2 * LEG_K + 24 && sizeof(Rec) == 2112, "(12-15 6대6 MAX_ACTIVE 384 · 옛 960) 기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
 
 // 커리어 경기처럼: 선수단 PER_TEAM + 1 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~5단계) 중 선발 PER_TEAM 명 무작위
 void random_lineup(State &s, int team, unsigned long long r);
