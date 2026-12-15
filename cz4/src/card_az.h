@@ -52,7 +52,7 @@ constexpr int OFF_ROLE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
 constexpr int SPARSE = OFF_ROLE + 2 * ROLE_IN * NF;
 static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 13874 : 12914), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 21 — 12-15 6명으로 OFF_ACTED 판 +1 · 옛 13778) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
-constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6 — 옛 5대5 320)
+constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6)
 
 struct NetInput {
 	uint16_t idx[MAX_ACTIVE];
@@ -78,7 +78,7 @@ constexpr int OFF_S_TILE = OFF_GKIN + PER_TEAM;               // (종류·PER_TE
 constexpr int OFF_S_SHOT = OFF_S_TILE + 3 * PER_TEAM * NREL;  // 강하게 슛: me
 constexpr int OFF_S_GKIN = OFF_S_SHOT + PER_TEAM;             // 강하게 골대로 들어감: me
 constexpr int NA = OFF_S_GKIN + PER_TEAM;
-static_assert(NREL == 220 && NA == 8561, "수 칸 수 (6명 · 자기 진영 47자리 · 강하게 한 벌 — 12-15 옛 5명 3326) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+static_assert(NREL == 220 && NA == 8561, "수 칸 수 (6명 · 자기 진영 47자리 · 강하게 한 벌) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------

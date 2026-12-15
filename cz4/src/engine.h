@@ -7,7 +7,7 @@
 namespace cf {
 
 constexpr int W = 12, H = 8, NT = W * H;          // 판 12×8 (12-11) — 진영 x 0~5 / 6~11
-constexpr int PER_TEAM = 6, PLAYERS = 2 * PER_TEAM;   // 6대6 (12-15 대표님 ④안 · 옛 5대5) · 키퍼 지정 없음 — uid 홈 0~5 · 원정 6~11 · game_state.gd PLAYERS_PER_TEAM
+constexpr int PER_TEAM = 6, PLAYERS = 2 * PER_TEAM;   // 6대6 (12-15 대표님 ④안) · 키퍼 지정 없음 — uid 홈 0~5 · 원정 6~11 · game_state.gd PLAYERS_PER_TEAM
 constexpr int POINTS_PER_TURN = 3;   // 차례마다 포인트
 constexpr int SECOND_COST = 2;       // 같은 선수의 그 차례 두 번째(이후) 행동 포인트 (첫 행동 1 · 엔진 공짜 행동 0)
 constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)

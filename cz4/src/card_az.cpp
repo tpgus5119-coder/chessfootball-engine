@@ -114,7 +114,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		if (marked(s, q))
 			addp(in, OFF_MARKED + rel * NF, q, team);
 		for (int k = 0; k < GROW_K; k++)   // 스탯 성장 눈금 +1·+2·+3 이상
-			for (int t = 0; t < std::min(PST_N, q.bonus[k]); t++)
+			for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)   // 디펜스 = 깎인 양 뺀 값
 				addp(in, OFF_PSTAT + ((rel * GROW_K + k) * PST_N + t) * NF, q, team);
 		if (spec_lv(q) >= 2)   // 직업 능력 2단계
 			addp(in, OFF_PLV + rel * NF, q, team);
@@ -178,10 +178,11 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[11] = s.role[team] == R_ATK;
 	d[12] = s.phase == PLAY && s.ball_team() == team;
 	d[13] = float(std::max(-3.0, std::min(3.0, heuristic(s, team))) / 3.0);
-	d[14] = float(goal_hp(s, team)) / 5.0f;   // 골대 체력 (골대 칸 선수 디펜스 − 깎인 양 · 비면 0) — 우리 · 상대
+	d[14] = float(goal_hp(s, team)) / 5.0f;   // 골대 체력 (골대 칸 선수의 지금 디펜스 · 비면 0) — 우리 · 상대
 	d[15] = float(goal_hp(s, opp)) / 5.0f;
-	d[16] = float(s.gdmg[team]) / 5.0f;   // 지금 골대 칸 선수가 이번 머묾에 깎인 양 — 우리 · 상대
-	d[17] = float(s.gdmg[opp]) / 5.0f;
+	const int g0 = s.goalie(team), g1 = s.goalie(opp);
+	d[16] = g0 < 0 ? 0.0f : float(s.players[g0].dmg) / 5.0f;   // 지금 골대 칸 선수의 깎인 디펜스 — 우리 · 상대
+	d[17] = g1 < 0 ? 0.0f : float(s.players[g1].dmg) / 5.0f;
 	d[18] = s.keeper == team;   // 골대 칸 선수가 막아 공을 쥔 팀 — 우리 · 상대
 	d[19] = s.keeper == opp;
 	d[20] = g_team_tac[team] == 1;
@@ -1107,9 +1108,9 @@ void random_lineups(State &s, unsigned long long r) {
 	}
 }
 
-// 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 둘 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1)
-//   b = 기본 W/2−3 · 압박 W/2−2 · 내려앉음 W/2−4 — 12×8·5명: 기본 [[0,3],[3,1],[3,6],[4,3],[4,4]] · core/career.gd DEFAULT_FORM · FORM_PRESS · FORM_HOLD 가 같은 값을 쓰게 맞출 것
-static_assert(PER_TEAM == 6, "기본 대형 식은 6명 (12-15 6대6 · 옛 5명 = 여섯째 없음)");
+// 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 셋 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1) + y 1
+//   b = 기본 W/2−3 · 압박 W/2−2 · 내려앉음 W/2−4 — 12×8·6명: 기본 [[0,3],[3,1],[3,6],[4,3],[4,4],[4,1]]
+static_assert(PER_TEAM == 6, "기본 대형 식은 6명 (12-15 6대6)");
 static constexpr Form career_form(int back) {
 	Form f{};
 	f.t[0] = { 0, GOAL_Y0 };
@@ -1224,7 +1225,7 @@ static float form_value(const State &tmpl, int team, const Form &fm, const Form 
 	return k ? v / float(k) : -2.0f;
 }
 
-// **배치를 망이 찾는다**: 후보 대형(forms + 무작위 sampled) × 선수 자리 바꿈 PER_TEAM! 가지(5명 120) →
+// **배치를 망이 찾는다**: 후보 대형(forms + 무작위 sampled) × 선수 자리 바꿈 PER_TEAM! 가지(6명 720) →
 // 가장 좋은 것에서 한 명씩 다른 칸으로 옮겨 보는 언덕 오르기(sweeps 바퀴 · 나아지지 않으면 멈춤). 값 = 킥오프 국면 가치 머리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms0, int sampled, int sweeps, bool both,
 		unsigned long long seed, const Net &net, float *v_out, int *evals_out, const Style *st) {

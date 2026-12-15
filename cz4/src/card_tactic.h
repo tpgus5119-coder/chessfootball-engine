@@ -34,7 +34,7 @@ const char *role_desc(int role);   // 쉬운 말 한두 줄
 // 전술(−1 없음 · 0 게겐 · 1 티키 · 2 카테)마다 자리 PER_TEAM 개 (0 = 키퍼 · 1 = 수비 첫째 = 최후방 · 그 뒤 수비 → 미드 → 공격 순 — 기본 묶음)
 // 좌표 = 막대(8 라인 · 3 폭 · 9 간격)에서 식으로 (홈 = 공격 +x · 원정은 x 거울) · 기본 묶음 인원 = 막대 4(뒤에 남는 수) − 1 을 1~2 로 · 공격 1 · 나머지 미드
 // 국면마다 몫이 바뀐다 (사용자 12-12 「국면에 따라 미드필더가 공격수가 될 수도」 — 사람은 그대로 · 자리 몫만): 자리 × 국면 4 → 첫째 임무(묶음 = role_group)
-// 표·근거 = card_tactic.cpp SLOT_ROLES (docs/전술설계_1212.md 가 옮겨 적음)
+// 표·근거 = card_tactic.cpp SLOT_ROLES
 struct Slot {
 	int name_role = RL_NONE;   // 자리 이름 = 이 임무 이름 (role_name)
 	int group = RG_NONE;       // 기본 묶음 (선호가 고르는 자리) 0 공격 · 1 미드 · 2 수비 · 키퍼 = −1
@@ -104,8 +104,8 @@ void set_keeper_rule(bool on);   // 측정 도구만 (기본 켬 — 끄면 키�
 bool keeper_research(const State &s, const Net &net, const Params &p, Action &a);   // 의미 없는 키퍼 수 = 키퍼 빼고 다시 탐색 (게임 ai_pick · gen3 · 측정 — crisis_pick 다음)
 bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 void set_guard_eps(float e);   // 측정 도구만 (기본 GUARD_EPS)
-// 의미 없이 두지 않기 (12-12 사용자 「모든 선수 모든 행동 가능, 그러나 의미 없이 하지 마라」 · AI 행동 — 규칙 아님 · docs/AI진단_1212.md):
-//   act_meaning = 수 a 의 분류 (진단 도구와 같은 정의 하나) — 두는 팀 쪽에서 둔 앞뒤 판을 엔진 판정 값(공·슛 길·패스 길·공 깊이·상대 슛 길·위기·압박 거리·
+// 의미 없이 두지 않기 (12-12 사용자 「모든 선수 모든 행동 가능, 그러나 의미 없이 하지 마라」 · AI 행동 — 규칙 아님):
+//   act_meaning = 수 a 의 분류 (정의 하나) — 두는 팀 쪽에서 둔 앞뒤 판을 엔진 판정 값(공·슛 길·패스 길·공 깊이·상대 슛 길·위기·압박 거리·
 //   상대 패스 길·상대 드리블 칸·상대 버티는 힘·골대)으로 견줌 · 아무것도 안 나아지면 임무(roles_of)가 새로 맞는지
 enum { MN_SHOTG, MN_GAIN, MN_LOSE, MN_REAL, MN_ROLE, MN_NULL };
 struct Meaning {

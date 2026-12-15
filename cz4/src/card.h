@@ -2,8 +2,8 @@
 // 감독·선수 모드 규칙 엔진 (docs/spec.md). 규칙은 이 파일과 card.cpp 가 전부다.
 // 게임 화면(CardNative 바인딩)과 자가학습(card_az · tools/cz)이 같은 코드를 쓴다 — 규칙이 두 벌이면 언젠가 어긋난다.
 //
-// 요약: 수 = 선수 고르기 → 행동(이동·드리블·패스·슛·태세) → 칸. 차례마다 포인트 2 · 차례 끝 수 없음(포인트를 다 쓴다).
-// 판 12×8 · 5대5 · 키퍼 지정 없음 — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼.
+// 요약: 수 = 선수 고르기 → 행동(이동·드리블·패스·슛·태세) → 칸. 차례마다 포인트 3 · 차례 끝 수 없음(포인트를 다 쓴다).
+// 판 12×8 · 6대6 · 키퍼 지정 없음 — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼.
 // 스탯 = 킥 5(패스·슛 같은 수치) · 무브 4 · 디펜스 4 · 체력 3 + 성장(스탯 +1) + 전직 효과(숫자 하나).
 // 힘 = 능력치 + 1 − 거리: 땅 위(드리블·땅볼 패스·땅볼 슛·이동)는 지나간 칸 수 · 공중볼은 직선 거리 · 태클·존 = 디펜스 그대로.
 // 경합(존·태클·몸 통과·슛 대 골대 체력)은 동점이면 공 쪽이 이긴다 (ball_wins).
@@ -24,13 +24,13 @@ inline constexpr int DRAFT_POOL[CARD_POOL_N] = { CANNON, TRICKSTER, SPRINTER, MA
 
 constexpr int BASE_KICK = 5, BASE_DEF = 4, BASE_MOVE = 4;   // 킥(패스·슛) 5 · 디펜스 4 (12-11 사용자 확정) · 무브(이동·드리블) 4 — 범위도 킥 5 · 무브 4 (6칸부터 킥 = 공중볼 LONG_PASS_MIN · 12-12 — 기본 킥 5 는 공중볼 없음)
 constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 0 = 행동 불가
-// 골키퍼 = 그 순간 자기 골대 칸에 선 선수: 그 선수 디펜스(태세 존 힘과 같은 셈) − 이번 머묾에 깎인 양 = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 태세 없음 · 골대 칸 동료에게 패스 ×
+// 골키퍼 = 그 순간 자기 골대 칸에 선 선수: 그 선수 디펜스(태세 존 힘과 같은 셈 · 깎인 양 뺀 값) = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 태세 없음 · 골대 칸 동료에게 패스 ×
 
 // 수 종류 — 번호는 화면(ui/card_match.gd)·망 수 번호와 같다. 6·7·8 = 빈 번호
 // A_MOVE 의 dest 가 자기 골대 칸이면 골대로 들어감 (공 없는 이동만 · 골대 두 칸 = 한 자리 · dest = 대표 칸 goal_tile k0)
 // A_STANCE = 태세 (공 없는 팀만 · 제자리 · 포인트 1 · 체력 1 · 켠 태세에 한 번 더 = 끄기 — 포인트·체력 안 씀): 존·태클(디펜스).
 // 스크린 = 존 칸에 공 없는 상대가 서 있는 동안 그 칸만 존이 아님 (태세는 그대로)
-// 풀림: 경합에서 짐 · 드리블·패스·슛 · 공이 상대 팀으로 넘어감(양 팀 모두) · 골대 칸 · 켠 태세의 체력 0. 이긴 쪽은 차이만큼 남는다(0 도 태세 그대로)
+// 풀림: 경합에서 짐 · 드리블·패스·슛 · 공이 상대 팀으로 넘어감(양 팀 모두) · 골대 칸 · 켠 태세의 체력 0. 이겨서 공을 뺏은 선수 = 버티는 힘이 차이만큼
 enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE };
 
 struct Player {
@@ -39,13 +39,14 @@ struct Player {
 	int position = -1;     // 직업 (engine.h Pos) — −1 = 아직 없음·후보
 	int uid = -1;
 	int team = HOME;
-	int stance = 0;        // 태세 남은 힘 (존·태클) — 공 임자의 힘은 State.hold 하나
+	int stance = 0;        // 태세 힘 = 선 순간의 디펜스 (존·태클 · 닳지 않음 — 지면 태세가 풀림) — 공 임자의 힘은 State.hold 하나
 	int aut = 0;           // 1 = 상시 태세 (월 존 — 공짜로 저절로 선 것 · 직접 누르면 0)
 	int acted = 0;         // 이번 차례 행동 수 0·1·2 (망 입력 · 포인트 = 0 이면 1 · 아니면 SECOND_COST) — 켠 태세 끄기는 안 셈
-	int tai = 0;           // 1 = 태세 중 (stance 가 0 이어도 — 이긴 차이 0) · 0 = 없음
+	int tai = 0;           // 1 = 태세 중 (힘이 아니라 이 칸으로 봄) · 0 = 없음
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 상시 존 먼저 → 먼저 건 선수 → 센 존)
 	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind)
 	int lv = 0;            // 직업 능력 단계 — 2 = 2단계 (사다리 ③) · 그 밖 = 직업이면 1단계 (spec_lv) · 신입생은 늘 0
+	int dmg = 0;           // 깎인 디펜스 — 골대에서 슛을 막아 깎인 양. 어디에 서 있든 디펜스에서 빠짐 · 그 팀이 골을 먹히면 0 (12-15 대표님 「필드에서도 깎이게 해」)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
 	bool placed() const { return placed_order >= 0; }
 };
@@ -67,7 +68,6 @@ struct State {
 	int goals[2] = { 0, 0 };
 	int pass_from = -1;                 // 지금 공 임자에게 패스를 준 선수 (−1 = 없음) — 둘 다 칸을 안 옮겼으면 공 임자 → 그 선수 패스 × (바로 주고받기 금지 · 12-12)
 	int keeper = -1;                    // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 선수가 공을 손에서 뗄 때까지(킥·드리블) 그 팀은 그 선수만
-	int gdmg[2] = { 0, 0 };             // 지금 골대 칸 선수가 이번에 골대에 선 동안 슛에 깎인 양 — 나가거나 누가 들어오거나 킥오프면 0 (goal_hp)
 	int role[2] = { R_DEF, R_ATK };
 	int hold = 0;                          // 공 임자의 힘 = 버티는 힘 (드리블·패스 남은 힘 · 뺏은 차이 · 경합에 깎임 · 차례가 바뀌어도 그대로)
 	int st_seq = 0;                        // 태세 순서 셈 (Player.st_ord)
@@ -105,19 +105,20 @@ void set_strong_enabled(bool on);   // 측정 도구만 (기본 켬 — 끄면 �
 int zone_tiles(const State &s, const Player &p, V2 out[4]);
 
 enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
-int act_power(const State &s, const Player &p, int use, int dist = 0, bool strong = false);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리 · strong = 강하게 (+1 · 태세 아님)
+int act_power(const State &s, const Player &p, int use, int dist = 0, bool strong = false);   // 판정 힘 (보정 모두 포함 · 늘 1 이상 — 디펜스만 깎이면 0 까지) — dist = 킥·드리블 거리 · strong = 강하게 (+1 · 태세 아님)
 int act_range(const State &s, const Player &p, int want, bool strong = false);   // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE · strong = 강하게 (+1)
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
 // 성 꼴 판정 — 규칙 아님 (포위 규칙은 12-12 사용자 확정으로 없앰 「포위라는 것을 없앨 거야. 그냥 AI만 스스로 그렇게 안 하면 됨」).
 // AI 버릇(card_az 탐색 뿌리 — 우리 공 임자를 주머니에 가두는 수를 안 둠)과 망 힌트만 쓴다. 저장 없이 그 순간 판에서
 bool surrounded(const State &s, const Player &p);   // 상하좌우 네 면이 모두 막힘 (판 밖·선수)
-bool caged(const State &s, const Player &p);   // 네 면 막힘 · 공 임자 주머니(상대가 곁에 올 빈칸길 없음 = 성 ① — tools/cz/castle.cpp)
+bool caged(const State &s, const Player &p);   // 네 면 막힘 · 공 임자 주머니(상대가 곁에 올 빈칸길 없음 = 성 ①)
 bool ball_pocketed(const State &s);            // 지금 공 임자가 주머니 = 성 ① (공 임자 팀이 스스로 만들 수 없음 — 규칙 12-12)
 int goal_ring(const State &s, int team);       // 그 팀 자기 골대 곁 4칸(위·아래·앞 둘) 가운데 그 팀 선수가 선 칸 수 — 4 = 둘러쌈 (금지 · 12-12)
 int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (caged = 4) — 망 힌트 (card_az.h CAGE_HINT)
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 + 직업 단계 (1·2)
-int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
+int def_now(const State &s, const Player &p);   // 지금 디펜스 (화면 D · 존·몸 통과가 겨루는 값) — 태세 중 = 태세 힘(선 순간의 디펜스) · 아니면 디펜스
+int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수의 지금 디펜스(헌터·멀티 포함 · 깎인 양 Player.dmg 뺌) · 비면 0
 int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 2단계 +1)
 int spec_lv(const Player &p);    // 직업 능력 단계: 0 신입생 · 1 전직 · 2 2단계 (Player.lv == 2)
 int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −1 = 신입생) — 킥 = 스나이퍼·캐논·타워 · 무브 = 스프린터·트릭스터·타이탄 · 디펜스 = 헌터·월·마커 · 체력 = 멀티·부스터·엔진
