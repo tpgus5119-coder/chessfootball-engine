@@ -704,7 +704,7 @@ static bool may_break(const State &s, const Action &a) {
 	}
 	return false;
 }
-static void enumerate_raw(const State &s, std::vector<Action> &out);
+static void enumerate_raw(const State &s, std::vector<Action> &out, bool any = false);
 
 // 뺏기 덤: 그 선수가 지금 공짜 한 번 둘 수 있나 · 덤이 살아 있나(우리 차례 · 그 선수가 행동할 수 있음 — 포인트 0 이어도 차례를 안 끝냄)
 static thread_local int g_free = -1;   // 지금 두는 수가 덤인 선수 (apply_action 안에서만 — pay_point 가 포인트를 안 뺌 · 그 수의 can_act 도 덤으로 봄)
@@ -728,7 +728,7 @@ static bool any_action(const State &s) {
 		}
 	}
 	std::vector<Action> v;
-	enumerate_raw(s, v);   // 비어 있나만 — 두 금지 규칙은 다 막히면 막지 않으니 같은 답
+	enumerate_raw(s, v, true);   // 비어 있나만 — 두 금지 규칙은 다 막히면 막지 않으니 같은 답
 	return !v.empty();
 }
 
@@ -1054,13 +1054,51 @@ static std::vector<V2> best_path(V2 from, V2 dest, int max_steps, const Foe *f, 
 	Tiles T;   // 칸 표는 한 번 — 길마다 같다
 	if (f)
 		make_tiles(*f->s, f->s->players[f->uid], f->zone, T);
-	walk_paths(from, dest, max_steps, goal_dest,
-			[&](const std::vector<V2> &cur) {
-				PathKey k = path_key(f, cur, &T);
-				if (!k.lose && (best.empty() || key_less(k, cur, bk, best)))
-					best = cur, bk = k;
-			},
-			[&](int lb) { return !best.empty() && bk.left == (f ? -fval(*f, bk.len) : 0) && lb > bk.len; });   // 경합 없는 길이 이미 있다 — 더 긴 길은 볼 것 없다 (긴 길 = 힘도 같거나 작다)
+	if (max_steps < 1 || manhattan(from, dest) > max_steps)
+		return best;
+	int fv[W + H + NT];   // 길이마다 처음 힘
+	const int nfv = std::min(max_steps, NT - 1) + 1;
+	for (int k = 0; k <= nfv && f; k++)
+		fv[k] = fval(*f, k);
+	std::vector<V2> cur;
+	bool used[NT] = {};
+	used[idx(from)] = true;
+	// 앞부분 경합 셈(r)을 들고 가며 자른다: 남은 길 길이 하한 lb 로도 이미 지거나, 지금 최선보다 남는 힘이 많을 수 없으면 그만 (모든 길을 도는 것과 고르는 길이 같다)
+	auto go = [&](auto &&self, V2 at, const Run &r) -> void {
+		if (at == dest && !cur.empty()) {
+			PathKey k = path_key(f, cur, &T);
+			if (!k.lose && (best.empty() || key_less(k, cur, bk, best)))
+				best = cur, bk = k;
+			return;
+		}
+		const int lb = int(cur.size()) + manhattan(at, dest);
+		if (lb > max_steps)
+			return;
+		if (f && r.need > fv[lb])
+			return;
+		if (!best.empty()) {
+			const int left = f ? -(fv[lb] - r.spent) : 0;
+			if (left > bk.left || (left == bk.left && lb > bk.len))
+				return;
+		}
+		for (int pass = 0; pass < 2; pass++)   // 끝 칸에 가까워지는 걸음 먼저 (짧은 길을 일찍 찾아 많이 자른다 — 고르는 길은 순서와 무관)
+			for (const V2 &d : DIRS) {
+				const V2 t = at + d;
+				if (!in_bounds(t) || used[idx(t)] || (t == goal_dest ? t != dest : is_goal(t)))
+					continue;
+				if ((manhattan(t, dest) < manhattan(at, dest)) != (pass == 0))
+					continue;
+				Run c = r;
+				if (f && t != dest)
+					run_tile(T, t, false, c);
+				used[idx(t)] = true;
+				cur.push_back(t);
+				self(self, t, c);
+				cur.pop_back();
+				used[idx(t)] = false;
+			}
+	};
+	go(go, from, Run());
 	return best;
 }
 
@@ -1937,7 +1975,7 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 		out.swap(keep);
 }
 
-static void enumerate_raw(const State &s, std::vector<Action> &out) {
+static void enumerate_raw(const State &s, std::vector<Action> &out, bool any) {   // any = 하나라도 있나만 (찾으면 그만)
 	out.clear();
 	if (s.phase == PLACEMENT) {
 		const int team = placement_team(s);
@@ -1960,6 +1998,8 @@ static void enumerate_raw(const State &s, std::vector<Action> &out) {
 		return;
 	const int team = s.turn_team;
 	for (const Player &q : s.players) {
+		if (any && !out.empty())
+			return;
 		if (q.team != team)
 			continue;
 		if (!can_act(s, q)) {   // 체력 모자람 = 행동 불가 · 키퍼가 공을 쥐면 키퍼만 — 켠 태세 끄기는 체력과 상관없이 된다

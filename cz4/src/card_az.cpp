@@ -1,4 +1,7 @@
 // 알파제로 (card_az.h) — 탐색·망 읽기·전방 계산
+#ifdef CF_ACCEL
+#include <Accelerate/Accelerate.h>
+#endif
 #include "card_az.h"
 
 #include <algorithm>
@@ -383,6 +386,12 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 
 // 3×3 합성곱 (0 채움): out[t][co] = bias[co] + Σ_k Σ_ci in[t + d_k][ci] · w[k][ci][co] — 칸 · 채널 순 배열 (안쪽 고리 = 채널 연속 → NEON 벡터)
 // 커널 k = ky·3 + kx · d = (kx − 1, ky − 1) = PyTorch conv2d(padding 1) 와 같은 뜻. CT = 채널 수를 틀 인자로 (고리를 펼친다) · 0 = 실행 값 Cr (최대 128)
+#ifdef __AVX2__
+constexpr int VB = 8;
+#else
+constexpr int VB = 4;
+#endif
+typedef float vf __attribute__((vector_size(VB * 4), aligned(4)));   // 벡터 한 줄 (NEON 4 · AVX2 8 칸)
 template <int CT>
 static void conv3_t(const float *in, const float *w, const float *bias, float *out, int Cr) {
 #ifdef __clang__
@@ -391,41 +400,75 @@ static void conv3_t(const float *in, const float *w, const float *bias, float *o
 	const int C = CT ? CT : Cr;
 	for (int y = 0; y < H; y++)
 		for (int x = 0; x < W; x++) {
-			float o[CT ? CT : 128];
-			for (int co = 0; co < C; co++)
-				o[co] = bias[co];
-			for (int ky = 0; ky < 3; ky++) {
-				const int yy = y + ky - 1;
-				if (yy < 0 || yy >= H)
-					continue;
-				for (int kx = 0; kx < 3; kx++) {
-					const int xx = x + kx - 1;
-					if (xx < 0 || xx >= W)
+			float *dst = out + size_t(y * W + x) * C;
+			if constexpr (CT != 0) {   // 나가는 채널을 모두 레지스터에 두고 들어오는 채널마다 더한다
+				constexpr int NV = CT / VB;
+				constexpr int G = CT % 4 == 0 && NV <= 6 ? 4 : 2;   // 더하는 줄 갈래 — 곱셈·덧셈 대기 시간을 겹치게
+				static_assert(CT % G == 0 && CT % VB == 0, "채널 수는 벡터·갈래로 나눠떨어져야");
+				vf o[G][NV] = {};
+				for (int ky = 0; ky < 3; ky++) {
+					const int yy = y + ky - 1;
+					if (yy < 0 || yy >= H)
 						continue;
-					const float *iv = in + size_t(yy * W + xx) * C;
-					const float *wk = w + size_t(ky * 3 + kx) * C * C;
-					int ci = 0;
-					for (; ci + 4 <= C; ci += 4) {   // 넷씩 — 더한 값을 덜 읽고 쓴다
-						const float v0 = iv[ci], v1 = iv[ci + 1], v2 = iv[ci + 2], v3 = iv[ci + 3];
-						if (v0 == 0.0f && v1 == 0.0f && v2 == 0.0f && v3 == 0.0f)
+					for (int kx = 0; kx < 3; kx++) {
+						const int xx = x + kx - 1;
+						if (xx < 0 || xx >= W)
 							continue;
-						const float *r0 = wk + size_t(ci) * C, *r1 = r0 + C, *r2 = r1 + C, *r3 = r2 + C;
-						for (int co = 0; co < C; co++)
-							o[co] += v0 * r0[co] + v1 * r1[co] + v2 * r2[co] + v3 * r3[co];
-					}
-					for (; ci < C; ci++) {
-						const float v = iv[ci];
-						const float *row = wk + size_t(ci) * C;
-						for (int co = 0; co < C; co++)
-							o[co] += v * row[co];
+						const float *iv = in + size_t(yy * W + xx) * CT;
+						const float *wk = w + size_t(ky * 3 + kx) * CT * CT;
+						for (int ci = 0; ci < CT; ci += G)
+							for (int q = 0; q < G; q++) {
+								const float v = iv[ci + q];
+								const vf *row = reinterpret_cast<const vf *>(wk + size_t(ci + q) * CT);
+								for (int k = 0; k < NV; k++)
+									o[q][k] += v * row[k];
+							}
 					}
 				}
+				for (int k = 0; k < NV; k++) {
+					vf t = *reinterpret_cast<const vf *>(bias + k * VB);
+					for (int q = 0; q < G; q++)
+						t += o[q][k];
+					*reinterpret_cast<vf *>(dst + k * VB) = t;
+				}
+			} else {
+				float o[128];
+				for (int co = 0; co < C; co++)
+					o[co] = bias[co];
+				for (int ky = 0; ky < 3; ky++) {
+					const int yy = y + ky - 1;
+					if (yy < 0 || yy >= H)
+						continue;
+					for (int kx = 0; kx < 3; kx++) {
+						const int xx = x + kx - 1;
+						if (xx < 0 || xx >= W)
+							continue;
+						const float *iv = in + size_t(yy * W + xx) * C;
+						const float *wk = w + size_t(ky * 3 + kx) * C * C;
+						for (int ci = 0; ci < C; ci++)
+							for (int co = 0; co < C; co++)
+								o[co] += iv[ci] * wk[size_t(ci) * C + co];
+					}
+				}
+				std::memcpy(dst, o, sizeof(float) * C);
 			}
-			std::memcpy(out + size_t(y * W + x) * C, o, sizeof(float) * C);
 		}
 }
 
 static void conv3(const float *in, const float *w, const float *bias, float *out, int C) {
+#ifdef CF_ACCEL   // 맥 학습 빌드만 (loopf.py): 애플 행렬 장치 — 곁 9칸을 한 줄로 펴서 행렬 곱 한 번 (12개 동시에 돌려도 위 커널의 절반 시간)
+	static thread_local std::vector<float> col;
+	col.assign(size_t(NT) * 9 * C, 0.0f);
+	for (int ky = 0; ky < 3; ky++)
+		for (int y = std::max(0, 1 - ky); y < std::min(H, H + 1 - ky); y++)
+			for (int kx = 0; kx < 3; kx++)
+				for (int x = std::max(0, 1 - kx); x < std::min(W, W + 1 - kx); x++)
+					std::memcpy(&col[(size_t(y * W + x) * 9 + ky * 3 + kx) * C], in + size_t((y + ky - 1) * W + x + kx - 1) * C, sizeof(float) * C);
+	for (int t = 0; t < NT; t++)
+		std::memcpy(out + size_t(t) * C, bias, sizeof(float) * C);
+	cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, NT, C, 9 * C, 1.0f, col.data(), 9 * C, w, C, 1.0f, out, C);
+	return;
+#endif
 	switch (C) {
 		case 16: return conv3_t<16>(in, w, bias, out, C);
 		case 24: return conv3_t<24>(in, w, bias, out, C);
@@ -434,6 +477,21 @@ static void conv3(const float *in, const float *w, const float *bias, float *out
 		case 64: return conv3_t<64>(in, w, bias, out, C);
 		default: return conv3_t<0>(in, w, bias, out, C);
 	}
+}
+
+// 두 줄 곱해 더하기 (여덟 갈래 — 컴파일러는 더하는 순서를 못 바꿔 저절로는 안 나눈다)
+static float dot(const float *a, const float *b, int n) {
+	float o[8] = {};
+	int k = 0;
+	for (; k + 8 <= n; k += 8)
+		for (int j = 0; j < 8; j++)
+			o[j] += a[k + j] * b[k + j];
+	float r = 0.0f;
+	for (; k < n; k++)
+		r += a[k] * b[k];
+	for (float x : o)
+		r += x;
+	return r;
 }
 
 static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
@@ -483,9 +541,10 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
 			u[i] = std::max(0.0f, x[i]);
 		conv3(u.data(), net.c1[k].data(), net.cb1[k].data(), t1.data(), C);
 		mean.assign(C, 0.0f);
-		for (size_t i = 0; i < t1.size(); i++) {
-			t1[i] = std::max(0.0f, t1[i]);
-			mean[i % C] += t1[i];
+		for (int t = 0; t < NT; t++) {
+			float *a = &t1[size_t(t) * C];
+			for (int c = 0; c < C; c++)
+				mean[c] += a[c] = std::max(0.0f, a[c]);
 		}
 		gb.assign(C, 0.0f);   // 전역 평균 덤 (KataGo global pooling)
 		for (int ci = 0; ci < C; ci++) {
@@ -494,8 +553,9 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
 			for (int co = 0; co < C; co++)
 				gb[co] += v * row[co];
 		}
-		for (size_t i = 0; i < t1.size(); i++)
-			t1[i] += gb[i % C];
+		for (int t = 0; t < NT; t++)
+			for (int c = 0; c < C; c++)
+				t1[size_t(t) * C + c] += gb[c];
 		conv3(t1.data(), net.c2[k].data(), net.cb2[k].data(), t2.data(), C);
 		for (size_t i = 0; i < x.size(); i++)
 			x[i] += t2[i];
@@ -511,13 +571,15 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
 			f[C + c] = std::max(f[C + c], v);
 			u[size_t(t) * C + c] = v;
 		}
-	for (int t = 0; t < NT; t++)
-		for (int h = 0; h < RES_HEAD; h++) {
-			float v = net.bh[h];
-			for (int c = 0; c < C; c++)
-				v += u[size_t(t) * C + c] * net.wh[size_t(c) * RES_HEAD + h];
-			f[2 * C + h * NT + t] = std::max(0.0f, v);
-		}
+	for (int t = 0; t < NT; t++) {
+		float o[RES_HEAD];
+		std::memcpy(o, net.bh.data(), sizeof(o));
+		for (int c = 0; c < C; c++)
+			for (int h = 0; h < RES_HEAD; h++)
+				o[h] += u[size_t(t) * C + c] * net.wh[size_t(c) * RES_HEAD + h];
+		for (int h = 0; h < RES_HEAD; h++)
+			f[2 * C + h * NT + t] = std::max(0.0f, o[h]);
+	}
 	const int h2 = net.h2;
 	b.assign(net.bf.begin(), net.bf.end());
 	for (int j = 0; j < F; j++) {
@@ -542,10 +604,7 @@ float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *
 		logits[i] = 0.0f;
 		if (ai[i] < 0 || ai[i] >= net.na)
 			continue;
-		float l = net.bp[ai[i]];
-		for (int k = 0; k < net.h2; k++)
-			l += b[k] * net.wp[size_t(ai[i]) * net.h2 + k];
-		logits[i] = l;
+		logits[i] = net.bp[ai[i]] + dot(b.data(), &net.wp[size_t(ai[i]) * net.h2], net.h2);
 	}
 	return std::tanh(v);
 }
@@ -569,11 +628,7 @@ static void evaluate(const Net &net, const State &s, const std::vector<Action> &
 		const int ai = action_index(s, acts[i]);
 		if (ai < 0 || ai >= net.na)
 			continue;
-		float l = net.bp[ai];
-		const float *row = &net.wp[size_t(ai) * h2];
-		for (int k = 0; k < h2; k++)
-			l += b[k] * row[k];
-		out.logits[i] = l;
+		out.logits[i] = net.bp[ai] + dot(b.data(), &net.wp[size_t(ai) * h2], h2);
 	}
 }
 
