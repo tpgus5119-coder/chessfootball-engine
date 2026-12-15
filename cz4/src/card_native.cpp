@@ -14,13 +14,13 @@ using namespace godot;
 namespace ck = cf::card;
 
 static ck::az::Net g_card_net;   // 프로세스에 망 하나
-// 화면과 주고받는 수: [종류, uid, x, y, 다섯째] 5칸 — 다섯째 = 스킬 칸(늘 0 · 0 아닌 수는 거절)
+// 화면과 주고받는 수: [종류, uid, x, y, 다섯째] 5칸 — 다섯째 = 강하게 (0 보통 · 1 강하게 — 12-15 · 옛 스킬 칸)
 static void put_action(PackedInt32Array &out, const ck::Action &a) {
 	out.push_back(a.t);
 	out.push_back(a.uid);
 	out.push_back(a.dest.x);
 	out.push_back(a.dest.y);
-	out.push_back(0);
+	out.push_back(a.strong);
 }
 
 void CardNative::_bind_methods() {
@@ -36,7 +36,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("apply", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::apply, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("events"), &CardNative::events);
 	ClassDB::bind_method(D_METHOD("preview", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::preview, DEFVAL(Array()));
-	ClassDB::bind_method(D_METHOD("path_check", "t", "uid", "dx", "dy", "path"), &CardNative::path_check);
+	ClassDB::bind_method(D_METHOD("path_check", "t", "uid", "dx", "dy", "path", "sk"), &CardNative::path_check, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("shot_tiles", "uid"), &CardNative::shot_tiles);
 	ClassDB::bind_method(D_METHOD("force_end_turn"), &CardNative::force_end_turn);
 	ClassDB::bind_method(D_METHOD("dev_set", "uid", "x", "y", "stance"), &CardNative::dev_set);
@@ -56,7 +56,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("role_ok", "uid", "role", "t", "x", "y", "path"), &CardNative::role_ok, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("role_hold_ok", "uid", "role"), &CardNative::role_hold_ok);
 	ClassDB::bind_method(D_METHOD("role_able", "uid", "role"), &CardNative::role_able);
-	ClassDB::bind_method(D_METHOD("why_not", "t", "uid", "dx", "dy", "path"), &CardNative::why_not, DEFVAL(Array()));
+	ClassDB::bind_method(D_METHOD("why_not", "t", "uid", "dx", "dy", "path", "sk"), &CardNative::why_not, DEFVAL(Array()), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("keeper_meaning", "uid", "t", "x", "y"), &CardNative::keeper_meaning);
 	ClassDB::bind_method(D_METHOD("wall_back", "uid", "x", "y"), &CardNative::wall_back);
 	ClassDB::bind_method(D_METHOD("crisis_guard", "uid"), &CardNative::crisis_guard);
@@ -334,12 +334,12 @@ PackedInt32Array CardNative::actions() const {
 }
 
 // 수 하나를 s 에 둔다 (apply·preview 공용): 그린 길 그대로, 안 그린 길(AI 수·탭)은 결과가 다른 길 후보 중 망 가치가 가장 높은 길 (망이 없으면 엔진 기본 길).
-// sk = 스킬 칸 — 스킬은 없다 (0 아닌 수는 거절)
+// sk = 강하게 (0 보통 · 1 강하게 · 그 밖 거절)
 static bool run_action(ck::State &s, int t, int uid, int dx, int dy, int sk, const Array &path, std::vector<ck::Event> &ev) {
-	if (sk > 0)
+	if (sk < 0 || sk > 1)
 		return false;
 	std::vector<cf::V2> drawn = to_path(path);
-	const ck::Action a{ t, uid, { dx, dy } };
+	const ck::Action a{ t, uid, { dx, dy }, sk };
 	if (drawn.empty() && g_card_net.loaded())
 		ck::value_path(s, a, ck::az::state_value, &g_card_net, drawn);
 	ck::g_events = &ev;
@@ -386,13 +386,13 @@ Array CardNative::preview(int t, int uid, int dx, int dy, int sk, const Array &p
 	return to_events(ev);
 }
 
-int CardNative::path_check(int t, int uid, int dx, int dy, const Array &path) const {
+int CardNative::path_check(int t, int uid, int dx, int dy, const Array &path, int sk) const {
 	const std::vector<cf::V2> drawn = to_path(path);
 	if (drawn.empty())
 		return 0;
 	ck::State c = state;
 	ck::g_path = &drawn;
-	const bool ok = ck::apply_action(c, ck::Action{ t, uid, { dx, dy } });
+	const bool ok = ck::apply_action(c, ck::Action{ t, uid, { dx, dy }, sk ? 1 : 0 });
 	ck::g_path = nullptr;
 	return ok ? 2 : ck::path_can_continue(state, t, uid, drawn) ? 1 : 0;
 }
@@ -413,20 +413,18 @@ void CardNative::force_end_turn() {
 	note();
 }
 
-// 그 선수의 범위 (want 0 패스 · 1 이동 · 3 슛 — 엔진이 거르는 범위와 같다) · sk = 스킬 칸 (안 씀)
+// 그 선수의 범위 (want 0 패스 · 1 이동 · 3 슛 — 엔진이 거르는 범위와 같다) · sk = 강하게 (1 = +1)
 int CardNative::act_range(int uid, int want, int sk) const {
-	(void)sk;
 	if (uid < 0 || uid >= cf::PLAYERS)
 		return 0;
-	return ck::act_range(state, state.players[uid], want == 0 ? ck::C_KICK : want == 3 ? ck::C_SHOT : ck::C_MOVE);
+	return ck::act_range(state, state.players[uid], want == 0 ? ck::C_KICK : want == 3 ? ck::C_SHOT : ck::C_MOVE, sk == 1);
 }
 
-// 그 선수의 판정 힘 (use = card.h Use: 0 패스 · 1 슛 · 2 이동 · 3 드리블 · 4 태세 · dist = 킥 거리) · sk = 스킬 칸 (안 씀)
+// 그 선수의 판정 힘 (use = card.h Use: 0 패스 · 1 슛 · 2 이동 · 3 드리블 · 4 태세 · dist = 킥 거리) · sk = 강하게 (1 = +1 · 태세 아님)
 int CardNative::act_power(int uid, int use, int dist, int sk) const {
-	(void)sk;
 	if (uid < 0 || uid >= cf::PLAYERS)
 		return 0;
-	return ck::act_power(state, state.players[uid], use, dist);
+	return ck::act_power(state, state.players[uid], use, dist, sk == 1);
 }
 
 bool CardNative::ai_load(const PackedByteArray &bytes) { return g_card_net.load_mem(bytes.ptr(), size_t(bytes.size())); }
@@ -511,9 +509,9 @@ bool CardNative::role_ok(int uid, int role, int t, int x, int y, const Array &pa
 }
 
 // 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」) — 엔진 why_not 그대로 (ok = 열거 · 길 주면 그 길로 apply)
-Dictionary CardNative::why_not(int t, int uid, int dx, int dy, const Array &path) const {
+Dictionary CardNative::why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const {
 	const std::vector<cf::V2> drawn = to_path(path);
-	const ck::WhyNot w = ck::why_not(state, t, uid, cf::V2{ dx, dy }, drawn.empty() ? nullptr : &drawn);
+	const ck::WhyNot w = ck::why_not(state, t, uid, cf::V2{ dx, dy }, drawn.empty() ? nullptr : &drawn, sk ? 1 : 0);
 	auto arr = [](const std::vector<cf::V2> &v) {
 		Array a;
 		for (const cf::V2 &p : v)
@@ -627,7 +625,7 @@ void CardNative::feed_user(ck::az::Result &r, int user) const {
 			to_user = int(i);
 		else if (a.uid != user && (other < 0 || r.policy[i] > r.policy[size_t(other)]))
 			other = int(i);
-		if (a.t == r.action.t && a.uid == r.action.uid && a.dest == r.action.dest)
+		if (a.t == r.action.t && a.uid == r.action.uid && a.dest == r.action.dest && a.strong == r.action.strong)
 			picked = int(i);
 	}
 	if (to_user < 0 || picked < 0)

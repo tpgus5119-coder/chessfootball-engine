@@ -42,7 +42,7 @@ public:
 	bool apply(int t, int uid, int dx, int dy, int sk, const Array &path = Array());   // path = 유저가 그린 길 (Vector2i 배열, 비면 엔진이 고른다)
 	Array events() const { return last_events; }
 	Array preview(int t, int uid, int dx, int dy, int sk, const Array &path = Array()) const;
-	int path_check(int t, int uid, int dx, int dy, const Array &path) const;   // 그리는 길 (이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
+	int path_check(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 그리는 길 (이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
 	Array shot_tiles(int uid) const;   // 슛이 이기는 길로 닿는 골대 칸 (Vector2i)
 	void force_end_turn();
 	void dev_set(int uid, int x, int y, int stance);
@@ -65,7 +65,7 @@ public:
 	bool role_ok(int uid, int role, int t, int x, int y, const Array &path = Array()) const;   // path = apply 에 넘길 그린 길 (버티기 판정이 실제와 같게 · 12-12)
 	bool role_hold_ok(int uid, int role) const;
 	bool role_able(int uid, int role) const;
-	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)   // 그 선수가 능력상 해낼 수 있는 임무 (능력값만 · 12-12)
+	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)   // 그 선수가 능력상 해낼 수 있는 임무 (능력값만 · 12-12)
 	int keeper_meaning(int uid, int t, int x, int y) const;
 	PackedInt32Array wall_back(int uid, int x, int y) const;   // 월 곁 주의 — uid 가 (x,y)에 멈추면 다음 상대 차례 시작에 다시 서는 꺼진 2단계 월 uid (빈 배열 = 안전)   // 키퍼 자리 선수 수의 뜻 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기 · 3 패스 배급 · 4 골대 복귀
 	bool crisis_guard(int uid) const;   // 지금 판에서 그 선수가 실점 위기를 막으러 가는 1~2명인가 (그 차례 임무 셈에서 뺌 · 12-12)   // 자리 임무를 지금 칸에서 해내나 (차례 끝 퀘스트 셈 · 12-12)

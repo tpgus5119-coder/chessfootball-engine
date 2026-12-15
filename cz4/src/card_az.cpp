@@ -215,7 +215,7 @@ int action_index(const State &s, const Action &a) {
 		case A_DRIBBLE:
 		case A_PASS: {
 			if (a.t == A_MOVE && is_goal_of(team, a.dest))
-				return mine ? OFF_GKIN + me : -1;   // 자기 골대로 들어감
+				return mine ? (a.strong ? OFF_S_GKIN : OFF_GKIN) + me : -1;   // 자기 골대로 들어감
 			if (!mine || !in_bounds(a.dest))
 				return -1;
 			const V2 ref = s.players[a.uid].pos;
@@ -227,10 +227,10 @@ int action_index(const State &s, const Action &a) {
 			if (r < 0)
 				return -1;
 			const int kind = a.t == A_MOVE ? 0 : a.t == A_DRIBBLE ? 1 : 2;
-			return OFF_TILE + (kind * PER_TEAM + me) * NREL + r;
+			return (a.strong ? OFF_S_TILE : OFF_TILE) + (kind * PER_TEAM + me) * NREL + r;
 		}
 		case A_SHOT:
-			return mine ? OFF_SHOT + me : -1;
+			return mine ? (a.strong ? OFF_S_SHOT : OFF_SHOT) + me : -1;
 		case A_STANCE:   // 태세 = 제자리 (공 없는 팀만)
 			return mine && a.dest == s.players[a.uid].pos ? OFF_STANCE_A + me : -1;
 		case A_PLACE: {
@@ -283,9 +283,10 @@ static const Mirror g_mirror = [] {
 		}
 	for (int a = 0; a < NA; a++)
 		m.act[a] = uint16_t(a);
-	for (int kk = 0; kk < 3 * PER_TEAM; kk++)
-		for (int r = 0; r < NREL; r++)
-			m.act[OFF_TILE + kk * NREL + r] = uint16_t(OFF_TILE + kk * NREL + g_rel.of(g_rel.dx[r], -g_rel.dy[r]));
+	for (const int off : { OFF_TILE, OFF_S_TILE })   // 보통 · 강하게 (같은 꼴)
+		for (int kk = 0; kk < 3 * PER_TEAM; kk++)
+			for (int r = 0; r < NREL; r++)
+				m.act[off + kk * NREL + r] = uint16_t(off + kk * NREL + g_rel.of(g_rel.dx[r], -g_rel.dy[r]));
 	int pm[NPL];
 	for (int t = 0; t < NT; t++)
 		if (g_tiles.place[t] >= 0)
@@ -300,7 +301,14 @@ const Mirror &mirror() { return g_mirror; }
 bool mirror_exact(const State &s) {   // 골대 안 선수가 공을 다룸(쥠 · 킥오프 차례) = 대표 칸이 한쪽이라 거울 아님
 	if (s.ball_owner < 0)   // 킥오프 팀 골대 칸 선수가 공을 다룰 수 있음 — 지금 차례든 힌트로 본 그 팀 차례든
 		return s.phase != PLAY || s.goalie(opponent(s.first_team)) < 0;
-	return !is_goal(s.players[s.ball_owner].pos);
+	if (is_goal(s.players[s.ball_owner].pos))
+		return false;
+	for (const Player &b : s.players)   // 부스터와 동료 중 하나가 골대 칸 = 거리를 대표 칸에서 재서 한쪽만 곁 (강하게 체력 셈이 갈림 — 12-15 드러남)
+		if (b.position == BOOSTER && b.placed())
+			for (const Player &k : s.players)
+				if (k.team == b.team && k.placed() && k.uid != b.uid && (is_goal(k.pos) || is_goal(b.pos)) && manhattan(b.pos, k.pos) <= BOOSTER_RANGE + 1)
+					return false;
+	return true;
 }
 
 struct Eval {
@@ -975,7 +983,7 @@ void random_lineup(State &s, int team, unsigned long long r) {
 
 // 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 둘 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1)
 //   b = 기본 W/2−3 · 압박 W/2−2 · 내려앉음 W/2−4 — 12×8·5명: 기본 [[0,3],[3,1],[3,6],[4,3],[4,4]] · core/career.gd DEFAULT_FORM · FORM_PRESS · FORM_HOLD 가 같은 값을 쓰게 맞출 것
-static_assert(PER_TEAM == 5, "기본 대형 식은 5명");
+static_assert(PER_TEAM == 6, "기본 대형 식은 6명 (12-15 6대6 · 옛 5명 = 여섯째 없음)");
 static constexpr Form career_form(int back) {
 	Form f{};
 	f.t[0] = { 0, GOAL_Y0 };
@@ -983,6 +991,7 @@ static constexpr Form career_form(int back) {
 	f.t[2] = { back, H - 2 };
 	f.t[3] = { back + 1, GOAL_Y0 };
 	f.t[4] = { back + 1, GOAL_Y0 + 1 };
+	f.t[5] = { back + 1, 1 };   // 여섯째 (6대6 12-15 [임시]) = 앞줄 위쪽 옆 — 압박(back W/2−2)이어도 우리 진영 안
 	return f;
 }
 const Form CAREER_FORMS[3] = { career_form(W / 2 - 3), career_form(W / 2 - 2), career_form(W / 2 - 4) };

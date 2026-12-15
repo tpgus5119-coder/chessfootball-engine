@@ -34,7 +34,7 @@ static void emit(const Event &e) {
 // 헌터 디펜스 +1/+2 · 타워 = 공을 쥐면 버팀 +1/+2 · 마커 = 곁 적 범위 −1/−2 (겨루기 없이)
 // 월 = 1단계 켠 태세 중에도 차례 시작 회복 · 2단계 = 그대로 + 상시 존 (12-12 사용자 확정 — 옛 2단계 디펜스 +1 없앰) · 타이탄 = 도착 때 곁 적 1칸 밀기 (2단계 = 그대로 + 무브 +1)
 // 멀티 = 체력 가득일 때 행동 힘·범위 +1/+2 (태세는 힘만) · 부스터 = 곁 아군 행동 체력 −1 (2단계 = 그대로 + 곁 아군 차례 회복 +1)
-// 엔진 = 모든 행동 체력 ENGINE_COST · 포인트 0 · 한 차례 1번 (2단계 = 2번 · cant_act)
+// 엔진 = 공짜 행동(포인트 0 · 체력 ENGINE_COST): 체력 ENGINE_COST 이상이면 · 한 차례 2번 — 아니면 보통 선수 (engine_free) · 2단계 = 그대로 + 체력 최대 +1
 // 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
 	switch (pos) {
@@ -211,7 +211,7 @@ static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] +
 int move_stat(const Player &p) { return std::max(1, move_base(p)); }
 
 // ---------- 체력 ----------
-int stam_max(const Player &p) { return BASE_STAM + p.bonus[ST_STAM]; }
+int stam_max(const Player &p) { return BASE_STAM + p.bonus[ST_STAM] + (p.position == ENGINE && spec_lv(p) >= 2 ? 1 : 0); }   // 엔진 2단계 = +1 (12-15 ④안)
 int stam(const Player &p) { return std::max(0, stam_max(p) - p.fat); }
 int rest_gain(int position) { (void)position; return 1; }
 
@@ -225,12 +225,12 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 
 // 체력 쓰기 — 행동·태세마다 1 (부스터 곁 −1)
 static bool spent_out(const Player &p) { return stam(p) < 1; }
-// 엔진: 모든 행동 = 체력 ENGINE_COST(부스터 곁 −1) · 포인트 안 씀 · 체력이 ENGINE_COST 보다 적으면 행동 못 함 · 그 밖은 체력 0 = 행동 불가
-// 엔진 1단계 = 한 차례에 행동 1번 · 2단계 = 2번 (acted — 켠 태세 끄기는 안 셈 · 사용자 확정 12-12)
-static bool cant_act(const Player &p) {
-	if (p.position == ENGINE)
-		return stam(p) < ENGINE_COST || p.acted >= (spec_lv(p) >= 2 ? 2 : 1);
-	return stam(p) < 1;
+// 체력 0 = 행동 불가 (엔진도 같음 — 엔진 공짜 행동이 안 되면 보통 선수처럼 둔다)
+static bool cant_act(const Player &p) { return stam(p) < 1; }
+// 엔진 공짜 행동 (대표님 확정 12-15 ④안): 포인트 0 · 체력 ENGINE_COST(부스터 곁 −1) — 체력 ENGINE_COST 이상이면 (1·2단계 같음)
+// 공짜 행동은 한 차례 2번 (acted — 켠 태세 끄기는 안 셈). 아니면 보통 선수와 같다 (포인트 1·두 번째 SECOND_COST · 체력 1). 2단계 = 그대로 + 체력 최대 +1 (stam_max)
+bool engine_free(const Player &p) {
+	return p.position == ENGINE && p.acted < ENGINE_FREE_N && stam(p) >= ENGINE_COST;
 }
 
 // 부스터: 행동을 시작할 때 곁(4방향)에 우리 부스터가 있으면 그 행동 체력 −1 — 공·태세와 상관없이 늘 켜짐
@@ -248,6 +248,12 @@ static bool boosted(const State &s, const Player &p) { return boost_lv(s, p) > 0
 // 멀티: 행동을 시작하는 순간(그 행동 체력을 쓰기 전) 체력이 가득이면 그 행동 힘 +1 · 범위 +1 (태세 = 힘만 — 존·태클).
 // pay_point 가 체력을 쓰기 전에 g_multi 에 적어 두어, 체력을 쓴 뒤 같은 행동 안의 힘(이동 끝 태클·태세 존)도 +1
 static thread_local int g_multi = -1;
+static thread_local int g_strong = -1;   // 지금 강하게 두는 선수 uid (apply_action·열거 안에서만 — 힘·범위 +1)
+struct StrongGuard {   // 그 범위 안에서만 강하게 셈 (-1 = 보통)
+	int sv;
+	explicit StrongGuard(int u) : sv(g_strong) { g_strong = u; }
+	~StrongGuard() { g_strong = sv; }
+};
 int multi_bonus(const Player &p) { return p.position == MULTI && (p.fat <= 0 || (g_multi >= 0 && g_multi == p.uid)) ? spec_lv(p) : 0; }
 
 static int stam_cost(const State &s, const Player &p, int base) { return std::max(0, base - (boosted(s, p) ? 1 : 0)); }
@@ -371,20 +377,31 @@ static int power(const State &s, const Player &p, int use, int dist) {
 	else
 		v = move_base(p);
 	v += multi_bonus(p);   // 멀티 (태세 힘 포함)
+	if (use != U_STANCE && p.uid == g_strong)
+		v += 1;   // 강하게 = 힘 +1 (태세 힘은 아님)
 	if (kick || use == U_DRIBBLE || use == U_MOVE)
 		v += 1 - std::max(1, dist);   // 공 없는 이동도 같은 감쇠 — 몸 통과 경합 힘
 	return std::max(1, v);
 }
-int act_power(const State &s, const Player &p, int use, int dist) { return power(s, p, use, dist); }
+int act_power(const State &s, const Player &p, int use, int dist, bool strong) {
+	const StrongGuard sg(strong && use != U_STANCE ? p.uid : g_strong);
+	return power(s, p, use, dist);
+}
 
 // 범위 = 기본 + 직업 범위(스나이퍼 킥 — 패스·슛 · 스프린터 무브 — +단계 1·2) + 1차 성장 · 멀티 가득 +단계 · 마커 곁 −단계 (마커 2단계 −2 · 늘 1 이상)
 // 1차 성장(킥·무브) = 범위 +1 — 그 계열 직업(전직 = 1차를 지남) · 1차로 그 계열을 고른 신입생 (디펜스·체력은 스탯 +1 만) — st = ST_KICK·ST_DRIBBLE
 static int grown(const Player &p, int st) { return family_of(p.position) == st || (p.position == PROSPECT && p.bonus[st] >= 1) ? 1 : 0; }
 
-int act_range(const State &s, const Player &p, int want) {
+int act_range(const State &s, const Player &p, int want, bool strong) {
+	if (strong && g_strong != p.uid) {
+		const StrongGuard sg(p.uid);
+		return act_range(s, p, want, false);
+	}
 	int r = want == C_MOVE ? BASE_MOVE + lv_if(p, SPRINTER) + grown(p, ST_DRIBBLE) : BASE_KICK + lv_if(p, CANNON) + grown(p, ST_KICK);
 	r += multi_bonus(p);   // 멀티
 	r -= mark_lv(s, p);   // 마커 −1·−2 (12×8 기본 범위 4·5 라 늘 2 이상 남는다)
+	if (p.uid == g_strong)
+		r += 1;   // 강하게 = 범위 +1
 	return std::max(1, r);
 }
 
@@ -695,8 +712,8 @@ static bool has_bonus(const State &s, const Player &p) { return s.bonus1 == p.ui
 static bool bonus_live(const State &s) {
 	return s.bonus1 > 0 && s.players[s.bonus1 - 1].team == s.turn_team && !cant_act(s.players[s.bonus1 - 1]);
 }
-// 행동 포인트 = 그 차례 그 선수의 첫 행동 1 · 두 번째(이후) SECOND_COST (엔진 0 · 셈은 차례마다 새로 — turn_start 가 acted 를 지움)
-static int act_cost(const Player &p) { return p.position == ENGINE ? 0 : p.acted ? SECOND_COST : 1; }
+// 행동 포인트 = 그 차례 그 선수의 첫 행동 1 · 두 번째(이후) SECOND_COST (엔진 공짜 행동 0 · 셈은 차례마다 새로 — turn_start 가 acted 를 지움)
+static int act_cost(const Player &p) { return engine_free(p) ? 0 : p.acted ? SECOND_COST : 1; }
 
 // 둘 수가 하나라도 있나 — 거의 늘 있다(빈 곁 칸으로 한 걸음). 빠른 길 먼저 보고, 애매하면 수 목록을 다 만든다
 static bool any_action(const State &s) {
@@ -1296,17 +1313,18 @@ static bool may_carry(const State &s, const Player &p) {   // 공 임자 · 킥�
 	return s.ball_owner == p.uid || (kickoff_turn(s) && p.team == s.turn_team);
 }
 
-// 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진 = 포인트 0 · 체력 ENGINE_COST.
+// 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진 공짜 행동 = 포인트 0 · 체력 ENGINE_COST (engine_free).
 // 드리블·패스·슛은 태세가 풀린다 (keep = 이동·태세)
 static void pay_point(State &s, int uid, bool keep = false) {
 	Player &p = s.players[uid];
 	g_multi = p.position == MULTI && p.fat <= 0 ? uid : -1;   // 멀티 판정 = 체력 쓰기 전
 	if (s.keeper == p.team)
 		s.keeper = -1;   // 공을 쥔 골대 칸 선수(그 팀에서 혼자 행동할 수 있음)가 행동 = 공을 손에서 뗌 (킥·드리블)
-	if (p.position == ENGINE)
-		tire(s, uid, ENGINE_COST);
+	const int xs = g_strong == uid ? STRONG_STAM : 0;   // 강하게 = 체력 +1
+	if (engine_free(p))
+		tire(s, uid, ENGINE_COST + xs);
 	else
-		s.pts -= g_free == uid ? 0 : act_cost(p), tire(s, uid);   // 뺏기 덤 = 포인트 0 (체력은 그대로)
+		s.pts -= g_free == uid ? 0 : act_cost(p), tire(s, uid, 1 + xs);   // 뺏기 덤 = 포인트 0 (체력은 그대로)
 	if (!keep)
 		release(p);
 }
@@ -1581,7 +1599,26 @@ static bool apply_one(State &s, const Action &a) {
 }
 
 static bool apply_core(State &s, const Action &a);
+static bool apply_plain(State &s, const Action &a);
+bool strong_kind(int t) { return t >= A_MOVE && t <= A_SHOT; }
+// 강하게: 이동·드리블·패스·슛 · 체력 = 그 수 값(보통 1 · 엔진 공짜 ENGINE_COST · 부스터 곁 −1) + STRONG_STAM 이상 (12-15 대표님)
+bool strong_ok(const State &s, const Action &a) {
+	if (!a.strong)
+		return true;
+	if (s.phase != PLAY || !strong_kind(a.t) || a.uid < 0 || a.uid >= PLAYERS)
+		return false;
+	const Player &p = s.players[a.uid];
+	return stam(p) >= std::max(1, stam_cost(s, p, (engine_free(p) ? ENGINE_COST : 1) + STRONG_STAM));
+}
 bool apply_action(State &s, const Action &a) {
+	if (!a.strong)
+		return apply_plain(s, a);
+	if (!strong_ok(s, a))
+		return false;
+	const StrongGuard sg(a.uid);
+	return apply_plain(s, a);
+}
+static bool apply_plain(State &s, const Action &a) {
 	if (g_trial || s.phase != PLAY)
 		return apply_core(s, a);
 	const int mover = s.turn_team, g0 = s.goals[0] + s.goals[1];
@@ -1809,8 +1846,28 @@ bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p)
 
 // ---------- 열거 ----------
 
+// 강하게 수 (12-15): 두는 팀 선수마다 힘·범위 +1 로 다시 열거한 이동·드리블·패스·슛 — 체력이 되는 선수만 (strong_ok)
+static int g_strong_on = 1;
+void set_strong_enabled(bool on) { g_strong_on = on ? 1 : 0; }
+static void add_strong(const State &s, std::vector<Action> &out) {
+	if (s.phase != PLAY || g_strong >= 0 || !g_strong_on)
+		return;
+	for (const Player &p : s.players) {
+		if (p.team != s.turn_team || !p.placed() || !strong_ok(s, Action{ A_MOVE, p.uid, p.pos, 1 }))
+			continue;
+		g_strong = p.uid;
+		std::vector<Action> v;
+		enumerate_raw(s, v);
+		g_strong = -1;
+		for (Action a : v)
+			if (a.uid == p.uid && strong_kind(a.t))
+				a.strong = 1, out.push_back(a);
+	}
+}
+
 void enumerate_actions(const State &s, std::vector<Action> &out) {
 	enumerate_raw(s, out);
+	add_strong(s, out);
 	if (s.phase != PLAY || g_trial || out.empty())
 		return;
 	std::vector<Action> keep;
@@ -1934,7 +1991,7 @@ static bool in_enum(const State &s, const Action &a) {
 	if (!have || std::memcmp(&last, &s, sizeof(State)) != 0)
 		last = s, have = true, enumerate_actions(s, v);
 	for (const Action &b : v)
-		if (b.t == a.t && b.uid == a.uid && (a.t == A_SHOT || b.dest == a.dest))
+		if (b.t == a.t && b.uid == a.uid && b.strong == a.strong && (a.t == A_SHOT || b.dest == a.dest))
 			return true;
 	return false;
 }
@@ -1972,14 +2029,14 @@ static WhyRun why_run(const Foe &f, const Tiles &T, const std::vector<V2> &p) {
 	return w;
 }
 
-WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *given) {
+WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *given, int strong) {
 	WhyNot w;
-	if (uid < 0 || uid >= PLAYERS || t < A_MOVE || t > A_STANCE) {
+	if (uid < 0 || uid >= PLAYERS || t < A_MOVE || t > A_STANCE || (strong && !strong_kind(t))) {
 		w.reason = "차례";
 		return w;
 	}
 	const Player &p = s.players[uid];
-	Action a{ t, uid, dest };
+	Action a{ t, uid, dest, strong ? 1 : 0 };
 	if (t == A_STANCE)
 		a.dest = p.pos;
 	if (t == A_SHOT)
@@ -1997,6 +2054,7 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 		g_events = ev, g_path = gp;
 	} else
 		w.ok = in_enum(s, a);
+	const StrongGuard sg(a.strong ? uid : -1);   // 강하게 = 아래 힘·범위 셈도 +1 (열거·apply 는 위에서 끝)
 	// 기준 길 (힘 셈) — 열거와 같은 Foe · 출발 칸(골대 안 = 두 칸) · 범위
 	auto pick = [&]() -> bool {   // 길 셈을 했으면 true (w.need·have·path·at·block·by 채움)
 		if (t == A_STANCE)
@@ -2066,8 +2124,8 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 		return why("기타");   // 끄기는 늘 됨 (여기 안 옴)
 	if (keeper_locked(s, p) && uid != s.ball_owner)
 		return why("키퍼");
-	if (cant_act(p))
-		return why("체력");
+	if (cant_act(p) || !strong_ok(s, a))
+		return why("체력");   // 강하게 = 체력 1 더 (12-15)
 	if (s.pts < std::max(1, act_cost(p)) && !has_bonus(s, p))
 		return why("포인트");
 	switch (t) {

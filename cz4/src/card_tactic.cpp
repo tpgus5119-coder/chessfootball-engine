@@ -126,9 +126,9 @@ int waiter(const State &s, const Sit &x, const float *S) {
 int rest_n(const Sit &x, const float *S) {
 	return std::max(0, int(S[REST]) - (S[OUT] >= 1 && !x.counter ? 1 : 0));
 }
-// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 2단계 엔진은 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (1단계 = 한 차례 1번)
+// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 엔진은 공짜 두 번(체력 4 이상)이면 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-15 ④안)
 int deliver_range(const State &s, const Player &hp) {
-	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && spec_lv(hp) >= 2 && stam(hp) >= 2 * ENGINE_COST ? move_stat(hp) : 0);
+	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && stam(hp) >= ENGINE_FREE_N * ENGINE_COST ? move_stat(hp) : 0);
 }
 
 // 공 가진 선수 (막대 1~3 · 10 이면 앞 선수에게 곧장)
@@ -362,6 +362,32 @@ int keeper_of(const State &s, int team) {
 	}
 	return -1;
 }
+// 게겐 스위퍼 키퍼 (12-15 대표님 「아군이 모두 적진에 올라가거나 근접할 때만 키퍼가 나와서 최후방을 지키도록」 · 조건·칸 [임시]):
+//   그 팀 전술 = 게겐 · 키퍼(uid) 빼고 놓인 우리 선수 모두 골대 칸 밖 · 깊이 ≥ W/2 − 1 (상대 진영이거나 하프라인 바로 앞 줄)
+//   → 최후방 칸 = 깊이 W/2 − 3 · y = 골대 두 줄 중 공에 가까운 줄 (공 없음 = 위 줄) · 아니면 UNSET (골대로 돌아감). 결정론 — 판만 봄
+static int g_keeper_sweep = 1;
+void set_keeper_sweep(bool on) { g_keeper_sweep = on ? 1 : 0; }
+V2 sweep_tile(const State &s, int uid) {
+	const V2 none{ -1, -1 };
+	if (!g_keeper_sweep || s.phase != PLAY || uid < 0 || uid >= PLAYERS)
+		return none;
+	const int team = s.players[uid].team;
+	if (team < 0 || team > 1 || g_team_tac[team] != 0)
+		return none;
+	int n = 0;
+	for (const Player &q : s.players) {
+		if (!q.placed() || q.team != team || q.uid == uid)
+			continue;
+		if (is_goal(q.pos) || depth(team, q.pos) < SWEEP_DEPTH)
+			return none;
+		n++;
+	}
+	if (!n)
+		return none;
+	const int bo = s.ball_owner;
+	const int y = bo >= 0 && s.players[bo].placed() && s.players[bo].pos.y > GOAL_Y0 ? GOAL_Y0 + 1 : GOAL_Y0;
+	return V2{ team == HOME ? SWEEP_AT : W - 1 - SWEEP_AT, y };
+}
 int keeper_meaning(const State &s, const Action &a) {
 	if (a.uid < 0 || a.uid >= PLAYERS || g_slot1[a.uid] != 1 || s.phase != PLAY)
 		return -1;   // 키퍼 수 아님
@@ -369,8 +395,11 @@ int keeper_meaning(const State &s, const Action &a) {
 	const int team = p.team;
 	if (s.ball_owner == a.uid)
 		return a.t == A_PASS ? 3 : 0;
+	const V2 sw = sweep_tile(s, a.uid);
 	if (!is_goal_of(team, p.pos) && a.t == A_MOVE && is_goal_of(team, a.dest))
-		return 4;
+		return sw.x >= 0 ? 0 : 4;   // 스위퍼 조건 중엔 골대로 안 돌아감
+	if (sw.x >= 0 && a.t == A_MOVE && a.dest == sw && !(p.pos == sw))
+		return 5;   // 스위퍼 = 최후방 칸으로 나감
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
 	g_events = nullptr, g_path = nullptr;
@@ -423,6 +452,8 @@ bool keeper_research(const State &s, const Net &net, const Params &p0, Action &a
 		return false;
 	Params p = p0;
 	p.uid_mask = (p0.uid_mask ? p0.uid_mask : ~0u) & ~(1u << a.uid);
+	if (!p.uid_mask)   // 짚은 선수가 키퍼 하나뿐(선수 모드 동료 키 A·S·D·F) — 0 은 「모두」라 다른 선수가 두던 것 (12-15) · 키퍼 수 안에서만
+		return keeper_pick(s, net.loaded() ? &net : nullptr, a, p0.uid_mask);
 	const Result r = search(s, net, p);
 	if (r.found && keeper_meaning(s, r.action) != 0) {
 		a = r.action;
@@ -627,7 +658,7 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 	for (size_t i = 0; i < v.size(); i++) {
 		if (uid_mask && !(uid_mask >> v[i].uid & 1u))
 			continue;
-		if (v[i].t == a.t && v[i].uid == a.uid && v[i].dest == a.dest)
+		if (v[i].t == a.t && v[i].uid == a.uid && v[i].dest == a.dest && v[i].strong == a.strong)
 			continue;
 		if (km != 0 && keeper_meaning(s, v[i]) == 0)
 			continue;   // 의미 없는 키퍼 수는 대안이 아님 (keeper_pick 과 같음) — 고른 수가 이미 의미 없는 키퍼 수(키퍼만 둘 수 있음)면 덜 나쁜 키퍼 수(C)는 됨
@@ -1168,8 +1199,10 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
 	if (!hb && role != RL_KEEPER && role != RL_WIDE && role != RL_FRONT && role != RL_COUNTER && role != RL_RUN)
 		return false;   // 공 없는 판 = 공에 기대는 임무(압박·뒤에 남음·축·연결·좁히기·패스길·마크)는 판정 안 함 (12-12)
 	switch (role) {
-		case RL_KEEPER:
-			return is_goal_of(team, d);
+		case RL_KEEPER: {   // 키퍼 = 골대 · 게겐 스위퍼 조건이면 최후방 칸 (sweep_tile)
+			const V2 sw = sweep_tile(s, uid);
+			return sw.x >= 0 ? d == sw : is_goal_of(team, d);
+		}
 		case RL_PRESS: case RL_PRESS1: case RL_CAGE: {   // 압박 = 공 임자 곁 1칸 (다가가기만은 실패 · 12-12)
 			if (manhattan(d, b) > 1)
 				return false;
@@ -1321,24 +1354,24 @@ int role_group(int r) {
 //   카테  기본 1·2·1·1 — 수비 = 연결이 대인 마크(수비 3 · 에레라 인테르 대인 수비) · 공격 전환 = 연결이 침투(공격 2 · 역습 「한 방」) · 수비 전환 = 좁히기
 const int SLOT_ROLES[TAC_N + 1][PER_TEAM][6] = {
 	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_BLOCK, RG_DEF, RL_BLOCK, RL_BLOCK, RL_BLOCK, RL_BLOCK },
-		{ RL_PRESS, RG_MID, RL_LINK, RL_PRESS, RL_LINK, RL_PRESS }, { RL_FRONT, RG_ATK, RL_FRONT, RL_FRONT, RL_FRONT, RL_FRONT } },
+		{ RL_PRESS, RG_MID, RL_LINK, RL_PRESS, RL_LINK, RL_PRESS }, { RL_PRESS, RG_MID, RL_LINK, RL_PRESS, RL_LINK, RL_PRESS }, { RL_FRONT, RG_ATK, RL_FRONT, RL_FRONT, RL_FRONT, RL_FRONT } },
 	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_PRESS1, RG_MID, RL_LINK, RL_PRESS1, RL_RUN, RL_PRESS1 },
-		{ RL_CAGE, RG_MID, RL_LINK, RL_CAGE, RL_LINK, RL_CAGE }, { RL_FRONT, RG_ATK, RL_RUN, RL_FRONT, RL_RUN, RL_PRESS } },
+		{ RL_CAGE, RG_MID, RL_LINK, RL_CAGE, RL_LINK, RL_CAGE }, { RL_CAGE, RG_MID, RL_LINK, RL_CAGE, RL_LINK, RL_CAGE }, { RL_FRONT, RG_ATK, RL_RUN, RL_FRONT, RL_RUN, RL_PRESS } },
 	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_PIVOT, RG_MID, RL_PIVOT, RL_LANE, RL_PIVOT, RL_PRESS },
-		{ RL_WIDE, RG_MID, RL_WIDE, RL_LANE, RL_WIDE, RL_LANE }, { RL_RUN, RG_ATK, RL_RUN, RL_FRONT, RL_RUN, RL_PRESS } },
+		{ RL_WIDE, RG_MID, RL_WIDE, RL_LANE, RL_WIDE, RL_LANE }, { RL_WIDE, RG_MID, RL_WIDE, RL_LANE, RL_WIDE, RL_LANE }, { RL_RUN, RG_ATK, RL_RUN, RL_FRONT, RL_RUN, RL_PRESS } },
 	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_LIBERO, RG_DEF, RL_LIBERO, RL_LIBERO, RL_LIBERO, RL_LIBERO },
-		{ RL_LINK, RG_MID, RL_LINK, RL_MARK, RL_RUN, RL_SHIFT }, { RL_COUNTER, RG_ATK, RL_COUNTER, RL_COUNTER, RL_COUNTER, RL_COUNTER } },
+		{ RL_LINK, RG_MID, RL_LINK, RL_MARK, RL_RUN, RL_SHIFT }, { RL_LINK, RG_MID, RL_LINK, RL_MARK, RL_RUN, RL_SHIFT }, { RL_COUNTER, RG_ATK, RL_COUNTER, RL_COUNTER, RL_COUNTER, RL_COUNTER } },
 };
 // 둘째 임무 표 [전술 + 1][자리][국면] (12-12 사용자 「국면마다 임무 1~2개」 · 「그 포지션에 맞는 임무만」 — 위치로 안 바뀜 · 없음 = 0):
 //   게겐 = 전방이 수비 때 + 압박(앞에서부터 누름 — 클롭 「전방이 첫 수비수」) · 수비 전환 때 압박 + 길목차단(뺏긴 곳 되찾기 + 뒤로 가는 패스길 끊기)
 //   티키 = 축·침투가 수비 전환 때 압박 + 패스길 막기(바르사 「6초 규칙」 — 누르며 가까운 패스길을 닫음)
 //   카테 = 역습수가 공격 전환 때 + 침투(뺏자마자 수비 뒤로 「한 방」) · 연결이 수비 전환 때 좁히기 + 대인 마크(내려앉으며 붙음)
 //   없음 = 둘째 없음 (막대 없음)
-const int SLOT_ROLES2[TAC_N + 1][PER_TEAM][4] = {
-	{ {}, {}, {}, {}, {} },
-	{ {}, {}, {}, {}, { 0, RL_PRESS, 0, RL_BLOCK } },
-	{ {}, {}, { 0, 0, 0, RL_LANE }, {}, { 0, 0, 0, RL_LANE } },
-	{ {}, {}, {}, { 0, 0, 0, RL_MARK }, { 0, 0, RL_RUN, 0 } },
+const int SLOT_ROLES2[TAC_N + 1][PER_TEAM][4] = {   // 6대6 (12-15): 자리 4 = 셋째 미드(자리 3 복사 [임시]) · 자리 5 = 공격
+	{ {}, {}, {}, {}, {}, {} },
+	{ {}, {}, {}, {}, {}, { 0, RL_PRESS, 0, RL_BLOCK } },
+	{ {}, {}, { 0, 0, 0, RL_LANE }, {}, {}, { 0, 0, 0, RL_LANE } },
+	{ {}, {}, {}, { 0, 0, 0, RL_MARK }, { 0, 0, 0, RL_MARK }, { 0, 0, RL_RUN, 0 } },
 };
 // 자리 맞는 직업 [전술 + 1][자리][직업 번호 0~15] — 0 안 맞음 · 1 보통 · 2 잘 맞음. 12-14 측정으로 채움 (docs/전술_1213.md 직업×자리 180칸 — 64탐색 6,000판 ·
 //   같은 자리 평균 대비 승률 효과가 95 % 폭의 1.5배 넘게 0 에서 먼 칸만 · 나머지 보통). 전술 없음 = 세 전술 모두 같은 쪽으로 뚜렷한 키퍼 칸만 (헌터 +21~24 · 스프린터 −13~−14 %p)
@@ -1357,13 +1390,13 @@ struct FitInit {
 		JOB_FIT[1][1][15] = 0;   // 게겐 자리 1 엔진
 		JOB_FIT[1][2][15] = 0;   // 게겐 자리 2 엔진
 		JOB_FIT[1][3][15] = 0;   // 게겐 자리 3 엔진
-		JOB_FIT[1][4][2] = 0;   // 게겐 자리 4 타워
-		JOB_FIT[1][4][15] = 0;   // 게겐 자리 4 엔진
+		JOB_FIT[1][5][2] = 0;   // 게겐 자리 5(공격) 타워
+		JOB_FIT[1][5][15] = 0;   // 게겐 자리 5(공격) 엔진
 		JOB_FIT[2][0][6] = 2;   // 티키 자리 0 헌터
 		JOB_FIT[2][0][10] = 0;   // 티키 자리 0 스프린터
 		JOB_FIT[2][1][15] = 0;   // 티키 자리 1 엔진
 		JOB_FIT[2][3][15] = 0;   // 티키 자리 3 엔진
-		JOB_FIT[2][4][15] = 0;   // 티키 자리 4 엔진
+		JOB_FIT[2][5][15] = 0;   // 티키 자리 5(공격) 엔진
 		JOB_FIT[3][0][2] = 2;   // 카테 자리 0 타워
 		JOB_FIT[3][0][3] = 0;   // 카테 자리 0 트릭스터
 		JOB_FIT[3][0][6] = 2;   // 카테 자리 0 헌터
@@ -1374,8 +1407,12 @@ struct FitInit {
 		JOB_FIT[3][2][15] = 0;   // 카테 자리 2 엔진
 		JOB_FIT[3][3][14] = 2;   // 카테 자리 3 부스터
 		JOB_FIT[3][3][15] = 0;   // 카테 자리 3 엔진
-		JOB_FIT[3][4][10] = 2;   // 카테 자리 4 스프린터
-		JOB_FIT[3][4][15] = 0;   // 카테 자리 4 엔진
+		JOB_FIT[3][5][10] = 2;   // 카테 자리 5(공격) 스프린터
+		JOB_FIT[3][5][15] = 0;   // 카테 자리 5(공격) 엔진
+		JOB_FIT[1][4][15] = 0;   // 게겐 자리 4 엔진 (셋째 미드 = 자리 3 복사 [임시] 12-15)
+		JOB_FIT[2][4][15] = 0;   // 티키 자리 4 엔진 (셋째 미드 = 자리 3 복사 [임시] 12-15)
+		JOB_FIT[3][4][14] = 2;   // 카테 자리 4 부스터 (셋째 미드 = 자리 3 복사 [임시] 12-15)
+		JOB_FIT[3][4][15] = 0;   // 카테 자리 4 엔진 (셋째 미드 = 자리 3 복사 [임시] 12-15)
 	}
 } fit_init;
 
@@ -1407,14 +1444,27 @@ void formation_of(int tac, Slot out[PER_TEAM]) {
 		else if (sl.group == RG_DEF)   // 수비 첫째 = 최후방 (가장 뒤 · 가운데) · 둘째 = 9 간격 좁음(< 5) → 바로 앞 칸 커버(리베로) · 넓음 → 같은 줄 옆(H − 2)
 			sl.t = di++ == 0 ? V2{ xd, GOAL_Y0 } : (gap < 5 ? V2{ xd + 1, GOAL_Y0 } : V2{ xd, H - 2 });
 		else if (sl.group == RG_MID) {
-			int y = nm == 1 ? GOAL_Y0 + 1 : int(std::lround(3.5f + (mi == 0 ? -h : h)));
+			int y = nm == 1 ? GOAL_Y0 + 1 : int(std::lround((H - 1) / 2.0f + (mi == 0 ? -h : h)));
 			if (sl.name_role == RL_PIVOT)
 				y = GOAL_Y0;   // 축 = 가운데
+			if (mi >= 2)
+				y = GOAL_Y0 + 1;   // 셋째 미드 (6대6 12-15 [임시]) = 가운데 — 겹치면 아래에서 옆 칸
 			mi++;
 			sl.t = { xm, std::clamp(y, 0, H - 1) };
 		} else
 			sl.t = { top, GOAL_Y0 + 1 };
 	}
+	for (int i = 1; i < PER_TEAM; i++)   // 겹친 자리 = 같은 세로줄에서 가장 가까운 빈 칸 (위 먼저 · 결정론)
+		for (int d = 0; d < 2 * H; d++) {
+			bool hit = false;
+			for (int j = 0; j < i; j++)
+				hit = hit || out[j].t == out[i].t;
+			if (!hit)
+				break;
+			const int y = out[i].t.y + (d % 2 == 0 ? -(d / 2 + 1) : d / 2 + 1);
+			if (y >= 0 && y < H)
+				out[i].t.y = y;
+		}
 }
 
 int job_fit(int tac, int slot, int position) {
@@ -1676,7 +1726,7 @@ int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &see
 	auto fresh = [&](const Action &a) { return fresh_action(s, a, seen, net); };
 	int first = -1;
 	for (size_t i = 0; i < r.acts.size(); i++)
-		if (r.acts[i].t == r.action.t && r.acts[i].uid == r.action.uid && r.acts[i].dest == r.action.dest)
+		if (r.acts[i].t == r.action.t && r.acts[i].uid == r.action.uid && r.acts[i].dest == r.action.dest && r.acts[i].strong == r.action.strong)
 			first = int(i);
 	if (first >= 0 && may(r.action.uid) && fresh(r.action))
 		return first;

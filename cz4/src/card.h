@@ -94,14 +94,19 @@ struct Action {
 	int t = -1;
 	int uid = -1;      // 배치는 드래프트 슬롯
 	V2 dest{ 0, 0 };
+	int strong = 0;    // 강하게 (12-15 대표님 「2체력 소모해서 강하게」) — 이동·드리블·패스·슛만 · 힘·범위 +1 · 체력 +1 (card.cpp strong_ok)
 };
+constexpr int STRONG_STAM = 1;   // 강하게 = 그 행동 체력 +1 (보통 1 → 2 · 엔진 공짜 2 → 3 · 부스터 곁 −1 그대로 — 12-15)
+bool strong_kind(int t);   // 강하게를 고를 수 있는 수 종류 (이동·드리블·패스·슛 — 태세·배치 아님 [임시])
+bool strong_ok(const State &s, const Action &a);   // 강하게 수를 지금 둘 수 있나 (체력 = 그 수의 강하게 값 이상)
+void set_strong_enabled(bool on);   // 측정 도구만 (기본 켬 — 끄면 강하게 수를 열거하지 않음)
 
 // 수비 태세 존 = 곁 네 칸 (판 안·골대 아님 · 스크린이 선 칸 빠짐) — 공 없는 팀의 태세 선수만 · 아니면 0
 int zone_tiles(const State &s, const Player &p, V2 out[4]);
 
 enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
-int act_power(const State &s, const Player &p, int use, int dist = 0);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리
-int act_range(const State &s, const Player &p, int want);                // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
+int act_power(const State &s, const Player &p, int use, int dist = 0, bool strong = false);   // 판정 힘 (보정 모두 포함 · 늘 1 이상) — dist = 킥·드리블 거리 · strong = 강하게 (+1 · 태세 아님)
+int act_range(const State &s, const Player &p, int want, bool strong = false);   // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE · strong = 강하게 (+1)
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
 // 성 꼴 판정 — 규칙 아님 (포위 규칙은 12-12 사용자 확정으로 없앰 「포위라는 것을 없앨 거야. 그냥 AI만 스스로 그렇게 안 하면 됨」).
 // AI 버릇(card_az 탐색 뿌리 — 우리 공 임자를 주머니에 가두는 수를 안 둠)과 망 힌트만 쓴다. 저장 없이 그 순간 판에서
@@ -113,10 +118,11 @@ int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (caged 
 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 + 직업 단계 (1·2)
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수 디펜스(헌터·멀티 포함) − 이번 머묾에 깎인 양 (gdmg) · 비면 0
-int stam_max(const Player &p);   // 체력 최대 = 3 + 성장
+int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 2단계 +1)
 int spec_lv(const Player &p);    // 직업 능력 단계: 0 신입생 · 1 전직 · 2 2단계 (Player.lv == 2)
 int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −1 = 신입생) — 킥 = 스나이퍼·캐논·타워 · 무브 = 스프린터·트릭스터·타이탄 · 디펜스 = 헌터·월·마커 · 체력 = 멀티·부스터·엔진
 int stam(const Player &p);       // 남은 체력
+bool engine_free(const Player &p);   // 엔진이 지금 공짜 행동(포인트 0 · 체력 ENGINE_COST)으로 두나 — 체력 2 이상 · 한 차례 2번
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
 // 멀티 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 (2단계 = 곁 아군 차례 회복 +1 더)
 constexpr int BOOSTER_RANGE = 1;
@@ -152,7 +158,7 @@ struct WhyNot {
 	std::vector<V2> block, path;
 	std::vector<int> by;
 };
-WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *path = nullptr);
+WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *path = nullptr, int strong = 0);   // strong = 강하게 수 (12-15)
 typedef float (*PathValue)(const State &s, int team, const void *ctx);
 bool value_path(const State &s, const Action &a, PathValue val, const void *ctx, std::vector<V2> &out);
 int assist_value(const State &s, int team);

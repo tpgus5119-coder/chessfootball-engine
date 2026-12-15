@@ -18,7 +18,7 @@ inline unsigned long long xs(unsigned long long &r) {
 	return r * 0x2545F4914F6CDD1Dull;
 }
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 5명 · 직업 12 · 성장 5단계 · 입력 8786 (포위 힌트 켜면 9746) · 수 3326 ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 6명 · 직업 12 · 성장 5단계 · 입력 13874 · 수 8561 (12-15) ----------
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT;                                  // 96
@@ -50,9 +50,9 @@ constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 �
 constexpr int ROLE_IN = 21;                            // card_tactic.h RL_N − 1 (임무 없음 뺌 — 거기서 static_assert)
 constexpr int OFF_ROLE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
 constexpr int SPARSE = OFF_ROLE + 2 * ROLE_IN * NF;
-static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 13778 : 12818), "입력 칸 수 (판 12×8 · 5명 · 직업 12 · 성장 5단계 · 임무 21) — tools/az/train.py 와 같게 (gen3 --tables)");
+static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 13874 : 12914), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 21 — 12-15 6명으로 OFF_ACTED 판 +1 · 옛 13778) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
-constexpr int MAX_ACTIVE = 320;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·5대5)
+constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6 — 옛 5대5 320)
 
 struct NetInput {
 	uint16_t idx[MAX_ACTIVE];
@@ -65,16 +65,20 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 // ---------- 수 번호 (상대 좌표: AlphaZero 체스처럼 「누가 · 무엇을 · 자기 자리에서 얼마나」) ----------
 // 이동·드리블·패스 = (종류·PER_TEAM + me)·NREL + 상대 칸. 상대 칸 = 뒤집은 판에서 (dx, dy) — 맨해튼 RREL 안 마름모 (가운데 뺌).
 // 기준 칸 = 그 선수 칸 · 골대 안 선수는 골대 가운데(y GOAL_Y0 + 0.5) 기준 dy (아래 1·2… · 위 −1·−2… — 위아래 뒤집어도 dy → −dy)
-// 범위: 이동 최대 7 (무브 4 + 스프린터 2단계 2 + 1차 1) · 킥(패스·슛) 최대 8 (킥 5 + 스나이퍼 2단계 2 + 1차 1) · 골대 안 선수는 가운데 기준 dy 라 +1 → 9 (시험이 합법 수가 다 들어가는지 본다)
-constexpr int RREL = 9;
-constexpr int NREL = 2 * RREL * (RREL + 1);                   // 180
+// 범위: 이동 최대 7 (무브 4 + 스프린터 2단계 2 + 1차 1) · 킥(패스·슛) 최대 8 (킥 5 + 스나이퍼 2단계 2 + 1차 1) · 강하게 +1 · 골대 안 선수는 가운데 기준 dy 라 +1 → 10 (시험이 합법 수가 다 들어가는지 본다)
+constexpr int RREL = 10;                                      // 12-15 강하게로 9 → 10
+constexpr int NREL = 2 * RREL * (RREL + 1);                   // 220 (옛 180)
 constexpr int OFF_TILE = 0;
 constexpr int OFF_SHOT = OFF_TILE + 3 * PER_TEAM * NREL;      // 슛: me
 constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태세: me
 constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;      // 자기 골대로 들어감: me
-constexpr int NA = OFF_GKIN + PER_TEAM;
-static_assert(NREL == 180 && NA == 3326, "수 칸 수 (5명 · 자기 진영 47자리) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+// 강하게 (12-15 대표님 「2체력 소모해서 강하게」): 보통 수 칸과 같은 꼴을 맨 뒤에 한 벌 더 — 이동·드리블·패스 · 슛 · 골대로 들어감 (태세·배치 없음)
+constexpr int OFF_S_TILE = OFF_GKIN + PER_TEAM;               // (종류·PER_TEAM + me)·NREL + 상대 칸 (보통과 같은 번호 꼴)
+constexpr int OFF_S_SHOT = OFF_S_TILE + 3 * PER_TEAM * NREL;  // 강하게 슛: me
+constexpr int OFF_S_GKIN = OFF_S_SHOT + PER_TEAM;             // 강하게 골대로 들어감: me
+constexpr int NA = OFF_S_GKIN + PER_TEAM;
+static_assert(NREL == 220 && NA == 8561, "수 칸 수 (6명 · 자기 진영 47자리 · 강하게 한 벌 — 12-15 옛 5명 3326) — tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------
@@ -166,7 +170,7 @@ struct Rec {
 	float sd;        // 점수 목표: 그 판 최종 골 차(두는 팀 기준) / 2 · −1~1 로 자름
 };
 static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
-static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 24 && sizeof(Rec) == 960, "기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
+static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 24 && sizeof(Rec) == 1088, "(12-15 6대6 MAX_ACTIVE 384 · 옛 960) 기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
 
 // 커리어 경기처럼: 선수단 PER_TEAM + 1 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~5단계) 중 선발 PER_TEAM 명 무작위
 void random_lineup(State &s, int team, unsigned long long r);

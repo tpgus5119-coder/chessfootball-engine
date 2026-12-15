@@ -84,9 +84,14 @@ void set_crisis(bool on);   // 측정 도구만 (기본 켬)
 constexpr float GUARD_EPS = 0.15f;
 bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 // 키퍼는 의미 있는 수만 (12-12 사용자 「키퍼가 의미 없이 나가는 게 이상한 거임. 의미 있이 나가는 건 완전 좋지」 · AI 행동 — 규칙 아님 · 잠그지 않음):
-//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴
+//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴 · 5 게겐 최후방 칸으로 나감 (sweep_tile)
 //   keeper_pick = 고른 수가 0 이면 키퍼 수 아닌 것·의미 있는 키퍼 수 가운데 1수 값(망) 최선으로 바꿈 · 게임 ai_pick · gen3 · 측정 모두 crisis_pick 다음
 int keeper_of(const State &s, int team);   // 그 팀 키퍼 자리 선수 uid (자리 없음 = −1)
+// 게겐 스위퍼 키퍼 (12-15 [임시]): 키퍼 빼고 우리 선수 모두 깊이 ≥ SWEEP_DEPTH(골대 칸 밖) 이면 키퍼 자리 = 최후방 칸 (깊이 SWEEP_AT · 공 쪽 골대 줄) — 아니면 UNSET
+//   keeper_meaning 5 = 그 칸으로 나감 · 그 조건 중 골대로 돌아감 = 0 · role_ok(RL_KEEPER) = 그 칸 · 게임 AI·자가학습·측정 같은 함수
+constexpr int SWEEP_DEPTH = W / 2 - 1, SWEEP_AT = W / 2 - 3;
+V2 sweep_tile(const State &s, int uid);
+void set_keeper_sweep(bool on);   // 측정 도구만 (기본 켬)
 int keeper_meaning(const State &s, const Action &a);
 void set_keeper_rule(bool on);   // 측정 도구만 (기본 켬 — 끄면 키퍼 위기 후보·keeper_pick 모두 끔)
 bool keeper_research(const State &s, const Net &net, const Params &p, Action &a);   // 의미 없는 키퍼 수 = 키퍼 빼고 다시 탐색 (게임 ai_pick · gen3 · 측정 — crisis_pick 다음)
