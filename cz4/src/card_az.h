@@ -156,6 +156,7 @@ struct Params {
 	bool gumbel = true;
 	double c_visit = 50.0, c_scale = 1.0;
 	bool root_all = false;   // 뿌리 합법 수를 모두 한 번씩 평가하고(탐색 횟수에 안 셈) 그 값까지 넣은 개선 점수로 후보 top_m 을 고른다 — 합법 수 평균 316개라 망 확률만으로 고른 16개는 좋은 수를 놓쳤다 (12-15)
+	double max_ms = 0.0;     // 시간 한도 (0 = 없음 · 게임만) — 넘으면 거기까지 본 것으로 고른다. 느린 기기에서 한 수가 1초를 넘지 않게
 	unsigned long long seed = 1;
 	double dirichlet_eps = 0.0, dirichlet_alpha = 0.3;
 };
@@ -199,9 +200,8 @@ extern const Form CAREER_FORMS[3];   // core/career.gd DEFAULT_FORM · FORM_PRES
 Form random_form(unsigned long long &r);   // 자기 진영 서로 다른 PER_TEAM 칸 (골대 = 대표 칸)
 void place_forms(State &s, const Form f[2]);   // 배치 단계를 두 팀 대형으로 끝낸다
 // 경기 전 무작위 (자가학습·아레나): 75 % 무작위 선수단(PER_TEAM 명) · 대형 = 75 % 무작위 · 25 % 커리어 셋 중 하나
-// net 을 주면 (자가학습) 팀마다 40 % 는 그 망이 찾은 배치 (search_form)
 // one 을 주면 선수단을 그 함수로 (arena3 — 고정 상대 자는 옛 시작 판 그대로)
-void random_prematch(State &s, unsigned long long r, const Net *net = nullptr, void (*one)(State &, int, unsigned long long) = nullptr);
+void random_prematch(State &s, unsigned long long r, void (*one)(State &, int, unsigned long long) = nullptr);
 
 // ---------- 경기 전 결정 (망 가치 머리) ----------
 // 배치 탐색: tmpl = 두 팀 선수단이 정해진 배치 전 판. 후보 대형(forms + 무작위 sampled) × 자리 바꿈 PER_TEAM! → 한 명씩 옮기는 언덕 오르기 sweeps 바퀴.

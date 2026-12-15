@@ -64,24 +64,41 @@ enum Phase { PH_ATK, PH_DEF, PH_ATK_TR, PH_DEF_TR };
 // 공 임자 포함 모든 선수(선수 모드 내 선수도 — 같은 계산에서 몫을 나눔)에 첫째 임무가 늘 있다 (경기 중 · 공 임자 있을 때)
 void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS], int out2[PLAYERS] = nullptr);
 // 능력상 해낼 수 있는 임무만 (12-12 사용자 「감독은 그 선수가 능력상 해낼 수 없는 임무를 주지 않는다」) — roles_of 가 끝에 거른다 (게임·gen3 공통)
-//   판정 = 능력값만 (직업·단계·성장 · 마커·체력 같은 판 상황 안 봄 = 결정론) · 못 하면 그 전술의 다음 공 임자 임무 (카테 롱볼 → 전진 · 골대 칸 선수 롱볼 → 짧은 연결)
+//   판정 = 능력값만 (직업·단계·성장 · 마커·체력 같은 판 상황 안 봄 = 결정론) · 못 하면 그 전술의 다음 공 임자 임무 (카테 롱볼 → 전진)
 int kick_reach(const Player &p);   // 능력 최대 킥 범위 (멀티 체력 가득 포함 · 마커 없음)
 int move_reach(const Player &p);   // 능력 최대 무브 범위
 bool role_able(int role, const Player &p);
-int able_role(int tac, int role, int other, const Player &p, bool keeper);
+int able_role(int tac, int role, int other, const Player &p);
 // 그 팀 지금 국면 (State.poss_team · poss_tc — 화면 player_mode.phase_of 와 같은 셈 · 대본 role_term 이 씀)
 int phase_of(const State &s, int team);
-// uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 키퍼 = 우리 골대 칸 · 압박 = 공 임자 곁 1칸 안 (12-12 도착만) · 최후방 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
+// uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 압박 = 공 임자 곁 1칸 안 (12-12 도착만) · 최후방 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
 // · 역습수 = 상대 진영 · 폭 = 바깥 두 줄 · 침투 = 상대 마지막 필드 수비보다 한 줄 더 깊이 (상대 키퍼 늘 뺌 · 12-12) · 연결 = 공 임자에서 1~2칸 · 패스가 닿음 (tac = 그 팀 전술 · −1 = 없음)
 bool role_ok(const State &s, int tac, int role, int uid, V2 dest);
 // 수 a 가 임무 role 에 맞나 — 공 임자 임무(슛·전진·짧은 연결·롱볼)는 수 종류로 · 자리 임무는 도착 칸(이동) · 제자리(태세 — 압박 임무는 곁 태세 = 태클)
 bool role_act_ok(const State &s, int tac, int role, const Action &a);
 // 자리 임무를 지금 칸에서 해내고 있나 (12-12 — 퀘스트는 우리 차례가 끝날 때 이것으로 셈 · 가만히 지킨 것도 1) · 공 임자 임무 = false
 bool role_hold_ok(const State &s, int tac, int role, int uid);
+// **키퍼 임무 셈** (12-16 대표님 「키퍼 임무는 니 추천대로 해라」 — 모든 전술 같은 판정): 골대 칸 선수가 넷 중 하나를 하면 해냄 —
+//   ① 골대에 닿은 슛을 막음 ② 동료에게 받은 공(백패스)을 동료에게 이음 ③ 골대에서 나가 상대 공을 뺏음 ④ 골대 칸에서 공을 쥔 채 상대가 곁(1칸)에 온 뒤 상대 차례를 넘겨 지키거나 패스로 벗어남
+//   세는 단위 = 우리 차례 + 다음 상대 차례 (선방은 상대 차례에 나온다) · 네 길 중 할 일이 하나도 없던 바퀴 = 안 셈 (had 그대로)
+//   할 일 있음 = 슛이 골대에 닿음 · 백패스를 받음 · 골대에서 공 임자 곁까지 나감 (뺏을 수 있었는데 안 나간 것은 안 셈 — 골대를 지키는 것도 옳은 선택) · 공을 쥐었는데 상대가 곁에 옴
+// 쓰는 법 (CardNative): 판이 바뀔 때마다 see · 둔 수마다 act(앞 판, 수, 뒤 판)
+struct KeeperJobs {
+	int had[PLAYERS] = {}, done[PLAYERS] = {};   // 경기 누적 — 할 일 있던 바퀴 · 해낸 바퀴
+	void reset();   // 세던 바퀴만 버림 (판을 새로 짬) · 누적은 그대로
+	void see(const State &s);
+	void act(const State &s, const Action &a, const State &t);
+
+private:
+	struct Man { bool had = false, done = false, fed = false, lure = false, held = false; };   // 이번 바퀴 할 일 · 해냄 · 백패스 받아 쥔 중 · 쥔 동안 상대가 곁에 옴 · 상대 차례에도 곁
+	Man man[PLAYERS];
+	int out0[2] = { -1, -1 }, tc = -1;   // 우리 차례 시작 때 골대 선수 · 본 차례
+	void close(int team);
+	void near_ball(const State &s);
+};
 // 실점 위기 막기 (12-12 「실제 축구처럼」): team 이 수비일 때 위기를 막을 선수 0~2명 (uid · 위기 칸) — 대본은 그 선수만 임무 대신 막기 · 퀘스트는 그 차례 임무 셈에서 뺌
 int crisis_guards(const State &s, int team, int uid_out[2], V2 at_out[2]);
 bool crisis_guard(const State &s, int uid);
-void set_crisis(bool on);   // 측정 도구만 (기본 켬)
 // 위기 막기 고르기 (전술 팀 AI 가 탐색 뒤 부름 — 게임·자가학습·측정 같음): 위기인데 고른 수 a 가 막는 수가 아니면, 막는 선수의 막는 수 가운데
 //   한 수 뒤 망 값이 a 보다 GUARD_EPS 넘게 낮지 않고 · 그 수로 상대 슛 골이 새로 열리지 않는 것 중 값이 가장 높은 수로 바꾼다 (uid_mask = 둘 수 있는 선수 · 0 모두)
 constexpr float GUARD_EPS = 0.15f;

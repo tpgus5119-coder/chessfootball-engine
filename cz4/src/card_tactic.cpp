@@ -250,12 +250,10 @@ static bool shot_scores(const State &s, int team) {
 	g_events = ev, g_path = gp;
 	return goal;
 }
-static bool g_crisis_on = true;   // 측정 도구만 끔 (set_crisis)
-void set_crisis(bool on) { g_crisis_on = on; }
 static bool g_keeper_rule = true;   // 키퍼 의미 있는 수만 (측정 도구가 끄고 「고치기 전」을 잼)
 void set_keeper_rule(bool on) { g_keeper_rule = on, g_cr_hash = 0; }
 int crisis_guards(const State &s, int team, int uid_out[2], V2 at_out[2]) {
-	if (!g_crisis_on || s.phase != PLAY || team < 0 || team > 1 || s.ball_owner < 0 || s.players[s.ball_owner].team == team)
+	if (s.phase != PLAY || team < 0 || team > 1 || s.ball_owner < 0 || s.players[s.ball_owner].team == team)
 		return 0;
 	const uint32_t h = state_hash(s);
 	if (!(h == g_cr_hash && team == g_cr_team)) {
@@ -569,7 +567,7 @@ static bool m_roles(const State &s, const State &u, const Action &a, int T) {
 	for (const int role : { r1[a.uid], r2[a.uid] }) {
 		if (role == RL_NONE)
 			continue;
-		if (holder_role(role)) {
+		if (holder_role(role) || role == RL_KEEPER) {
 			if (role_act_ok(s, tac, role, a))
 				return true;
 		} else if (a.t == A_STANCE) {
@@ -820,11 +818,12 @@ float role_term(const State &s, const Sit &x, int tac, const Player &p, const Ac
 			continue;
 		if (holder_role(role))
 			sum += role_act_ok(s, tac, role, a) ? g_role_w : 0.0f;
+		else if (role == RL_KEEPER)   // 키퍼 = 이어 주는 패스 · 나가 뺏기 +무게 · 그 밖에 골대를 비우는 이동 −무게
+			sum += role_act_ok(s, tac, role, a) ? g_role_w : a.t == A_MOVE && !is_goal_of(p.team, a.dest) ? -g_role_w : 0.0f;
 		else if (a.t == A_STANCE)
 			sum += role == RL_PRESS && manhattan(p.pos, x.ball) == 1 ? g_role_w : 0.0f;
 		else if (a.t == A_MOVE)
-			sum += g_role_w * (role == RL_KEEPER && keeper_out(s, p.uid, a.dest, a.strong) ? float(!keeper_out(s, p.uid, p.pos))   // 키퍼 전진할 때 = 나가는 수 +무게 (골대에 남는 것도 임무라 차이 0 이 되지 않게)
-					: float(role_ok(s, tac, role, p.uid, a.dest)) - float(role_ok(s, tac, role, p.uid, p.pos)));
+			sum += g_role_w * (float(role_ok(s, tac, role, p.uid, a.dest)) - float(role_ok(s, tac, role, p.uid, p.pos)));
 	}
 	return sum;
 }
@@ -1006,11 +1005,11 @@ static void roles_core(const State &s, int team, int tac, int phase, int out[PLA
 		const int k = S ? tac + 1 : 0;
 		out[bo] = HR[k][0], out2[bo] = HR[k][1];
 	}
-	// 1 키퍼 = 지금 우리 골대 칸에 선 선수 (12-15 대표님 — 자리 번호 아님 · 나가면 보통 임무, 들어온 선수가 키퍼) · 공을 쥐면 배급 임무 하나 (카테 롱볼 · 그 밖 짧은 연결)
+	// 1 키퍼 = 지금 우리 골대 칸에 선 선수 (12-15 대표님 — 자리 번호 아님 · 나가면 보통 임무, 들어온 선수가 키퍼) · 공을 쥐어도 키퍼 (12-16 대표님 — 전술마다 다르게 하지 않음)
 	for (int i = 0; i < x.nn; i++) {
 		const int u = x.near[i];
 		if (is_goal_of(team, s.players[u].pos))
-			out[u] = u != bo ? RL_KEEPER : tac == 2 ? RL_LONG : RL_SHORT, out2[u] = RL_NONE;
+			out[u] = RL_KEEPER, out2[u] = RL_NONE;
 	}
 	// 빈칸 채움 (임무 없음 0 — 12-12): 공격 = 게겐 침투 · 티키·카테·없음 연결 (공 임자 곁에서 받을 곳)
 	//   수비 = 게겐 좁히기(막대 7 공 쪽으로 좁힘 끝 — 압박 둘 뒤를 받침) · 티키 패스길 막기(막대 6·8 높은 압박 · 길 끊기) · 카테 대인 마크(에레라 인테르 대인 수비 4) · 없음 최후방
@@ -1144,16 +1143,15 @@ bool role_able(int role, const Player &p) {
 	}
 }
 // 공 임자 임무 순서 [전술 + 1] — 첫째·둘째 = HR 표 · 못 하면 그 전술의 다음 공 임자 임무 (이미 맡은 것·못 하는 것은 건너뜀)
-//   카테 롱볼 → 전진 (둘째 슛은 이미 맡음) · 골대 칸 선수(배급)는 슛·전진 없음: 카테 롱볼 → 짧은 연결
+//   카테 롱볼 → 전진 (둘째 슛은 이미 맡음)
 static const int HOLDER_SEQ[TAC_N + 1][4] = { { RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_NONE }, { RL_ADVANCE, RL_SHOOT, RL_SHORT, RL_NONE },
 	{ RL_SHORT, RL_ADVANCE, RL_SHOOT, RL_NONE }, { RL_LONG, RL_SHOOT, RL_ADVANCE, RL_SHORT } };
-static const int KEEPER_SEQ[4] = { RL_LONG, RL_SHORT, RL_NONE, RL_NONE };
-int able_role(int tac, int role, int other, const Player &p, bool keeper) {
+int able_role(int tac, int role, int other, const Player &p) {
 	if (role == RL_NONE || role_able(role, p))
 		return role;
 	const int k = tac >= 0 && tac < TAC_N ? tac + 1 : 0;
 	if (holder_role(role)) {
-		const int *q = keeper ? KEEPER_SEQ : HOLDER_SEQ[k];
+		const int *q = HOLDER_SEQ[k];
 		const int n = 4;
 		int i = 0;
 		while (i < n && q[i] != role)
@@ -1175,9 +1173,8 @@ void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS], in
 		if (out[u] == RL_NONE && out2[u] == RL_NONE)
 			continue;
 		const Player &p = s.players[u];
-		const bool keeper = is_goal_of(p.team, p.pos);
-		out[u] = able_role(tac, out[u], out2[u], p, keeper);
-		out2[u] = able_role(tac, out2[u], out[u], p, keeper);
+		out[u] = able_role(tac, out[u], out2[u], p);
+		out2[u] = able_role(tac, out2[u], out[u], p);
 		if (out[u] == RL_NONE)
 			out[u] = out2[u], out2[u] = RL_NONE;
 		if (out2[u] == out[u])
@@ -1224,11 +1221,9 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
 	bool hb = false;
 	const Sit x = read_team(s, team, hb);
 	const V2 b = x.ball;
-	if (!hb && role != RL_KEEPER && role != RL_WIDE && role != RL_COUNTER && role != RL_RUN)
+	if (!hb && role != RL_WIDE && role != RL_COUNTER && role != RL_RUN)
 		return false;   // 공 없는 판 = 공에 기대는 임무(압박·최후방·연결·좁히기·패스길·마크)는 판정 안 함 (12-12)
 	switch (role) {
-		case RL_KEEPER:   // 키퍼 = 우리 골대 칸
-			return is_goal_of(team, d);
 		case RL_PRESS:   // 압박 = 공 임자 곁 1칸 (다가가기만은 실패 · 12-12)
 			return manhattan(d, b) <= 1;
 		case RL_LAST: {   // 최후방 = 공과 우리 골대 가운데를 잇는 줄 ±1 · 공격 = 라인(막대 8) 위로 안 올라감 · 전술 없음 = 우리 진영
@@ -1272,7 +1267,7 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
 					return true;
 			return false;
 	}
-	return false;   // 공 임자 임무는 칸이 아니라 수로 (role_act_ok)
+	return false;   // 공 임자 임무 · 키퍼는 칸이 아니라 수로 (role_act_ok)
 }
 
 bool role_hold_ok(const State &s, int tac, int role, int uid) {
@@ -1300,11 +1295,78 @@ bool role_act_ok(const State &s, int tac, int role, const Action &a) {
 		}
 		return false;
 	}
+	if (role == RL_KEEPER)   // 키퍼 = 골대 칸에서 쥔 공을 동료에게 · 나가 뺏기 (해냈는지 = KeeperJobs)
+		return s.ball_owner == a.uid ? a.t == A_PASS : a.t == A_MOVE && keeper_out(s, a.uid, a.dest, a.strong);
 	if (a.t == A_STANCE)
 		return (role != RL_PRESS || manhattan(p.pos, s.players[std::max(0, s.ball_owner)].pos) == 1) && role_ok(s, tac, role, a.uid, p.pos);
 	if (a.t != A_MOVE)
 		return false;
 	return role_ok(s, tac, role, a.uid, a.dest);
+}
+
+// ---------- 키퍼 임무를 해냈나 (12-16 대표님 — 모든 전술 같은 판정) ----------
+static bool foe_near(const State &s, int k) {
+	for (const Player &q : s.players)
+		if (q.placed() && q.team != s.players[k].team && manhattan(q.pos, s.players[k].pos) == 1)
+			return true;
+	return false;
+}
+void KeeperJobs::reset() {
+	for (Man &m : man)
+		m = Man();
+	out0[0] = out0[1] = tc = -1;
+}
+void KeeperJobs::close(int team) {
+	for (int u = team * PER_TEAM; u < (team + 1) * PER_TEAM; u++) {
+		had[u] += man[u].had, done[u] += man[u].done;
+		man[u].had = man[u].done = man[u].held = false;
+	}
+}
+void KeeperJobs::near_ball(const State &s) {
+	const int k = s.ball_owner;
+	if (s.phase != PLAY || k < 0 || s.goalie(s.players[k].team) != k || !foe_near(s, k))
+		return;
+	man[k].had = man[k].lure = true;
+	man[k].held = man[k].held || s.turn_team != s.players[k].team;
+}
+void KeeperJobs::see(const State &s) {
+	if (s.phase == GAME_OVER) {
+		if (tc >= 0)
+			close(HOME), close(AWAY), reset();
+		return;
+	}
+	if (s.phase != PLAY || s.turn_count == tc)
+		return;
+	tc = s.turn_count;
+	const int T = s.turn_team, k = s.goalie(T);
+	if (k >= 0 && s.ball_owner == k && man[k].held)   // ④ 곁에 온 상대에게서 상대 차례 내내 공을 지킴
+		man[k].done = true;
+	close(T);
+	out0[T] = k;
+	near_ball(s);
+}
+void KeeperJobs::act(const State &s, const Action &a, const State &t) {
+	const int T = s.players[a.uid].team, b = s.ball_owner, n = t.ball_owner, g = s.goalie(1 - T);
+	const bool goal = t.goals[T] > s.goals[T];
+	if (a.t == A_SHOT && g >= 0 && (goal || t.keeper == 1 - T)) {   // ① 골대에 닿은 슛
+		man[g].had = true;
+		man[g].done = man[g].done || !goal;
+	}
+	if (a.t == A_PASS && b == a.uid && n >= 0 && n != b && t.players[n].team == T) {
+		if (s.goalie(T) == b && (man[b].fed || man[b].lure))   // ② 백패스를 이어 줌 · ④ 끌어들인 뒤 패스로 벗어남
+			man[b].done = true;
+		if (t.goalie(T) == n)
+			man[n].had = man[n].fed = true;
+	}
+	if (b >= 0 && s.players[b].team != T && a.uid == out0[T] && !is_goal(t.players[a.uid].pos)
+			&& (n == a.uid || (n == b && manhattan(t.players[a.uid].pos, t.players[b].pos) == 1))) {   // ③ 골대에서 나가 뺏음 · 공 임자 곁까지 나갔는데 못 뺏음 = 할 일만
+		man[a.uid].had = true;
+		man[a.uid].done = man[a.uid].done || n == a.uid;
+	}
+	if (b >= 0 && n != b)
+		man[b].fed = man[b].lure = false;
+	if (!goal)
+		near_ball(t);
 }
 
 // 임무 묶음 — spec 9.1 전술별 이름 표(사용자 승인 「그 표대로 ㄱ」)의 수비 / 미드 / 공격 칸을 따르고, 표에 없는 임무는 근거 문서(전술근거 2-2)로:
@@ -1655,7 +1717,7 @@ const char *role_name(int r) {
 }
 const char *role_desc(int r) {
 	static const char *D[RL_N] = { "",
-		"우리 골대 칸을 지킨다",
+		"슛을 막거나, 백패스를 이어 주거나, 나가서 공을 뺏거나, 골대에서 상대를 끌어들여 벗어난다",
 		"공과 우리 골대 사이 줄 위에 선다 — 공격 땐 라인 위로 안 올라감",
 		"공 임자 곁(1칸)에 붙는다 — 태세면 태클",
 		"공 줄 ±2 안 · 공보다 우리 골대 쪽으로 모인다",

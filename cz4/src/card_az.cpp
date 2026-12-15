@@ -5,6 +5,7 @@
 #include "card_az.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -499,6 +500,8 @@ constexpr int VB = 8;
 #else
 constexpr int VB = 4;
 #endif
+typedef float vf4 __attribute__((vector_size(16), aligned(4)));
+static_assert(RES_HEAD == 4);
 typedef float vf __attribute__((vector_size(VB * 4), aligned(4)));   // 벡터 한 줄 (NEON 4 · AVX2 8 칸)
 template <int CT>
 static void conv3_t(const float *in, const float *w, const float *bias, float *out, int Cr) {
@@ -563,28 +566,31 @@ static void conv3_t(const float *in, const float *w, const float *bias, float *o
 		}
 }
 
-static void conv3(const float *in, const float *w, const float *bias, float *out, int C) {
+template <int CT>
+static void conv3(const float *in, const float *w, const float *bias, float *out, int Cr) {
+	const int C = CT ? CT : Cr;
 #ifdef CF_ACCEL   // 맥 학습 빌드만 (loopf.py): 애플 행렬 장치 — 곁 9칸을 한 줄로 펴서 행렬 곱 한 번 (12개 동시에 돌려도 위 커널의 절반 시간)
 	static thread_local std::vector<float> col;
-	col.assign(size_t(NT) * 9 * C, 0.0f);
-	for (int ky = 0; ky < 3; ky++)
-		for (int y = std::max(0, 1 - ky); y < std::min(H, H + 1 - ky); y++)
-			for (int kx = 0; kx < 3; kx++)
-				for (int x = std::max(0, 1 - kx); x < std::min(W, W + 1 - kx); x++)
-					std::memcpy(&col[(size_t(y * W + x) * 9 + ky * 3 + kx) * C], in + size_t((y + ky - 1) * W + x + kx - 1) * C, sizeof(float) * C);
+	if (col.size() != size_t(NT) * 9 * C)   // 판 밖 칸은 늘 0 · 판 안 칸은 매번 덮어쓴다 — 크기가 바뀔 때만 새로 0
+		col.assign(size_t(NT) * 9 * C, 0.0f);
+	for (int y = 0; y < H; y++)
+		for (int ky = y == 0; ky < 3 - (y == H - 1); ky++)
+			for (int x = 0; x < W; x++) {   // 곁 세 칸은 붙어 있다 — 한 번에 (줄 끝은 두 칸)
+				const int a = x == 0, n = 3 - a - (x == W - 1);
+				const float *src = in + size_t((y + ky - 1) * W + x + a - 1) * C;
+				float *dst = &col[(size_t(y * W + x) * 9 + ky * 3 + a) * C];
+				if (CT && n == 3)   // 크기가 정해진 복사 = 함수 부름 없이
+					for (int k = 0; k < 3 * CT / 4; k++)
+						reinterpret_cast<vf4 *>(dst)[k] = reinterpret_cast<const vf4 *>(src)[k];
+				else
+					std::memcpy(dst, src, sizeof(float) * n * C);
+			}
 	for (int t = 0; t < NT; t++)
 		std::memcpy(out + size_t(t) * C, bias, sizeof(float) * C);
 	cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, NT, C, 9 * C, 1.0f, col.data(), 9 * C, w, C, 1.0f, out, C);
 	return;
 #endif
-	switch (C) {
-		case 16: return conv3_t<16>(in, w, bias, out, C);
-		case 24: return conv3_t<24>(in, w, bias, out, C);
-		case 32: return conv3_t<32>(in, w, bias, out, C);
-		case 48: return conv3_t<48>(in, w, bias, out, C);
-		case 64: return conv3_t<64>(in, w, bias, out, C);
-		default: return conv3_t<0>(in, w, bias, out, C);
-	}
+	conv3_t<CT>(in, w, bias, out, C);
 }
 
 // 두 줄 곱해 더하기 (여덟 갈래 — 컴파일러는 더하는 순서를 못 바꿔 저절로는 안 나눈다)
@@ -602,9 +608,10 @@ static float dot(const float *a, const float *b, int n) {
 	return r;
 }
 
-static void forward(const Net &net, const NetInput &in, std::vector<float> &b, std::vector<float> *tf = nullptr) {   // tf = 칸마다 끝 특징 [NT·ch] (정책 짝)
+template <int CT>   // CT = 채널 수 (안쪽 고리를 펼친다) · 0 = 실행 값
+static void forward_t(const Net &net, const NetInput &in, std::vector<float> &b, std::vector<float> *tf) {
 	const Mirror &m = mirror();
-	const int C = net.ch;
+	const int C = CT ? CT : net.ch;
 	static thread_local std::vector<float> x, u, t1, t2;
 	x.resize(size_t(NT) * C), u.resize(size_t(NT) * C), t1.resize(size_t(NT) * C), t2.resize(size_t(NT) * C);
 	// 줄기: 칸 없는 입력(+ 숫자) → 채널 덤 · 칸 입력 → 3×3 (켜진 칸 하나가 곁 9칸에 더한다)
@@ -647,7 +654,7 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b, s
 	for (int k = 0; k < net.blocks; k++) {
 		for (size_t i = 0; i < x.size(); i++)
 			u[i] = std::max(0.0f, x[i]);
-		conv3(u.data(), net.c1[k].data(), net.cb1[k].data(), t1.data(), C);
+		conv3<CT>(u.data(), net.c1[k].data(), net.cb1[k].data(), t1.data(), C);
 		mean.assign(C, 0.0f);
 		for (int t = 0; t < NT; t++) {
 			float *a = &t1[size_t(t) * C];
@@ -664,7 +671,7 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b, s
 		for (int t = 0; t < NT; t++)
 			for (int c = 0; c < C; c++)
 				t1[size_t(t) * C + c] += gb[c];
-		conv3(t1.data(), net.c2[k].data(), net.cb2[k].data(), t2.data(), C);
+		conv3<CT>(t1.data(), net.c2[k].data(), net.cb2[k].data(), t2.data(), C);
 		for (size_t i = 0; i < x.size(); i++)
 			x[i] += t2[i];
 	}
@@ -679,14 +686,20 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b, s
 			f[C + c] = std::max(f[C + c], v);
 			u[size_t(t) * C + c] = v;
 		}
-	for (int t = 0; t < NT; t++) {
-		float o[RES_HEAD];
-		std::memcpy(o, net.bh.data(), sizeof(o));
-		for (int c = 0; c < C; c++)
+	constexpr int TB = 8;   // 칸 여덟을 겹쳐 셈 — 한 칸씩이면 더하기가 앞 더하기를 기다린다 (칸마다 더하는 순서는 그대로라 값이 같다)
+	static_assert(NT % TB == 0);
+	for (int t = 0; t < NT; t += TB) {
+		vf4 o[TB];
+		for (int j = 0; j < TB; j++)
+			o[j] = *reinterpret_cast<const vf4 *>(net.bh.data());
+		for (int c = 0; c < C; c++) {
+			const vf4 w = *reinterpret_cast<const vf4 *>(&net.wh[size_t(c) * RES_HEAD]);
+			for (int j = 0; j < TB; j++)
+				o[j] += u[size_t(t + j) * C + c] * w;
+		}
+		for (int j = 0; j < TB; j++)
 			for (int h = 0; h < RES_HEAD; h++)
-				o[h] += u[size_t(t) * C + c] * net.wh[size_t(c) * RES_HEAD + h];
-		for (int h = 0; h < RES_HEAD; h++)
-			f[2 * C + h * NT + t] = std::max(0.0f, o[h]);
+				f[2 * C + h * NT + t + j] = std::max(0.0f, o[j][h]);
 	}
 	if (tf) {
 		*tf = u;
@@ -698,25 +711,45 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b, s
 	}
 	const int h2 = net.h2;
 	b.assign(net.bf.begin(), net.bf.end());
-	for (int j = 0; j < F; j++) {
-		const float v = f[j];
-		if (v == 0.0f)
-			continue;
-		const float *row = &net.wf[size_t(j) * h2];
-		for (int k = 0; k < h2; k++)
-			b[k] += v * row[k];
+	static thread_local std::vector<int> on;   // 켜진 줄만 (relu 뒤라 0 이 많다)
+	on.clear();
+	for (int j = 0; j < F; j++)
+		if (f[j] != 0.0f)
+			on.push_back(j);
+	constexpr int KB = 64;   // 나가는 칸 64개씩 레지스터에 두고 모든 줄을 더한다 (더하는 순서는 그대로)
+	int k0 = 0;
+	for (; k0 + KB <= h2; k0 += KB) {
+		vf4 o[KB / 4];
+		std::memcpy(o, &b[k0], sizeof(o));
+		for (const int j : on) {
+			const float v = f[j];
+			const vf4 *row = reinterpret_cast<const vf4 *>(&net.wf[size_t(j) * h2 + k0]);
+			for (int k = 0; k < KB / 4; k++)
+				o[k] += v * row[k];
+		}
+		std::memcpy(&b[k0], o, sizeof(o));
 	}
+	for (const int j : on)
+		for (int k = k0; k < h2; k++)
+			b[k] += f[j] * net.wf[size_t(j) * h2 + k];
 	for (int k = 0; k < h2; k++)
 		b[k] = std::min(std::max(b[k], 0.0f), 1.0f);
+}
+static void forward(const Net &net, const NetInput &in, std::vector<float> &b, std::vector<float> *tf = nullptr) {   // tf = 칸마다 끝 특징 [NT·ch] (정책 짝)
+	net.ch == 24 ? forward_t<24>(net, in, b, tf) : forward_t<0>(net, in, b, tf);   // 24 = 지금 망 (train.py --ch)
 }
 
 // 정책 점수 = 줄 무게 · (몸통 b, 선 칸 특징) + 선 칸 특징 × 도착 칸 특징 (종류마다) + 도착 칸 특징
 struct Scorer {
 	const Net &net;
 	const std::vector<float> &b, &tf;
-	std::vector<float> a;        // [(종류·NT + 선 칸)·ch] 도착 칸에 곱할 줄 (처음 쓸 때 셈)
-	std::vector<char> have;
-	Scorer(const Net &n, const std::vector<float> &b_, const std::vector<float> &tf_) : net(n), b(b_), tf(tf_), a(size_t(KIND_N * NT) * n.ch), have(size_t(KIND_N * NT), 0) {}
+	std::vector<float> &a;       // [(종류·NT + 선 칸)·ch] 도착 칸에 곱할 줄 (처음 쓸 때 셈 — 자리는 다시 쓴다)
+	bool have[KIND_N * NT] = {};
+	static std::vector<float> &room() {
+		static thread_local std::vector<float> v;
+		return v;
+	}
+	Scorer(const Net &n, const std::vector<float> &b_, const std::vector<float> &tf_) : net(n), b(b_), tf(tf_), a(room()) { a.resize(size_t(KIND_N * NT) * n.ch); }
 	float of(int i) {
 		const ActRow &r = act_rows()[size_t(i)];
 		const int C = net.ch, H2 = net.h2;
@@ -1006,6 +1039,8 @@ struct Tree {
 
 Result search(const State &s0, const Net &net, const Params &p) {
 	Result res;
+	const auto t0 = std::chrono::steady_clock::now();
+	const auto late = [&] { return p.max_ms > 0.0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > p.max_ms; };
 	Tree tree(net, p);
 	tree.nodes.reserve(size_t(p.sims) * 2 + 1032);
 	const int root = tree.make(s0, -1);
@@ -1104,9 +1139,9 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		for (int x = m; x > 1; x = (x + 1) / 2)
 			phases++;
 		int used = 0;
-		while (cand.size() > 1 && used < p.sims) {
+		while (cand.size() > 1 && used < p.sims && !late()) {
 			int per = std::max(1, (p.sims - used) / (phases * int(cand.size())));
-			for (int rep = 0; rep < per && used < p.sims; rep++)
+			for (int rep = 0; rep < per && used < p.sims && !late(); rep++)
 				for (int a : cand) {
 					if (used >= p.sims)
 						break;
@@ -1125,7 +1160,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 				cand.resize((cand.size() + 1) / 2);
 		}
 		// 남은 예산은 1등을 더 다진다 (뿌리 가치 추정 정밀도)
-		while (used < p.sims) {
+		while (used < p.sims && !late()) {
 			tree.simulate(root, cand[0]);
 			used++;
 		}
@@ -1259,8 +1294,8 @@ void random_lineups(State &s, unsigned long long r) {
 		return;
 	}
 	int g[2] = { PER_TEAM * GROW_STEPS, PER_TEAM * GROW_STEPS };   // 20 % 만랩 대 만랩 (세계대회)
-	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~21 · 상대는 조금 아래 (career_mc 실측 151경기: 합 3~11 이면 2~4 · 12 이상이면 1~2 차이)
-		const int hi = int(xs(r) % 22), gap = hi < 3 ? 0 : hi < 12 ? 2 + int(xs(r) % 3) : 1 + int(xs(r) % 2), t = int(xs(r) % 2);
+	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~29 (12-16 전엔 21 까지라 22~29 를 거의 안 겪었다) · 상대는 조금 아래 (career_mc 실측 151경기: 합 3~11 이면 2~4 · 12 이상이면 1~2 차이)
+		const int hi = int(xs(r) % (PER_TEAM * GROW_STEPS)), gap = hi < 3 ? 0 : hi < 12 ? 2 + int(xs(r) % 3) : 1 + int(xs(r) % 2), t = int(xs(r) % 2);
 		g[t] = hi, g[1 - t] = std::max(0, hi - gap);
 	}
 	for (int t = 0; t < 2; t++) {
@@ -1462,7 +1497,7 @@ Form search_form(const State &tmpl, int team, const Form &opp_form, const std::v
 	return best;
 }
 
-void random_prematch(State &s, unsigned long long r, const Net *net, void (*one)(State &, int, unsigned long long)) {
+void random_prematch(State &s, unsigned long long r, void (*one)(State &, int, unsigned long long)) {
 	if (xs(r) % (one ? 4 : 100) != 0) {   // 드래프트 판(직업도 배치 때 정함) = 1 % — 게임에서 여는 길은 개발 판의 온라인 1대1 하나뿐 (12-15) · 옛 시작 판(one)은 25 % 그대로
 		if (one)
 			for (int t = 0; t < 2; t++)
@@ -1481,16 +1516,6 @@ void random_prematch(State &s, unsigned long long r, const Net *net, void (*one)
 				break;
 		}
 		return;
-	}
-	if (net && net->loaded()) {   // 팀마다 40 % 는 망이 찾은 배치 (게임이 실제로 쓰는 배치에서 판을 두어 가치가 스스로 바로잡힌다). 먼저 고른 팀 = 상대가 처음 받은 대형을 보고 · 나중 팀 = 먼저 팀이 고른 것을 보고
-		const int t0 = int(xs(r) % 2);
-		for (int k = 0; k < 2; k++) {
-			const int t = k ? opponent(t0) : t0;
-			if (xs(r) % 5 >= 2)
-				continue;
-			const std::vector<Form> cand(CAREER_FORMS, CAREER_FORMS + 3);
-			f[t] = search_form(s, t, f[opponent(t)], cand, 3, 2, false, xs(r), *net, nullptr, nullptr);
-		}
 	}
 	place_forms(s, f);
 }

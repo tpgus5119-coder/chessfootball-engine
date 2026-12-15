@@ -156,32 +156,41 @@ static const BoardBits BB;
 static inline Bits nbr(Bits r) {   // 상하좌우 곁 칸 (판 안)
 	return ((r & ~BB.colW) << 1 | (r & ~BB.col0) >> 1 | r << W | r >> W) & BB.all;
 }
-static bool pocketed(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos = UNSET) {
-	Bits foe = 0, occ = 0;
-	for (const Player &q : s.players) {
-		if (q.uid == p.uid)
-			continue;
-		const V2 qp = q.uid == mu ? mpos : q.pos;
-		if (q.uid == mu ? !in_bounds(qp) : !(q.placed() && in_bounds(qp)))
-			continue;
-		Bits b = 0;
-		if (is_goal_of(q.team, qp))
-			for (int j = 0; j < GOAL_N; j++)
-				b |= bit(idx(goal_tile(q.team, j)));
-		else
-			b = bit(idx(qp));
-		occ |= b;
-		if (q.team != p.team)
-			foe |= b;
+// 선수가 차지한 칸 (골대 칸 선수 = 두 칸 · 판 밖 = 없음)
+static inline Bits body_bits(int team, V2 t) {
+	if (!in_bounds(t))
+		return 0;
+	if (!is_goal_of(team, t))
+		return bit(idx(t));
+	Bits b = 0;
+	for (int j = 0; j < GOAL_N; j++)
+		b |= bit(idx(goal_tile(team, j)));
+	return b;
+}
+struct Bodies {   // 팀마다 차지한 칸 — 수마다 다시 세지 않게 한 번 만든다 (선수끼리 칸이 안 겹친다)
+	Bits team[2] = {};
+	explicit Bodies(const State &s) {
+		for (const Player &q : s.players)
+			if (q.placed())
+				team[q.team] |= body_bits(q.team, q.pos);
 	}
+};
+static bool pocketed(const State &s, const Player &p, V2 at, int mu = -1, V2 mpos = UNSET, const Bodies *bd = nullptr) {
+	const Bodies b = bd ? *bd : Bodies(s);
+	Bits foe = b.team[opponent(p.team)], own = b.team[p.team];
+	if (p.placed())
+		own &= ~body_bits(p.team, p.pos);
+	if (mu >= 0 && mu != p.uid) {
+		const Player &q = s.players[mu];
+		Bits &x = q.team == p.team ? own : foe;
+		if (q.placed())
+			x &= ~body_bits(q.team, q.pos);
+		x |= body_bits(q.team, mpos);
+	}
+	const Bits occ = own | foe;
 	if (!foe)
 		return false;
-	Bits me = 0;   // p 자리 (골대 칸 선수 = 두 칸)
-	if (is_goal_of(p.team, at))
-		for (int j = 0; j < GOAL_N; j++)
-			me |= bit(idx(goal_tile(p.team, j)));
-	else
-		me = bit(idx(at));
+	const Bits me = body_bits(p.team, at);   // p 자리 (골대 칸 선수 = 두 칸)
 	const Bits empty = BB.all & ~occ & ~BB.goal & ~me;
 	Bits r = me;   // p 자리 → 빈 칸(골대 칸 빼고)으로 퍼짐 · 곁에 상대가 있으면 열림
 	for (;;) {
@@ -686,12 +695,11 @@ static bool trial_breaks(const State &s, const Action &a) {
 }
 // 빠른 거름 (속도 — 자가학습): 그 수가 금지일 수 있나. false 면 시험 두기 없이 합법 (늘 넓게 — 애매하면 true).
 //   둘러싸기 = 이미 4칸이거나 3칸에서 곁 칸으로 감 · 성 = 그 수 뒤 우리 공 임자 자리를 그대로 놓고 주머니 판정 (경합은 공을 잃게만 함 · 타이탄 밀기는 늘 시험)
-static bool may_break(const State &s, const Action &a) {
+static bool may_break(const State &s, const Action &a, const Bodies &bd, int ring) {   // ring = goal_ring(s, 두는 팀)
 	if (s.phase != PLAY || a.uid < 0 || a.uid >= PLAYERS)
 		return false;
 	const int team = s.turn_team;
 	const Player &m = s.players[a.uid];
-	const int ring = goal_ring(s, team);
 	if (ring >= 4 || (ring == 3 && (a.t == A_MOVE || a.t == A_DRIBBLE) && ring_tile(team, a.dest)))
 		return true;
 	if (m.position == TITAN && a.t != A_STANCE)
@@ -701,20 +709,21 @@ static bool may_break(const State &s, const Action &a) {
 	switch (a.t) {
 		case A_MOVE:
 			if (ours)
-				return pocketed(s, s.players[ow], ow == a.uid ? a.dest : s.players[ow].pos, a.uid, a.dest);
-			return m.tai && pocketed(s, m, a.dest, a.uid, a.dest);   // 태세 다가가 태클로 뺏음
+				return pocketed(s, s.players[ow], ow == a.uid ? a.dest : s.players[ow].pos, a.uid, a.dest, &bd);
+			return m.tai && pocketed(s, m, a.dest, a.uid, a.dest, &bd);   // 태세 다가가 태클로 뺏음
 		case A_DRIBBLE:
-			return pocketed(s, m, a.dest, a.uid, a.dest);
+			return pocketed(s, m, a.dest, a.uid, a.dest, &bd);
 		case A_PASS: {
 			const Player *r = player_at(s, a.dest);
-			return !r || (r->team == team && pocketed(s, *r, r->pos));
+			return !r || (r->team == team && pocketed(s, *r, r->pos, -1, UNSET, &bd));
 		}
 		case A_STANCE:
-			return !ours && ow >= 0 && manhattan(m.pos, s.players[ow].pos) <= 3 && pocketed(s, m, m.pos);
+			return !ours && ow >= 0 && manhattan(m.pos, s.players[ow].pos) <= 3 && pocketed(s, m, m.pos, -1, UNSET, &bd);
 	}
 	return false;
 }
-static void enumerate_raw(const State &s, std::vector<Action> &out, bool any = false);
+static bool may_break(const State &s, const Action &a) { return s.phase == PLAY && may_break(s, a, Bodies(s), goal_ring(s, s.turn_team)); }
+static void enumerate_raw(const State &s, std::vector<Action> &out, bool any = false, int only = -1);
 
 // 뺏기 덤: 그 선수가 지금 공짜 한 번 둘 수 있나 · 덤이 살아 있나(우리 차례 — 포인트 0 · 그 선수 체력 0 이어도 차례를 안 끝냄)
 static thread_local int g_free = -1;   // 지금 두는 수가 덤인 선수 (apply_action 안에서만 — pay_point 가 포인트·체력을 안 뺌 · 그 수의 can_act 도 덤으로 봄)
@@ -1982,17 +1991,15 @@ bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p)
 // ---------- 열거 ----------
 
 // 강하게 수 (12-15): 두는 팀 선수마다 힘·범위 +1 로 다시 열거한 이동·드리블·패스·슛 — 체력이 되는 선수만 (strong_ok)
-static int g_strong_on = 1;
-void set_strong_enabled(bool on) { g_strong_on = on ? 1 : 0; }
 static void add_strong(const State &s, std::vector<Action> &out) {
-	if (s.phase != PLAY || g_strong >= 0 || !g_strong_on)
+	if (s.phase != PLAY || g_strong >= 0)
 		return;
 	for (const Player &p : s.players) {
 		if (p.team != s.turn_team || !p.placed() || !strong_ok(s, Action{ A_MOVE, p.uid, p.pos, 1 }))
 			continue;
 		g_strong = p.uid;
 		std::vector<Action> v;
-		enumerate_raw(s, v);
+		enumerate_raw(s, v, false, p.uid);
 		g_strong = -1;
 		for (Action a : v)
 			if (a.uid == p.uid && strong_kind(a.t))
@@ -2007,14 +2014,16 @@ void enumerate_actions(const State &s, std::vector<Action> &out) {
 		return;
 	std::vector<Action> keep;
 	keep.reserve(out.size());
+	const Bodies bd(s);
+	const int ring = goal_ring(s, s.turn_team);
 	for (const Action &a : out)
-		if (!may_break(s, a) || !trial_breaks(s, a))
+		if (!may_break(s, a, bd, ring) || !trial_breaks(s, a))
 			keep.push_back(a);
 	if (!keep.empty())
 		out.swap(keep);
 }
 
-static void enumerate_raw(const State &s, std::vector<Action> &out, bool any) {   // any = 하나라도 있나만 (찾으면 그만)
+static void enumerate_raw(const State &s, std::vector<Action> &out, bool any, int only) {   // any = 하나라도 있나만 (찾으면 그만) · only = 이 선수의 수만
 	out.clear();
 	if (s.phase == PLACEMENT) {
 		const int team = placement_team(s);
@@ -2039,7 +2048,7 @@ static void enumerate_raw(const State &s, std::vector<Action> &out, bool any) { 
 	for (const Player &q : s.players) {
 		if (any && !out.empty())
 			return;
-		if (q.team != team)
+		if (q.team != team || (only >= 0 && q.uid != only))
 			continue;
 		if (!can_act(s, q)) {   // 체력 모자람 = 행동 불가 · 키퍼가 공을 쥐면 키퍼만 — 켠 태세 끄기는 체력과 상관없이 된다
 			if (can_unstance(s, q))

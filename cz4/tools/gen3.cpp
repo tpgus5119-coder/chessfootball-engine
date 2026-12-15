@@ -2,7 +2,7 @@
 //   gen3 <출력> <판수> <풀탐색> <빠른탐색> <풀 비율> <시드> <망|-> [상대망 리그비율]
 //     - = 망 없음 (손평가 가치 탐색 — 첫 바퀴) · 망 이름 앞 「이름:」 앞머리는 떼고 읽는다 (loopf.py 가 붙임)
 //     상대 망 + 리그 비율 = 그 비율의 판은 배우는 쪽(무작위 한 팀)만 이 망, 상대는 상대 망 — 배우는 쪽 수만 남긴다
-//   판: 경기 전 무작위 (card_az random_prematch — 99 % 무작위 선수단 6명(random_lineups) · 1 % 드래프트 · 대형 = 팀마다 40 % 망이 찾은 배치(search_form) · 나머지 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
+//   판: 경기 전 무작위 (card_az random_prematch — 99 % 무작위 선수단 6명(random_lineups) · 1 % 드래프트 · 대형 = 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
 //     CF_PLACE_SEARCH(기본 1 — 12-13 판 중간 시작 빼고 모든 판 · 판당 시간 +6 %) 몫의 판은 배치 단계도 탐색해 기록 · 나머지 판의 CF_GAME_FORM(기본 0.5) 몫 = 게임 대형(전술 포메이션) 킥오프 · CF_TAC(기본 0.3) = 팀마다 전술 대본 확률
 //     전술 팀 수는 탐색이 팀 모양(마디 값)·임무 덤(가지 보상)을 더한 개선 정책을 정책 목표로 남긴다 — 망 입력의 전술·임무 칸과 함께 망이 전술·임무를 직접 배운다 (12-13)
 //   gen3 --tables <파일> = 거울·판 입력 표를 써 두고 끝 (tools/az/train.py 가 읽는다)
@@ -206,6 +206,7 @@ int main(int argc, char **argv) {
 			if (rng.next() % 100 != 0)
 				az::random_lineups(s, rng.next());
 			place_games++;
+		} else if (bsrc >= 0) {   // 판 중간 시작 = 바로 아래에서 통째로 덮는다 (배치를 짜지 않음)
 		} else if (rng.unit() < gform_frac) {   // 게임 대형 (12-14): 게임은 킥오프를 전술 포메이션 칸(formation_of · assign_slots — card_native formation)에서 시작한다 → 그 킥오프도 배운다
 			az::random_lineups(s, rng.next());
 			rest_in_goal(s);
@@ -221,7 +222,7 @@ int main(int argc, char **argv) {
 			az::place_forms(s, f);
 			gform_games++;
 		} else
-			az::random_prematch(s, rng.next(), &fnet);   // 팀마다 40 % 는 지금 망이 찾은 배치
+			az::random_prematch(s, rng.next());
 		if (bsrc >= 0) {
 			s = pool[bsrc];   // 판 중간 시작
 			br_games++, br_kind[bsrc]++;

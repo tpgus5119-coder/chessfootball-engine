@@ -98,7 +98,6 @@ struct Action {
 constexpr int STRONG_STAM = 1;   // 강하게 = 그 행동 체력 +1 (보통 1 → 2 · 엔진 공짜 2 → 3 · 부스터 곁 −1 그대로 — 12-15)
 bool strong_kind(int t);   // 강하게를 고를 수 있는 수 종류 (이동·드리블·패스·슛 — 태세·배치 아님 [임시])
 bool strong_ok(const State &s, const Action &a);   // 강하게 수를 지금 둘 수 있나 (체력 = 그 수의 강하게 값 이상)
-void set_strong_enabled(bool on);   // 측정 도구만 (기본 켬 — 끄면 강하게 수를 열거하지 않음)
 
 // 수비 태세 존 = 곁 네 칸 (판 안·골대 아님 · 스크린이 선 칸 빠짐) — 공 없는 팀의 태세 선수만 · 아니면 0
 int zone_tiles(const State &s, const Player &p, V2 out[4]);
