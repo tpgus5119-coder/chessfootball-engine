@@ -2,7 +2,7 @@
 //   gen3 <출력> <판수> <풀탐색> <빠른탐색> <풀 비율> <시드> <망|-> [상대망 리그비율]
 //     - = 망 없음 (손평가 가치 탐색 — 첫 바퀴) · 망 이름 앞 「이름:」 앞머리는 떼고 읽는다 (loopf.py 가 붙임)
 //     상대 망 + 리그 비율 = 그 비율의 판은 배우는 쪽(무작위 한 팀)만 이 망, 상대는 상대 망 — 배우는 쪽 수만 남긴다
-//   판: 경기 전 무작위 (card_az random_prematch — 75 % 무작위 선수단 6명 중 선발 5 · 25 % 드래프트 · 대형 = 팀마다 40 % 망이 찾은 배치(search_form) · 나머지 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
+//   판: 경기 전 무작위 (card_az random_prematch — 99 % 무작위 선수단 6명(random_lineups) · 1 % 드래프트 · 대형 = 팀마다 40 % 망이 찾은 배치(search_form) · 나머지 75 % 무작위 · 25 % 커리어 셋) — 배치는 기록 안 함
 //     CF_PLACE_SEARCH(기본 1 — 12-13 판 중간 시작 빼고 모든 판 · 판당 시간 +6 %) 몫의 판은 배치 단계도 탐색해 기록 · 나머지 판의 CF_GAME_FORM(기본 0.5) 몫 = 게임 대형(전술 포메이션) 킥오프 · CF_TAC(기본 0.3) = 팀마다 전술 대본 확률
 //     전술 팀 수는 탐색이 팀 모양(마디 값)·임무 덤(가지 보상)을 더한 개선 정책을 정책 목표로 남긴다 — 망 입력의 전술·임무 칸과 함께 망이 전술·임무를 직접 배운다 (12-13)
 //   gen3 --tables <파일> = 거울·판 입력 표를 써 두고 끝 (tools/az/train.py 가 읽는다)
@@ -69,6 +69,19 @@ void fill_rec(az::Rec &rec, const State &s, const std::vector<Action> &acts, con
 		rec.legal[i] = 0xFFFF;
 	for (int i = kk; i < az::PI_K; i++)
 		rec.pi_idx[i] = 0xFFFF, rec.pi_p[i] = 0.0f;
+}
+
+// 게임의 AI 감독처럼 (core/career.gd goal_rest · TIRED 1): 시작 체력 1 이하인 가장 지친 선수를 골대 자리로 — assign_slots 앞에 부른다
+void rest_in_goal(const State &s) {
+	az::clear_fixes();
+	for (int t = 0; t < 2; t++) {
+		int best = -1;
+		for (int u = t * PER_TEAM; u < (t + 1) * PER_TEAM; u++)
+			if (s.players[u].position >= 0 && stam(s.players[u]) <= 1 && (best < 0 || stam(s.players[u]) < stam(s.players[best])))
+				best = u;
+		if (best >= 0)
+			az::fix_slot(best, 0);
+	}
 }
 
 } // namespace
@@ -149,7 +162,7 @@ int main(int argc, char **argv) {
 	}
 	const bool pick = envf("CF_PICK", 0.0) > 0.0;   // 탐색 뒤 손 규칙 덮어쓰기(위기·키퍼·의미) — 자가학습은 끔: 뿌리에서 모든 수를 평가하면 없이도 강하고, 기보 시간의 54 %를 먹었다 (12-15)
 	const double branch_frac = envf("CF_BRANCH", 0.15);
-	// 전술 자가학습: 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic 막대 10개)대로 둔다 — 게임과 같은 허용 폭(TAC_EPS).
+	// 전술 자가학습: 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic 막대 12개)대로 둔다 — 게임과 같은 허용 폭(TAC_EPS).
 	//   망 입력 전술 칸(g_team_tac) 켬 · 리그 상대(지난 망)는 전술 없음. 대본이 링크 안 됐으면 꺼짐
 	const double tac_frac = az::g_tac_score ? envf("CF_TAC", 0.3) : 0.0;
 	long long tac_games[3] = {}, tac_win[3] = {}, tac_loss[3] = {};
@@ -185,16 +198,15 @@ int main(int argc, char **argv) {
 		State s;
 		new_match(s, rng.next() % 2 ? AWAY : HOME);   // 동전
 		// 배치도 탐색으로 배움: CF_PLACE_SEARCH 몫의 판은
-		//   선수단만 정하고(75 % 무작위 선수단 · 25 % 드래프트 = 직업도 배치 수로) 배치 단계를 경기 수처럼 탐색해 두고 기록한다 (정책 = 어느 선수를 어느 칸에)
+		//   선수단만 정하고(99 % 무작위 선수단 · 1 % 드래프트 = 직업도 배치 수로) 배치 단계를 경기 수처럼 탐색해 두고 기록한다 (정책 = 어느 선수를 어느 칸에)
 		const bool place_search = bsrc < 0 && rng.unit() < place_frac;
 		if (place_search) {
-			if (rng.next() % 4 != 0)
-				for (int t = 0; t < 2; t++)
-					az::random_lineup(s, t, rng.next());
+			if (rng.next() % 100 != 0)
+				az::random_lineups(s, rng.next());
 			place_games++;
-		} else if (rng.unit() < gform_frac) {   // 게임 대형 (12-14): 게임은 킥오프를 전술 포메이션 칸(formation_of · assign_slots — card_native choose_lineup)에서 시작한다 → 그 킥오프도 배운다
-			for (int t = 0; t < 2; t++)
-				az::random_lineup(s, t, rng.next());
+		} else if (rng.unit() < gform_frac) {   // 게임 대형 (12-14): 게임은 킥오프를 전술 포메이션 칸(formation_of · assign_slots — card_native formation)에서 시작한다 → 그 킥오프도 배운다
+			az::random_lineups(s, rng.next());
+			rest_in_goal(s);
 			az::Form f[2];
 			for (int t = 0; t < 2; t++) {
 				int so[PER_TEAM];
@@ -213,6 +225,7 @@ int main(int argc, char **argv) {
 			br_games++, br_kind[bsrc]++;
 		}
 		lg_games += vs_league;
+		rest_in_goal(s);
 		az::clear_slots();   // 포메이션 자리 = 게임과 같음 (12-12 — 두 팀 모두 assign_slots · 자리 × 국면 임무 표 · 대본 role_term 이 씀)
 		for (int t = 0; t < 2; t++) {
 			int so[PER_TEAM];

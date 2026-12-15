@@ -1,4 +1,4 @@
-// 전술 대본 — 막대 10개 + 망의 이 팀 전술 입력(g_team_tac). 규칙은 하나도 바꾸지 않는다(AI 버릇만). card_az.cpp search() 뿌리가 g_tac_score 로 부른다:
+// 전술 대본 — 막대 12개 + 망의 이 팀 전술 입력(g_team_tac). 규칙은 하나도 바꾸지 않는다(AI 버릇만). card_az.cpp search() 뿌리가 g_tac_score 로 부른다:
 // 대본 점수가 높은 수 넷은 꼭 탐색 · 값이 최선 − TAC_EPS 안인 수 중 점수가 가장 높은 수를 둔다 · 이기는 쪽 슛은 가로채지 않는다(보이면 슛).
 #include <algorithm>
 #include <cmath>
@@ -17,7 +17,7 @@ static bool meaning_null_cached(const State &s, const Action &a);
 
 namespace {
 
-// ---------- 막대 10개 (번호 1~10 = 칸 0~9 · 값 0~10, 2·4·6·10 은 수 그대로) — 표는 여기 한 곳 ----------
+// ---------- 막대 12개 (번호 1~12 = 칸 0~11 · 값 0~10, 2·4·6·10·11·12 는 수 그대로) — 표는 여기 한 곳 ----------
 // 공격  1 드리블↔패스  2 얼마나 앞으로(패스·드리블 거리 1~6칸 · 늘 앞으로)  3 공격 폭 가운데↔측면(공 가진·공 없는 선수 모두)
 //       4 뒤에 남는 수(골대 포함 0~4명 — 우리 골대에 가까운 n명은 라인 높이(8) 위로 안 올라감)  5 나머지 공 없는 선수 받으러(공 곁 1~2칸)↔침투
 // 수비  6 덤비는 거리(0~6칸 — 공 임자에게 가장 가까운 최대 2명이 이 칸 안이면 다가감)  7 나머지 수비 자리 지킴↔공 쪽으로 좁힘
@@ -25,17 +25,19 @@ namespace {
 // 막대 밖 규칙은 하나: 앞에 남김(10 = 1) 팀은 상대 수비가 갖춰졌으면(역습 아님) 뒤에 남는 수를 1 줄여 둘이 공격
 // 값 근거 = data/cz4/전술_막대10_1210.md (10×6·4대4 에서 정함) — 12-11 판 12×8·5대5 로 판에 묶인 값만 비례로 옮김:
 //   칸 막대(2·6)·라인 높이(8)·간격(9) = × W/10 (1.2) · 명 막대(4) = 끝값 PER_TEAM − 2 (카테나치오 「앞 한 명 빼고 모두 뒤」 그대로)
-//                        1   2   3   4   5   6   7   8   9  10
+// 키퍼 11 나가 뺏기(공 깊이 한도 0~6칸 — 우리 선수가 모두 공보다 앞이고 공이 이 깊이 안이면 키퍼가 나가 뺏고 앞으로 잇는다 · 0 = 안 나감)
+//       12 빌드업 전진(0~2칸 — 우리 지공 · 공이 우리 진영이면 키퍼가 골대 앞 이 칸 안으로 나와 패스 받을 곳이 된다 · 0 = 골대에 남음) — 조건·근거 = keeper_out
+//                        1   2   3   4   5   6   7   8   9  10 11 12
 // 12-12 사용자 「모든 전술 극단적으로 · 강해야 함」: 정체성 막대를 끝값으로 (← 표시) · 근거 문서(docs/전술근거_1211.md)의 극단 방향 칸(티키 라인 8 · 압박 5)
 //   망 없는 탐색 800판 실측(임시 — 새 망이 배우면 다시 잰다): 전술 없는 팀 상대 게겐 47.4 · 티키 48.7 · 카테 50.7 % (±3.5)
-float SL[TAC_N][SL_N] = { { 5,  6,  3,  0,  10, 6,  10, 10, 2,  0 },    // 게겐프레싱 — 길게 앞으로← · 침투← · 가까운 둘이 끝까지 압박← · 공 쪽으로 좁힘← · 최고 라인← · 뒤에 아무도 안 남김←
-                          { 10, 1,  10, 1,  0,  5,  2,  8,  5,  0 },    // 티키타카 — 늘 패스← · 한 칸씩← · 폭 끝까지← · 공 곁으로 받으러 옴← · 압박 5·라인 8 (근거: 바르사 높은 압박·높은 라인)
-                          { 10, 6,  2,  4,  7,  2,  8,  0,  0,  1 } };  // 카테나치오 — 긴 패스← (근거: 전환 골 첫 행동 패스 68~77 %) · 길게← · 넷 뒤← · 최저 라인← · 붙어 섬← · 한 명 앞← · 공 쪽 좁힘 8 (강도 조정)
+float SL[TAC_N][SL_N] = { { 5,  6,  3,  0,  10, 6,  10, 10, 2,  0, 5, 0 },    // 게겐프레싱 — 길게 앞으로← · 침투← · 가까운 둘이 끝까지 압박← · 공 쪽으로 좁힘← · 최고 라인← · 뒤에 아무도 안 남김←
+                          { 10, 1,  10, 1,  0,  5,  2,  8,  5,  0, 0, 2 },    // 티키타카 — 늘 패스← · 한 칸씩← · 폭 끝까지← · 공 곁으로 받으러 옴← · 압박 5·라인 8 (근거: 바르사 높은 압박·높은 라인)
+                          { 10, 6,  2,  4,  7,  2,  8,  0,  0,  1, 0, 0 } };  // 카테나치오 — 긴 패스← (근거: 전환 골 첫 행동 패스 68~77 %) · 길게← · 넷 뒤← · 최저 라인← · 붙어 섬← · 한 명 앞← · 공 쪽 좁힘 8 (강도 조정)
 constexpr float BS = float(W) / 10.0f;   // 판 비례 (막대 값을 정한 10×6 기준)
-constexpr float SL_LO[SL_N] = { 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
-constexpr float SL_HI[SL_N] = { 10, 6, 10, PER_TEAM - 1, 10, 6, 10, 10, 10, 1 };   // 2·6 칸 끝 = 5 × BS 반올림
-constexpr bool SL_INT[SL_N] = { false, true, false, true, false, true, false, false, false, true };   // 칸·명 막대 (정수)
-enum { PASS, LEN, WIDE, REST, RUN, PRESS, SHIFT, LINE, GAP, OUT };
+constexpr float SL_LO[SL_N] = { 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+constexpr float SL_HI[SL_N] = { 10, 6, 10, PER_TEAM - 1, 10, 6, 10, 10, 10, 1, W / 2, 2 };   // 2·6 칸 끝 = 5 × BS 반올림
+constexpr bool SL_INT[SL_N] = { false, true, false, true, false, true, false, false, false, true, true, true };   // 칸·명 막대 (정수)
+enum { PASS, LEN, WIDE, REST, RUN, PRESS, SHIFT, LINE, GAP, OUT, KOUT, KBUILD };
 
 inline int depth(int team, V2 t) { return team == HOME ? t.x : W - 1 - t.x; }   // 우리 골대 쪽 끝 0 → 상대 끝 W − 1
 inline int zone_gap(int d, int lo, int hi) { return d < lo ? lo - d : (d > hi ? d - hi : 0); }
@@ -197,16 +199,17 @@ int mate_gap(const State &s, const Player &p, V2 t) {
 
 // 공 없을 때 (막대 6~10)
 float defend(const State &s, const Sit &x, const float *S, const Player &p, const Action &a) {
-	if (a.t != A_MOVE || is_goal_of(x.team, p.pos))
-		return 0.0f;   // 태세는 망이 판단 · 수비 때 골대 칸 선수는 대본이 끌어내지 않는다 (라인·간격·압박 모두 — 탐색이 정한다)
-	const int d0 = depth(x.team, p.pos), dd = depth(x.team, a.dest);
 	const int closer = manhattan(p.pos, x.ball) - manhattan(a.dest, x.ball);
+	const auto lunge = [&] { return 2.0f * float(std::max(-2, std::min(3, closer))); };   // 덤빔
+	if (a.t != A_MOVE || is_goal_of(x.team, p.pos))   // 태세는 망이 판단 · 수비 때 골대 칸 선수는 대본이 끌어내지 않는다 (라인·간격·압박 모두 — 탐색이 정한다) · 나가 뺏기(11)만 덤비는 선수와 같은 점수
+		return a.t == A_MOVE && keeper_of(s, x.team) == p.uid && keeper_out(s, p.uid, a.dest, a.strong) == KO_SWEEP ? lunge() : 0.0f;
+	const int d0 = depth(x.team, p.pos), dd = depth(x.team, a.dest);
 	if (waiter(s, x, S) == p.uid) {   // 10 앞에 남는 선수: 우리 진영 맨 앞 줄 뒤로만 안 내려오면 자리는 망·탐색이 고른다
 		constexpr int top = W / 2 - 1;
 		return 0.5f * float(std::max(0, top - d0) - std::max(0, top - dd));
 	}
 	if (rank_of(x.near, x.nn, p.uid) < 2 && manhattan(p.pos, x.ball) <= int(S[PRESS]))   // 6 공 임자에게 가장 가까운 둘이 이 칸 안이면 덤빔
-		return 2.0f * float(std::max(-2, std::min(3, closer)));
+		return lunge();
 	const int c = line_c(S), lo = c - 1, hi = c + 1;
 	const float g = 1.0f + S[GAP] * 0.3f * BS;   // 9 가장 가까운 동료까지 1칸(좁게) ~ 1 + 3·BS 칸(넓게 — 12×8 이면 4.6)
 	return 0.25f * float(zone_gap(d0, lo, hi) - zone_gap(dd, lo, hi))                                   // 8 라인
@@ -216,6 +219,7 @@ float defend(const State &s, const Sit &x, const float *S, const Player &p, cons
 
 int g_slot1[PLAYERS] = {};   // 자리 + 1 (0 = 없음 · set_slot — 게임만)
 int g_pref1[PLAYERS] = {};   // 선호 묶음 + 1 (0 = 없음 · set_role_pref — 선수 모드만)
+int g_fix1[PLAYERS] = {};   // 정해 준 자리 + 1 (0 = 없음 · fix_slot — 감독이 바꾼 자리 · 지친 선수를 골대로 · 게임만)
 float g_role_w = ROLE_W;   // 임무 맞춤 무게 (측정 도구만 set_role_weight 로 바꿈)
 
 bool holder_role(int r) { return r >= RL_SHOOT && r <= RL_HOLD; }
@@ -353,7 +357,7 @@ bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask) 
 //   ② 실점 위기 막기 — 수비 뒤 공간 위기(crisis ②)에 키퍼가 가장 가까운 막는 선수이고 막는 수 (새로 슛 골을 열지 않음 · 스위퍼 키퍼)
 //   ③ 공을 쥐면 배급 = 패스 (드리블로 나가기 아님 — 실제 축구 키퍼는 손·발 배급)
 //   ④ 골대 밖에 있으면 골대 칸으로 돌아오는 이동 (나간 뒤 제자리로 — 골대가 빈 채 두지 않음)
-//   (빌드업 받아 주기는 판정식이 애매해 뺌 — docs 전술설계 보고)
+//   ⑤ 나가 뺏기 · ⑥ 빌드업 받을 곳 — 전술 막대 11·12 (keeper_out)
 int keeper_of(const State &s, int team) {
 	for (int i = 0; i < PER_TEAM; i++) {
 		const int u = team * PER_TEAM + i;
@@ -362,31 +366,71 @@ int keeper_of(const State &s, int team) {
 	}
 	return -1;
 }
-// 게겐 스위퍼 키퍼 (12-15 대표님 「아군이 모두 적진에 올라가거나 근접할 때만 키퍼가 나와서 최후방을 지키도록」 · 조건·칸 [임시]):
-//   그 팀 전술 = 게겐 · 키퍼(uid) 빼고 놓인 우리 선수 모두 골대 칸 밖 · 깊이 ≥ W/2 − 1 (상대 진영이거나 하프라인 바로 앞 줄)
-//   → 최후방 칸 = 깊이 W/2 − 3 · y = 골대 두 줄 중 공에 가까운 줄 (공 없음 = 위 줄) · 아니면 UNSET (골대로 돌아감). 결정론 — 판만 봄
-static int g_keeper_sweep = 1;
-void set_keeper_sweep(bool on) { g_keeper_sweep = on ? 1 : 0; }
-V2 sweep_tile(const State &s, int uid) {
-	const V2 none{ -1, -1 };
-	if (!g_keeper_sweep || s.phase != PLAY || uid < 0 || uid >= PLAYERS)
-		return none;
-	const int team = s.players[uid].team;
-	if (team < 0 || team > 1 || g_team_tac[team] != 0)
-		return none;
-	int n = 0;
-	for (const Player &q : s.players) {
-		if (!q.placed() || q.team != team || q.uid == uid)
-			continue;
-		if (is_goal(q.pos) || depth(team, q.pos) < SWEEP_DEPTH)
-			return none;
-		n++;
+// 키퍼 전진 — 모든 팀이 같은 함수 · 전술 막대 11(나가 뺏기)·12(빌드업) 값만 다르다 (규칙 아님 · 판만 보는 결정론)
+//   나가 뺏기 (게겐 · 12-15 대표님 「아군이 모두 적진에 올라간 상황에서 갑자기 적이 공을 몰고 우리 진영으로 왔다 … 키퍼가 올라와서 뺏고 다시 전방으로 패스 연결할 수 있다면」 — 노이어):
+//     ① 상대 공 임자가 막대 11 깊이 안 ② 놓인 우리 필드 선수 모두 공보다 상대 골대 쪽 (뒤에 키퍼뿐) ③ 엔진으로 그대로 둬 봄: 이번 차례에 d 로 가서(공 임자 곁) 태클하면 우리 공
+//     ④ 뺏은 키퍼가 그 자리에서 앞(공보다 상대 쪽) 동료에게 바로 패스할 수 있음 (뺏기 덤 = 공짜 한 번 · 5.1)
+//   빌드업 받을 곳 (티키 · 「우리 지공일 때 키퍼 올라와서 연결고리 역할을 한 명 늘려도 됨」 — 에데르송): 규칙상 골대 칸 동료에게는 패스 못 함(5.4) → 나와야 받을 곳 하나가 는다
+//     ① 우리 공(임자 = 키퍼 아님) · 국면 = 공격(공격 전환 = 역습이면 아님) ② 공이 우리 진영 ③ d = 골대 밖 · 깊이 막대 12 안 · 공 뒤(공 깊이 이하) ④ 공 임자 땅볼 패스가 닿고 곁에 상대 없음
+static bool g_keeper_out = true;
+void set_keeper_out(bool on) { g_keeper_out = on; }
+static bool build_time(const State &s, int uid) {   // 빌드업 ①② — 이 동안 좋은 자리의 키퍼는 골대로 안 돌아간다
+	const int team = s.players[uid].team, tac = g_team_tac[team], bo = s.ball_owner;
+	return g_keeper_out && s.phase == PLAY && tac >= 0 && tac < TAC_N && SL[tac][KBUILD] >= 1 && bo >= 0 && bo != uid && s.players[bo].team == team &&
+			depth(team, s.players[bo].pos) < W / 2 && phase_of(s, team) == PH_ATK;
+}
+int keeper_out(const State &s, int uid, V2 d, bool strong) {
+	if (!g_keeper_out || s.phase != PLAY || uid < 0 || uid >= PLAYERS || !in_bounds(d) || is_goal(d) || s.ball_owner < 0 || s.ball_owner == uid)
+		return KO_NONE;
+	const int team = s.players[uid].team, tac = g_team_tac[team];
+	if (tac < 0 || tac >= TAC_N)
+		return KO_NONE;
+	const Player &o = s.players[s.ball_owner];
+	const int bd = depth(team, o.pos);
+	if (o.team == team)
+		return build_time(s, uid) && depth(team, d) <= std::min(int(SL[tac][KBUILD]), bd) && foes_next(s, team, d) == 0 && ball_can_reach(s, uid, d) ? KO_BUILD : KO_NONE;
+	if (s.turn_team != team || bd > int(SL[tac][KOUT]) || SL[tac][KOUT] < 1 || manhattan(d, o.pos) != 1 || d == s.players[uid].pos)
+		return KO_NONE;
+	for (const Player &q : s.players)
+		if (q.placed() && q.team == team && q.uid != uid && depth(team, q.pos) <= bd)
+			return KO_NONE;
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = nullptr, g_path = nullptr;
+	State u = s;
+	bool ok = apply_action(u, Action{ A_MOVE, uid, d, strong });
+	if (ok && u.ball_owner != uid)
+		ok = u.phase == PLAY && u.turn_team == team && apply_action(u, Action{ A_STANCE, uid, d });
+	ok = ok && u.phase == PLAY && u.ball_owner == uid && u.turn_team == team;
+	if (ok) {
+		std::vector<Action> v;
+		enumerate_actions(u, v);
+		ok = std::any_of(v.begin(), v.end(), [&](const Action &a) { return a.t == A_PASS && a.uid == uid && depth(team, a.dest) > bd; });
 	}
-	if (!n)
-		return none;
-	const int bo = s.ball_owner;
-	const int y = bo >= 0 && s.players[bo].placed() && s.players[bo].pos.y > GOAL_Y0 ? GOAL_Y0 + 1 : GOAL_Y0;
-	return V2{ team == HOME ? SWEEP_AT : W - 1 - SWEEP_AT, y };
+	g_events = ev, g_path = gp;
+	return ok ? KO_SWEEP : KO_NONE;
+}
+// 나가 뺏기 끝맺음: 나가 선 키퍼(골대 밖 · 상대 공 임자 곁 · 공이 막대 11 깊이 안)가 지금 태클하면 우리 공 = 그 태클 — 나가 놓고 다른 선수가 두면 골대만 빈다.
+//   이미 고른 수가 공을 얻으면 그대로
+static bool keeper_finish(const State &s, Action &a, unsigned uid_mask) {
+	const int team = s.turn_team, tac = g_team_tac[team], bo = s.ball_owner;
+	if (!g_keeper_out || s.phase != PLAY || tac < 0 || tac >= TAC_N || bo < 0 || s.players[bo].team == team)
+		return false;
+	const int gk = keeper_of(s, team);
+	if (gk < 0 || (uid_mask && !(uid_mask >> gk & 1u)) || is_goal_of(team, s.players[gk].pos) || manhattan(s.players[gk].pos, s.players[bo].pos) != 1 ||
+			SL[tac][KOUT] < 1 || depth(team, s.players[bo].pos) > int(SL[tac][KOUT]))
+		return false;
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = nullptr, g_path = nullptr;
+	const Action t{ A_STANCE, gk, s.players[gk].pos };
+	State u = s, w = s;
+	const bool ours = apply_action(w, a) && w.ball_team() == team;
+	const bool ok = !ours && apply_action(u, t) && u.ball_owner == gk;
+	g_events = ev, g_path = gp;
+	if (ok)
+		a = t;
+	return ok;
 }
 int keeper_meaning(const State &s, const Action &a) {
 	if (a.uid < 0 || a.uid >= PLAYERS || g_slot1[a.uid] != 1 || s.phase != PLAY)
@@ -395,11 +439,16 @@ int keeper_meaning(const State &s, const Action &a) {
 	const int team = p.team;
 	if (s.ball_owner == a.uid)
 		return a.t == A_PASS ? 3 : 0;
-	const V2 sw = sweep_tile(s, a.uid);
-	if (!is_goal_of(team, p.pos) && a.t == A_MOVE && is_goal_of(team, a.dest))
-		return sw.x >= 0 ? 0 : 4;   // 스위퍼 조건 중엔 골대로 안 돌아감
-	if (sw.x >= 0 && a.t == A_MOVE && a.dest == sw && !(p.pos == sw))
-		return 5;   // 스위퍼 = 최후방 칸으로 나감
+	if (a.t == A_MOVE) {
+		const bool out = keeper_out(s, a.uid, p.pos) == KO_BUILD;   // 이미 빌드업 받을 곳에 있음 = 골대로도 딴 칸으로도 안 감 (연결고리 그대로)
+		if (is_goal_of(team, a.dest))
+			return is_goal_of(team, p.pos) || out ? 0 : 4;
+		const int k = keeper_out(s, a.uid, a.dest, a.strong);
+		if (k == KO_SWEEP)
+			return 5;
+		if (k == KO_BUILD)
+			return out ? 0 : 6;
+	}
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
 	g_events = nullptr, g_path = nullptr;
@@ -446,8 +495,10 @@ bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask) 
 	a = v[size_t(best)];
 	return true;
 }
-// 의미 없는 키퍼 수를 골랐으면 키퍼를 빼고 다시 탐색 (같은 탐색 · 같은 망 — 한 수 값보다 강함) → 위기 막기 → 그래도 안 되면 keeper_pick
+// 나간 키퍼의 뺏기 먼저 (keeper_finish) · 의미 없는 키퍼 수를 골랐으면 키퍼를 빼고 다시 탐색 (같은 탐색 · 같은 망 — 한 수 값보다 강함) → 위기 막기 → 그래도 안 되면 keeper_pick
 bool keeper_research(const State &s, const Net &net, const Params &p0, Action &a) {
+	if (g_keeper_rule && keeper_finish(s, a, p0.uid_mask))
+		return true;
 	if (!g_keeper_rule || s.phase != PLAY || keeper_meaning(s, a) != 0)
 		return false;
 	Params p = p0;
@@ -788,7 +839,8 @@ float role_term(const State &s, const Sit &x, int tac, const Player &p, const Ac
 		else if (a.t == A_STANCE)
 			sum += (role == RL_PRESS1 || role == RL_CAGE || role == RL_PRESS) && manhattan(p.pos, x.ball) == 1 ? g_role_w : 0.0f;
 		else if (a.t == A_MOVE)
-			sum += g_role_w * (float(role_ok(s, tac, role, p.uid, a.dest)) - float(role_ok(s, tac, role, p.uid, p.pos)));
+			sum += g_role_w * (keeper_role(role) && keeper_out(s, p.uid, a.dest, a.strong) ? float(!keeper_out(s, p.uid, p.pos))   // 키퍼 전진할 때 = 나가는 수 +무게 (골대에 남는 것도 임무라 차이 0 이 되지 않게)
+					: float(role_ok(s, tac, role, p.uid, a.dest)) - float(role_ok(s, tac, role, p.uid, p.pos)));
 	}
 	return sum;
 }
@@ -927,7 +979,11 @@ float role_reward(const State &s, const Action &a, const Style &st) {
 }
 
 // 망 입력 임무 (card_az g_tac_roles): 그 팀 전술·국면 그대로 — 화면 이름표·대본과 같은 계산
-void roles_now(const State &s, int team, int out[PLAYERS], int out2[PLAYERS]) { roles_of(s, team, g_team_tac[team], phase_of(s, team), out, out2); }
+void roles_now(const State &s, int team, int out[PLAYERS], int out2[PLAYERS]) {
+	roles_of(s, team, g_team_tac[team], phase_of(s, team), out, out2);
+	for (int u = 0; u < PLAYERS; u++)
+		out[u] = net_role(out[u]), out2[u] = net_role(out2[u]);
+}
 
 struct Reg {
 	Reg() { g_tac_score = score, g_tac_form = form_score, g_tac_shape = shape_score, g_tac_role = role_reward, g_tac_roles = roles_now; }
@@ -973,7 +1029,7 @@ static void roles_core(const State &s, int team, int tac, int phase, int out[PLA
 	for (int i = 0; i < x.nn; i++) {
 		const int u = x.near[i];
 		if (slots ? g_slot1[u] - 1 == 0 : (free_(u) && is_goal_of(team, s.players[u].pos))) {
-			out[u] = RL_KEEPER, out2[u] = RL_NONE;
+			out[u] = tac == 0 ? RL_SWEEPER : tac == 1 ? RL_BUILDER : RL_KEEPER, out2[u] = RL_NONE;   // 이름 = 자리 표(SLOT_ROLES 키퍼 줄)와 같음
 			if (slots && u == bo)
 				out[u] = tac == 0 || tac == 1 ? RL_SHORT : tac == 2 ? RL_LONG : RL_HOLD;
 		}
@@ -1009,7 +1065,7 @@ static void roles_core(const State &s, int team, int tac, int phase, int out[PLA
 	int blocks = 0;
 	for (int i = 0, first = 1; i < std::min(n, x.nn); i++) {
 		const int u = x.deep[i];
-		if (out[u] == RL_KEEPER) continue;
+		if (keeper_role(out[u])) continue;
 		if (!free_(u)) { first = 0; continue; }
 		int r = !S ? RL_LAST : (tac == 2 && first ? RL_LIBERO : RL_BLOCK);
 		first = 0;
@@ -1054,7 +1110,7 @@ static void roles_core(const State &s, int team, int tac, int phase, int out[PLA
 	for (int i = 0; i < x.nn; i++) {
 		const int u = x.near[i];
 		const int r = out[u];
-		if (u == bo || r == RL_KEEPER)
+		if (u == bo || keeper_role(r))
 			continue;
 		const V2 t = s.players[u].pos;
 		if (!atk) {
@@ -1071,12 +1127,12 @@ static void roles_core(const State &s, int team, int tac, int phase, int out[PLA
 	// 8 선호 묶음 (선수 모드 내 선수 — set_role_pref): 몫은 그대로 · 선수끼리 맞바꿈만 (톱니 유지 · 임무 없음 0 그대로)
 	for (int u = 0; u < PLAYERS; u++) {
 		const int g = g_pref1[u] - 1;
-		if (slots || g < RG_ATK || g > RG_DEF || s.players[u].team != team || !s.players[u].placed() || u == bo || out[u] == RL_KEEPER || role_group(out[u]) == g)
+		if (slots || g < RG_ATK || g > RG_DEF || s.players[u].team != team || !s.players[u].placed() || u == bo || keeper_role(out[u]) || role_group(out[u]) == g)
 			continue;
 		int best = -1, bd = 1 << 20;
 		for (int i = 0; i < x.nn; i++) {
 			const int v = x.near[i];
-			if (v == u || v == bo || out[v] == RL_KEEPER || role_group(out[v]) != g)
+			if (v == u || v == bo || keeper_role(out[v]) || role_group(out[v]) != g)
 				continue;
 			const int d = manhattan(s.players[u].pos, s.players[v].pos);
 			if (d < bd || (d == bd && v < best))
@@ -1196,13 +1252,11 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 d) {
 	bool hb = false;
 	const Sit x = read_team(s, team, hb);
 	const V2 b = x.ball;
-	if (!hb && role != RL_KEEPER && role != RL_WIDE && role != RL_FRONT && role != RL_COUNTER && role != RL_RUN)
+	if (!hb && !keeper_role(role) && role != RL_WIDE && role != RL_FRONT && role != RL_COUNTER && role != RL_RUN)
 		return false;   // 공 없는 판 = 공에 기대는 임무(압박·뒤에 남음·축·연결·좁히기·패스길·마크)는 판정 안 함 (12-12)
 	switch (role) {
-		case RL_KEEPER: {   // 키퍼 = 골대 · 게겐 스위퍼 조건이면 최후방 칸 (sweep_tile)
-			const V2 sw = sweep_tile(s, uid);
-			return sw.x >= 0 ? d == sw : is_goal_of(team, d);
-		}
+		case RL_KEEPER: case RL_SWEEPER: case RL_BUILDER:   // 키퍼 = 골대 칸 · 전진할 때(keeper_out)면 그 칸도
+			return is_goal_of(team, d) || keeper_out(s, uid, d) != KO_NONE;
 		case RL_PRESS: case RL_PRESS1: case RL_CAGE: {   // 압박 = 공 임자 곁 1칸 (다가가기만은 실패 · 12-12)
 			if (manhattan(d, b) > 1)
 				return false;
@@ -1355,9 +1409,9 @@ int role_group(int r) {
 const int SLOT_ROLES[TAC_N + 1][PER_TEAM][6] = {
 	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_BLOCK, RG_DEF, RL_BLOCK, RL_BLOCK, RL_BLOCK, RL_BLOCK },
 		{ RL_PRESS, RG_MID, RL_LINK, RL_PRESS, RL_LINK, RL_PRESS }, { RL_PRESS, RG_MID, RL_LINK, RL_PRESS, RL_LINK, RL_PRESS }, { RL_FRONT, RG_ATK, RL_FRONT, RL_FRONT, RL_FRONT, RL_FRONT } },
-	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_PRESS1, RG_MID, RL_LINK, RL_PRESS1, RL_RUN, RL_PRESS1 },
+	{ { RL_SWEEPER, RG_NONE, RL_SWEEPER, RL_SWEEPER, RL_SWEEPER, RL_SWEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_PRESS1, RG_MID, RL_LINK, RL_PRESS1, RL_RUN, RL_PRESS1 },
 		{ RL_CAGE, RG_MID, RL_LINK, RL_CAGE, RL_LINK, RL_CAGE }, { RL_CAGE, RG_MID, RL_LINK, RL_CAGE, RL_LINK, RL_CAGE }, { RL_FRONT, RG_ATK, RL_RUN, RL_FRONT, RL_RUN, RL_PRESS } },
-	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_PIVOT, RG_MID, RL_PIVOT, RL_LANE, RL_PIVOT, RL_PRESS },
+	{ { RL_BUILDER, RG_NONE, RL_BUILDER, RL_BUILDER, RL_BUILDER, RL_BUILDER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_PIVOT, RG_MID, RL_PIVOT, RL_LANE, RL_PIVOT, RL_PRESS },
 		{ RL_WIDE, RG_MID, RL_WIDE, RL_LANE, RL_WIDE, RL_LANE }, { RL_WIDE, RG_MID, RL_WIDE, RL_LANE, RL_WIDE, RL_LANE }, { RL_RUN, RG_ATK, RL_RUN, RL_FRONT, RL_RUN, RL_PRESS } },
 	{ { RL_KEEPER, RG_NONE, RL_KEEPER, RL_KEEPER, RL_KEEPER, RL_KEEPER }, { RL_LAST, RG_DEF, RL_LAST, RL_LAST, RL_LAST, RL_LAST }, { RL_LIBERO, RG_DEF, RL_LIBERO, RL_LIBERO, RL_LIBERO, RL_LIBERO },
 		{ RL_LINK, RG_MID, RL_LINK, RL_MARK, RL_RUN, RL_SHIFT }, { RL_LINK, RG_MID, RL_LINK, RL_MARK, RL_RUN, RL_SHIFT }, { RL_COUNTER, RG_ATK, RL_COUNTER, RL_COUNTER, RL_COUNTER, RL_COUNTER } },
@@ -1492,12 +1546,17 @@ static int slot_stat(const Player &p, int group) {
 void assign_slots(const State &s, int team, int tac, int slot_of_[PER_TEAM]) {
 	Slot f[PER_TEAM];
 	formation_of(tac, f);
-	int forced[PER_TEAM];   // 선수 i → 꼭 설 자리 (선호 묶음 첫 자리 · −1 = 없음)
+	int forced[PER_TEAM];   // 선수 i → 꼭 설 자리 (정해 준 자리 · 선호 묶음 첫 자리 · −1 = 없음)
 	bool taken[PER_TEAM] = {};
+	for (int i = 0; i < PER_TEAM; i++) {   // 정해 준 자리(fix_slot)가 먼저
+		const int k = g_fix1[team * PER_TEAM + i] - 1;
+		forced[i] = k >= 0 && !taken[k] ? k : -1;
+		if (forced[i] >= 0)
+			taken[k] = true;
+	}
 	for (int i = 0; i < PER_TEAM; i++) {
-		forced[i] = -1;
 		const int g = g_pref1[team * PER_TEAM + i] - 1;
-		for (int k = 0; g >= RG_ATK && k < PER_TEAM; k++)
+		for (int k = 0; forced[i] < 0 && g >= RG_ATK && k < PER_TEAM; k++)
 			if (f[k].group == g && !taken[k]) {
 				forced[i] = k, taken[k] = true;
 				break;
@@ -1642,6 +1701,15 @@ void clear_slots() {
 		v = 0;
 }
 
+void fix_slot(int uid, int slot) {
+	if (uid >= 0 && uid < PLAYERS)
+		g_fix1[uid] = slot >= 0 && slot < PER_TEAM ? slot + 1 : 0;
+}
+void clear_fixes() {
+	for (int &v : g_fix1)
+		v = 0;
+}
+
 void set_role_pref(int uid, int group) {
 	if (uid >= 0 && uid < PLAYERS)
 		g_pref1[uid] = group >= RG_ATK && group <= RG_DEF ? group + 1 : 0;
@@ -1659,12 +1727,12 @@ void clear_prefs() {
 int role_pref(int uid) { return uid >= 0 && uid < PLAYERS ? g_pref1[uid] - 1 : RG_NONE; }
 
 const char *role_name(int r) {
-	static const char *N[RL_N] = { "", "키퍼", "최후방", "리베로", "길목차단", "1차 압박", "가두기", "전방", "역습수", "축", "연결", "침투", "폭", "압박",
-		"슛", "전진", "짧은 연결", "롱볼", "버티기", "좁히기", "패스길 막기", "대인 마크" };
-	return r >= 0 && r < RL_N ? N[r] : "";
+	static const char *N[RL_ALL] = { "", "키퍼", "최후방", "리베로", "길목차단", "1차 압박", "가두기", "전방", "역습수", "축", "연결", "침투", "폭", "압박",
+		"슛", "전진", "짧은 연결", "롱볼", "버티기", "좁히기", "패스길 막기", "대인 마크", "스위퍼 키퍼", "빌드업 키퍼" };
+	return r >= 0 && r < RL_ALL ? N[r] : "";
 }
 const char *role_desc(int r) {
-	static const char *D[RL_N] = { "",
+	static const char *D[RL_ALL] = { "",
 		"우리 골대 칸을 지킨다",
 		"우리 필드 선수 가운데 맨 뒤에 선다 — 수비 땐 공과 우리 골대 사이 줄 위 · 공격 땐 라인 위로 안 올라감",
 		"다른 필드 선수보다 1~2줄 뒤에서 그 뒤 공간을 덮는다 — 수비 땐 공보다 우리 골대 쪽 · 공격 땐 라인 위로 안 올라감",
@@ -1685,8 +1753,10 @@ const char *role_desc(int r) {
 		"공을 앞으로 1칸 이상 옮기거나 경합을 이기고 우리 공으로 남는다",
 		"공 줄 ±2 안 · 공보다 우리 골대 쪽으로 모인다",
 		"공 임자와 상대 동료(골대 칸 빼고) 사이 곧은 길 위에 선다",
-		"상대 필드 선수 하나 곁(1칸)에 붙는다 — 공 임자·골대 칸 선수 빼고" };
-	return r >= 0 && r < RL_N ? D[r] : "";
+		"상대 필드 선수 하나 곁(1칸)에 붙는다 — 공 임자·골대 칸 선수 빼고",
+		"우리 골대 칸을 지키다가, 우리 선수가 모두 공보다 앞에 있을 때 나가서 공을 뺏고 앞으로 패스한다",
+		"우리 골대 칸을 지키다가, 우리 진영에서 공을 돌릴 때 골대 앞으로 나와 패스를 받아 준다" };
+	return r >= 0 && r < RL_ALL ? D[r] : "";
 }
 
 void set_role_weight(float w) { g_role_w = w; }

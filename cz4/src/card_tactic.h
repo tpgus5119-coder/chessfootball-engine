@@ -1,5 +1,5 @@
 #pragma once
-// 전술 대본 막대 10개 — 값과 뜻 = card_tactic.cpp 머리
+// 전술 대본 막대 12개 — 값과 뜻 = card_tactic.cpp 머리
 // 막대 표는 여기 한 곳뿐 — 커리어(core/career.gd)는 전술 번호만 넘긴다. 허용 폭 = card_az.h TAC_EPS 하나 (게임·자가학습 같음)
 #include <cstdint>
 #include <vector>
@@ -11,11 +11,14 @@ namespace card {
 namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
-constexpr int SL_N = 10;    // 막대 수 (번호 1~10 = 칸 0~9)
+constexpr int SL_N = 12;    // 막대 수 (번호 1~12 = 칸 0~11 · 11·12 = 키퍼 전진)
 // 임무(역할) 번호 — 이름·설명 = role_name·role_desc (이 표 한 곳 · 화면은 CardNative.role_info) · 대본 점수가 임무 맞춤(role_act_ok)을 더한다 (12-12)
 // 14~ = 12-12 「감독이 모든 선수에게 임무 · 내 선수 포함 · 한 상황에 둘까지」: 공 임자 5 (슛·전진·짧은 연결·롱볼·버티기) · 빈칸 채움 3 (좁히기·패스길 막기·대인 마크)
 enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_LIBERO, RL_BLOCK, RL_PRESS1, RL_CAGE, RL_FRONT, RL_COUNTER, RL_PIVOT, RL_LINK, RL_RUN, RL_WIDE, RL_PRESS,
-	RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_LONG, RL_HOLD, RL_SHIFT, RL_LANE, RL_MARK, RL_N };
+	RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_LONG, RL_HOLD, RL_SHIFT, RL_LANE, RL_MARK, RL_N,
+	RL_SWEEPER = RL_N, RL_BUILDER, RL_ALL };   // 키퍼 자리 이름 둘 (스위퍼 키퍼 · 빌드업 키퍼 — 전술 막대 11·12 가 켜진 팀): 판정·묶음은 키퍼와 같은 함수 · 망 입력은 키퍼 칸 그대로(net_role — 망 형식 안 바뀜)
+inline bool keeper_role(int r) { return r == RL_KEEPER || r == RL_SWEEPER || r == RL_BUILDER; }
+inline int net_role(int r) { return keeper_role(r) ? int(RL_KEEPER) : r; }
 static_assert(RL_N - 1 == ROLE_IN, "망 입력 임무 판 수 (card_az.h ROLE_IN) = 임무 수 − 없음 — 임무를 늘리면 망 형식(MAGIC)도 올린다");
 const char *role_name(int role);   // 짧은 이름 (RL_NONE = "")
 // 임무 묶음 (선호 포지션 — 12-12 사용자 「선호 포지션 그대로 넣어」): 0 공격 · 1 미드 · 2 수비 · −1 = 묶음 없음(없음·키퍼) — 표·이유 = card_tactic.cpp role_group
@@ -40,8 +43,8 @@ struct Slot {
 	V2 t{};                    // 시작·골 뒤 재시작 칸 (홈 좌표)
 };
 void formation_of(int tac, Slot out[PER_TEAM]);
-// 자리 배정 (두 모드 같은 규칙): 팀 선수(uid 순 i = 0..PER_TEAM−1)마다 자리 번호 slot_of[i]. 내 선수 선호 묶음(set_role_pref)이 있으면 그 묶음 첫 자리가 먼저 ·
-// 나머지는 자리 맞음(job_fit × 100) + 계열 묶음 = 자리 묶음(+50) + 스탯 점수 합이 가장 큰 배정 (5! 다 보고 · 같으면 앞 순열 = 결정론)
+// 자리 배정 (두 모드 같은 규칙): 팀 선수(uid 순 i = 0..PER_TEAM−1)마다 자리 번호 slot_of[i]. 정해 준 자리(fix_slot)가 먼저 · 내 선수 선호 묶음(set_role_pref)이 있으면 그 묶음 첫 자리가 먼저 ·
+// 나머지는 자리 맞음(job_fit × 100) + 계열 묶음 = 자리 묶음(+50) + 스탯 점수 합이 가장 큰 배정 (PER_TEAM! 다 보고 · 같으면 앞 순열 = 결정론)
 void assign_slots(const State &s, int team, int tac, int slot_of[PER_TEAM]);
 int job_fit(int tac, int slot, int position);   // 0 안 맞음 · 1 보통 · 2 잘 맞음 (측정 표 — card_tactic.cpp JOB_FIT)
 int family_group(int position);   // 직업 계열 → 묶음: 킥 = 공격 · 디펜스 = 수비 · 무브·체력·신입생 = 미드 (배정 점수 +50 · 화면 선호 첫 값과 같은 규칙)
@@ -55,6 +58,9 @@ Form shape_form(const State &tmpl, int team, const Form &slot_tiles, const Form 
 void set_slot(int uid, int slot);
 int slot_of(int uid);
 void clear_slots();
+// 정해 준 자리 (uid → 자리 번호 0 키퍼 ~ PER_TEAM − 1 · −1 = 풀기): assign_slots 가 이 선수를 먼저 그 자리에 두고 나머지를 배정한다
+void fix_slot(int uid, int slot);
+void clear_fixes();
 // 국면 — 공격 · 수비 · 공격 전환(공 뺏은 뒤 3차례) · 수비 전환(뺏긴 뒤 4차례). 전환 셈은 화면(card_match)이 차례로 잰다
 enum Phase { PH_ATK, PH_DEF, PH_ATK_TR, PH_DEF_TR };
 // team 선수마다 지금 임무 (out[uid] 첫째 · out2[uid] 둘째 — 없으면 RL_NONE · 다른 팀 = RL_NONE) — tac = 그 팀 전술(−1 = 없음) · 막대 값(SL)을 그대로 읽는다.
@@ -84,14 +90,15 @@ void set_crisis(bool on);   // 측정 도구만 (기본 켬)
 constexpr float GUARD_EPS = 0.15f;
 bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 // 키퍼는 의미 있는 수만 (12-12 사용자 「키퍼가 의미 없이 나가는 게 이상한 거임. 의미 있이 나가는 건 완전 좋지」 · AI 행동 — 규칙 아님 · 잠그지 않음):
-//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴 · 5 게겐 최후방 칸으로 나감 (sweep_tile)
+//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴 · 5 나가 뺏기 · 6 빌드업 받을 곳 (keeper_out)
 //   keeper_pick = 고른 수가 0 이면 키퍼 수 아닌 것·의미 있는 키퍼 수 가운데 1수 값(망) 최선으로 바꿈 · 게임 ai_pick · gen3 · 측정 모두 crisis_pick 다음
 int keeper_of(const State &s, int team);   // 그 팀 키퍼 자리 선수 uid (자리 없음 = −1)
-// 게겐 스위퍼 키퍼 (12-15 [임시]): 키퍼 빼고 우리 선수 모두 깊이 ≥ SWEEP_DEPTH(골대 칸 밖) 이면 키퍼 자리 = 최후방 칸 (깊이 SWEEP_AT · 공 쪽 골대 줄) — 아니면 UNSET
-//   keeper_meaning 5 = 그 칸으로 나감 · 그 조건 중 골대로 돌아감 = 0 · role_ok(RL_KEEPER) = 그 칸 · 게임 AI·자가학습·측정 같은 함수
-constexpr int SWEEP_DEPTH = W / 2 - 1, SWEEP_AT = W / 2 - 3;
-V2 sweep_tile(const State &s, int uid);
-void set_keeper_sweep(bool on);   // 측정 도구만 (기본 켬)
+// 키퍼 전진 (12-15 대표님 — 두 장면 · 함수 하나 · 전술 막대 11·12 값만 다름): 키퍼 자리 선수 uid 가 칸 d 로 나가는 것이 뜻 있는 자리인가
+//   KO_SWEEP = 나가 뺏기 (막대 11 = 공 깊이 한도) · KO_BUILD = 빌드업 받을 곳 (막대 12 = 나가는 칸 수) · KO_NONE = 아님 — 조건·근거 = card_tactic.cpp keeper_out
+//   keeper_meaning 5 = 나가 뺏기 · 6 = 빌드업 · role_ok(키퍼 임무) 도 이 함수 · 게임 AI·자가학습·측정 같음
+enum KeeperOut { KO_NONE, KO_SWEEP, KO_BUILD };
+int keeper_out(const State &s, int uid, V2 d, bool strong = false);
+void set_keeper_out(bool on);   // 측정 도구만 (기본 켬)
 int keeper_meaning(const State &s, const Action &a);
 void set_keeper_rule(bool on);   // 측정 도구만 (기본 켬 — 끄면 키퍼 위기 후보·keeper_pick 모두 끔)
 bool keeper_research(const State &s, const Net &net, const Params &p, Action &a);   // 의미 없는 키퍼 수 = 키퍼 빼고 다시 탐색 (게임 ai_pick · gen3 · 측정 — crisis_pick 다음)
@@ -128,7 +135,7 @@ void set_role_weight(float w);   // 대본의 임무 맞춤 무게 (측정 도�
 //   임무 둘을 다 따르는 수 = 2 × 0.03 = 0.06 = TAC_EPS — 대본이 「값이 최선 − 허용 폭 안이면 임무 쪽」으로 고르던 폭과 같은 크기를 탐색 값에 준다 (팀 모양 덤과 같은 꼴 · 정책 목표로 배어듦)
 constexpr float ROLE_SEARCH_W = TAC_EPS / 2.0f;
 void set_role_search(float w);   // 측정 도구만 (0 = 임무 덤 끔)
-float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명)
+float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명 · 11 = 0~6칸 · 12 = 0~2칸)
 void set_tac_slider(int tac, int i, float v);  // 측정 도구가 고친다
 
 // 게임 AI 되풀이 피하기 (규칙 아님 — 같은 판을 돌며 차례만 쓰지 않게):

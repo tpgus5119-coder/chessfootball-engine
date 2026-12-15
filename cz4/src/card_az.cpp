@@ -1010,23 +1010,14 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-void random_lineup(State &s, int team, unsigned long long r) {
+// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 단계 2 이상 = 서로 다른 직업 (커리어와 같음 — 게임엔 같은 직업 둘인 팀이 없다 · 12-15) · 아래 = 신입생
+static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned long long &r) {
 	auto next = [&]() { return xs(r); };
-	// 커리어와 같은 꼴: 직업 12 · 성장 단계(grow_steps) · 선수단 PER_TEAM + 1 명(core/career.gd SQUAD) 중 선발 PER_TEAM 명 무작위
-	constexpr int SQ = PER_TEAM + 1;
-	int pos[SQ], bonus[SQ][GROW_W] = {};
+	int pos[PER_TEAM], bonus[PER_TEAM][GROW_W] = {};
 	int used = 0;
-	const int prospects = int(next() % (SQ + 1));          // 신입생 0~SQ명
-	const int level = int(next() % 4);                    // 팀 성장 정도 0~3
-	const int mono = next() % 5 == 0 ? DRAFT_POOL[next() % POOL_N] : 0;   // 20 % 는 한 직업 팀
-	const bool ace_team = next() % 10 < 3;   // 몰아 키운 에이스: 30 % 팀은 전직 선수 한 명이 만랩 (5단계)
-	const int ace = ace_team && prospects < SQ ? prospects + int(next() % (SQ - prospects)) : -1;
-	for (int i = 0; i < SQ; i++) {
-		if (i < prospects) {
-			pos[i] = PROSPECT;
-		} else if (mono) {
-			pos[i] = mono;
-		} else {
+	for (int i = 0; i < PER_TEAM; i++) {
+		pos[i] = PROSPECT;
+		if (steps[i] >= 2) {
 			int k;
 			do
 				k = int(next() % POOL_N);
@@ -1034,30 +1025,86 @@ void random_lineup(State &s, int team, unsigned long long r) {
 			used |= 1 << k;
 			pos[i] = DRAFT_POOL[k];
 		}
-		// 성장 단계 (사다리 5단계): 신입생 0~1 (① 까지 — 단계 ≥ 2 는 늘 직업) · 전직 선수 = 2 (① 전직) ~ 5 (+ ③ 능력 2단계 ④⑤ 자유 — level 이 높을수록) · 에이스 = 5 (만랩)
-		const int det = family_of(pos[i]) >= 0 ? family_of(pos[i]) : int(next() % STAT_N);
-		const int steps = pos[i] == PROSPECT ? (level > 0 ? int(next() % 2) : 0) : i == ace ? GROW_STEPS : 2 + int(next() % (level + 1));
 		int free_k[2];   // ④⑤ 자유 +1 = 아무 스탯 (같은 것 두 번도)
 		for (int &k : free_k)
 			k = int(next() % STAT_N);
-		grow_steps(pos[i], det, steps, free_k, bonus[i]);
+		grow_steps(pos[i], int(next() % STAT_N), steps[i], free_k, bonus[i]);   // 신입생 ① = 아무 스탯
 	}
-	int idx[SQ];   // 선발 = 무작위로 섞은 앞 PER_TEAM 명
-	for (int i = 0; i < SQ; i++)
-		idx[i] = i;
-	for (int i = SQ - 1; i > 0; i--)
-		std::swap(idx[i], idx[next() % (i + 1)]);
-	int p5[PER_TEAM], b5[PER_TEAM][GROW_W];
+	set_lineup(s, team, pos, bonus);
+	// 경기 시작 체력 = 지난 경기 끝 + 1 (두 팀 같은 규칙 — core/career.gd next_stam). 모자란 칸 = END_SHORT 표(엔진 AI 589경기)에서 1 을 뺀 것:
+	//   골대였던 한 명 가득 · 필드 최대 3 · 최대 4 이상 · 스프린터. 1/4 팀은 선수마다 1 ~ 최대 고르게 (사람이 AI 보다 더 쓰고 오는 판도 겪게)
+	static const int SHORT[3][7] = { { 85, 11, 4 }, { 84, 9, 5, 2 }, { 56, 12, 12, 14, 4, 2 } };   // career.gd END_SHORT 의 0·1칸 모자람 = 다음 경기 가득
+	int sta[PER_TEAM];
+	const bool wide = next() % 4 == 0;
+	const int rested = int(next() % PER_TEAM);
 	for (int i = 0; i < PER_TEAM; i++) {
-		p5[i] = pos[idx[i]];
-		std::memcpy(b5[i], bonus[idx[i]], sizeof(b5[i]));
+		const Player &p = s.players[team * PER_TEAM + i];
+		const int mx = stam_max(p);
+		int lack = 0;
+		if (wide) {
+			lack = int(next() % mx);
+		} else if (i != rested) {
+			const int *w = SHORT[p.position == SPRINTER ? 2 : mx <= 3 ? 0 : 1];
+			for (int x = int(next() % 100); lack < 6 && x >= w[lack]; lack++)
+				x -= w[lack];
+		}
+		sta[i] = std::max(1, mx - lack);
 	}
-	set_lineup(s, team, p5, b5);
-	int sta[PER_TEAM];   // 경기 시작 체력: 절반 팀은 가득 · 절반은 선수마다 0 ~ 최대 무작위 (커리어 경기 사이 이어진 체력)
-	const bool tired = next() % 2;
-	for (int i = 0; i < PER_TEAM; i++)
-		sta[i] = tired ? int(next() % (stam_max(s.players[team * PER_TEAM + i]) + 1)) : 99;
 	set_stamina(s, team, sta);
+}
+
+static void shuffle_steps(int steps[PER_TEAM], unsigned long long &r) {
+	for (int i = PER_TEAM - 1; i > 0; i--)
+		std::swap(steps[i], steps[xs(r) % (i + 1)]);
+}
+
+void random_lineup(State &s, int team, unsigned long long r) {
+	const int prospects = int(xs(r) % (PER_TEAM + 1)), level = int(xs(r) % 4);   // 신입생 0~전원 · 팀 성장 정도 0~3
+	const int ace = xs(r) % 10 < 3 && prospects < PER_TEAM ? prospects : -1;      // 몰아 키운 에이스: 30 % 팀은 한 명이 만랩
+	int steps[PER_TEAM];
+	for (int i = 0; i < PER_TEAM; i++)
+		steps[i] = i < prospects ? (level > 0 ? int(xs(r) % 2) : 0) : i == ace ? GROW_STEPS : 2 + int(xs(r) % (level + 1));
+	shuffle_steps(steps, r);
+	lineup_of(s, team, steps, r);
+}
+
+// 팀 성장 합 g 를 6명에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
+static void spread_steps(int g, int steps[PER_TEAM], unsigned long long &r) {
+	std::fill(steps, steps + PER_TEAM, 0);
+	if (xs(r) % 2)
+		for (int i = 0; i < PER_TEAM && g > 0; i++) {
+			const int add = std::min(2, g);
+			steps[i] = add, g -= add;
+		}
+	while (g > 0) {
+		int k = int(xs(r) % PER_TEAM);
+		if (xs(r) % 4 != 0)
+			for (int i = 0; i < PER_TEAM; i++)
+				if (steps[i] < steps[k])
+					k = i;
+		if (steps[k] < GROW_STEPS)
+			steps[k]++, g--;
+	}
+	shuffle_steps(steps, r);
+}
+
+void random_lineups(State &s, unsigned long long r) {
+	const int kind = int(xs(r) % 10);
+	if (kind >= 8) {   // 20 % 서로 다른 성장 (넓게 겪기)
+		for (int t = 0; t < 2; t++)
+			random_lineup(s, t, xs(r));
+		return;
+	}
+	int g[2] = { PER_TEAM * GROW_STEPS, PER_TEAM * GROW_STEPS };   // 20 % 만랩 대 만랩 (세계대회)
+	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~21 · 상대는 조금 아래 (career_mc 실측 151경기: 합 3~11 이면 2~4 · 12 이상이면 1~2 차이)
+		const int hi = int(xs(r) % 22), gap = hi < 3 ? 0 : hi < 12 ? 2 + int(xs(r) % 3) : 1 + int(xs(r) % 2), t = int(xs(r) % 2);
+		g[t] = hi, g[1 - t] = std::max(0, hi - gap);
+	}
+	for (int t = 0; t < 2; t++) {
+		int steps[PER_TEAM];
+		spread_steps(g[t], steps, r);
+		lineup_of(s, t, steps, r);
+	}
 }
 
 // 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 둘 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1)
@@ -1252,10 +1299,14 @@ Form search_form(const State &tmpl, int team, const Form &opp_form, const std::v
 	return best;
 }
 
-void random_prematch(State &s, unsigned long long r, const Net *net) {
-	if (xs(r) % 4 != 0)   // 75 % 무작위 선수단 · 25 % 드래프트 판 (직업도 배치 수로 고름 — 무작위)
-		for (int t = 0; t < 2; t++)
-			random_lineup(s, t, xs(r));
+void random_prematch(State &s, unsigned long long r, const Net *net, void (*one)(State &, int, unsigned long long)) {
+	if (xs(r) % (one ? 4 : 100) != 0) {   // 드래프트 판(직업도 배치 때 정함) = 1 % — 게임에서 여는 길은 개발 판의 온라인 1대1 하나뿐 (12-15) · 옛 시작 판(one)은 25 % 그대로
+		if (one)
+			for (int t = 0; t < 2; t++)
+				one(s, t, xs(r));
+		else
+			random_lineups(s, xs(r));
+	}
 	Form f[2];
 	for (int t = 0; t < 2; t++)
 		f[t] = xs(r) % 4 == 0 ? CAREER_FORMS[xs(r) % 3] : random_form(r);
@@ -1279,37 +1330,6 @@ void random_prematch(State &s, unsigned long long r, const Net *net) {
 		}
 	}
 	place_forms(s, f);
-}
-
-LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_W], const int *stam, const Form &opp_form,
-		const std::vector<Form> &forms0, int sampled, unsigned long long seed, const Net &net, const Style *style) {
-	LineupPick best;
-	n = std::max(0, std::min(n, PER_TEAM + 1));
-	if (n < PER_TEAM)
-		return best;
-	for (int skip = n == PER_TEAM ? -1 : 0; skip < (n == PER_TEAM ? 0 : n); skip++) {   // 쉬는 한 명 (선수단이 PER_TEAM + 1 명이면)
-		int st[PER_TEAM], m = 0;
-		for (int i = 0; i < n; i++)
-			if (i != skip)
-				st[m++] = i;
-		int p5[PER_TEAM], b5[PER_TEAM][GROW_W], s5[PER_TEAM];
-		for (int i = 0; i < PER_TEAM; i++) {
-			p5[i] = pos[st[i]];
-			std::memcpy(b5[i], bonus[st[i]], sizeof(b5[i]));
-			s5[i] = stam ? stam[st[i]] : 99;
-		}
-		State s = tmpl;
-		set_lineup(s, team, p5, b5);
-		set_stamina(s, team, s5);
-		float v = -2.0f;
-		const Form fm = search_form(s, team, opp_form, forms0, sampled, 6, true, seed, net, &v, &best.evals, style);   // 대형 × 자리 바꿈 × 언덕 오르기
-		if (v > best.v) {
-			best.v = v;
-			std::memcpy(best.starters, st, sizeof(st));
-			best.form = fm;
-		}
-	}
-	return best;
 }
 
 // 길 고르기용 상태 가치 (card.h value_path — 길은 간 뒤의 상태로): team 에 좋을수록 큼 (−1 ~ 1). ctx = const Net *

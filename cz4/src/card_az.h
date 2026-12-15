@@ -114,7 +114,7 @@ struct Net {
 // 망 한 번 (입력 그대로) — 가치(tanh) · 수 칸 logits (ai 칸들 · 범위 밖 0). 시험·학습기 대조용
 float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *logits);
 
-// 전술 (card_tactic.cpp 막대 10개 대본). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
+// 전술 (card_tactic.cpp 막대 12개 대본). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
 constexpr float TAC_EPS = 0.06f;   // 허용 폭 하나 — 게임·자가학습 같음 (온 경기 실측: 0.15 면 뺏김 1.10 → 1.95 · 0.06 이면 승률 그대로)
 struct Style {
 	int tac = -1;           // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오 · −1 없음
@@ -175,8 +175,10 @@ struct Rec {
 static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
 static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 2 * LEG_K + 24 && sizeof(Rec) == 2112, "(12-15 6대6 MAX_ACTIVE 384 · 옛 960) 기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
 
-// 커리어 경기처럼: 선수단 PER_TEAM + 1 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~5단계) 중 선발 PER_TEAM 명 무작위
+// 커리어 경기처럼: 선수단 PER_TEAM 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~5단계) · 시작 체력 = 지난 경기 끝 + 1 분포
 void random_lineup(State &s, int team, unsigned long long r);
+// 두 팀 함께 — 커리어에서 만나는 짝: 60 % 비슷한 성장 (합 0~21 · 차이 0~4) · 20 % 만랩 대 만랩 · 20 % 서로 다른 성장. 같은 직업 둘인 팀 없음
+void random_lineups(State &s, unsigned long long r);
 // 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
 	V2 t[PER_TEAM];
@@ -186,25 +188,15 @@ Form random_form(unsigned long long &r);   // 자기 진영 서로 다른 PER_TE
 void place_forms(State &s, const Form f[2]);   // 배치 단계를 두 팀 대형으로 끝낸다
 // 경기 전 무작위 (자가학습·아레나): 75 % 무작위 선수단(PER_TEAM 명) · 대형 = 75 % 무작위 · 25 % 커리어 셋 중 하나
 // net 을 주면 (자가학습) 팀마다 40 % 는 그 망이 찾은 배치 (search_form)
-void random_prematch(State &s, unsigned long long r, const Net *net = nullptr);
+// one 을 주면 선수단을 그 함수로 (arena3 — 고정 상대 자는 옛 시작 판 그대로)
+void random_prematch(State &s, unsigned long long r, const Net *net = nullptr, void (*one)(State &, int, unsigned long long) = nullptr);
 
 // ---------- 경기 전 결정 (망 가치 머리) ----------
-// tmpl = new_match + 상대 set_lineup(+ 체력) 까지 한 판 (배치 전). 선수단 n(≤ PER_TEAM + 1)명에서 선발 PER_TEAM × 배치(search_form)를
-// 킥오프 국면 가치(동전 두 경우 평균)로 잰다. 선발 순서는 선수단 순 그대로 — 누가 어느 칸인지는 form 이 담는다. stam = 선수단 체력 (nullptr = 가득) · opp_form = 상대 대형
-struct LineupPick {
-	int starters[PER_TEAM] = {};   // 선수단 번호 PER_TEAM 개 (set_lineup 순서 = 대형 순서)
-	Form form{};
-	float v = -2.0f;
-	int evals = 0;
-};
 // 배치 탐색: tmpl = 두 팀 선수단이 정해진 배치 전 판. 후보 대형(forms + 무작위 sampled) × 자리 바꿈 PER_TEAM! → 한 명씩 옮기는 언덕 오르기 sweeps 바퀴.
 // both = 동전 두 경우 평균. 돌려준 대형의 칸 i = team 의 i 번째 선수 자리 (공격 +x 좌표)
 // st = 전술 (전술마다 시작 대형): 값이 최선 − st->eps 안인 배치 가운데 그 전술 대형 점수(g_tac_form)가 가장 높은 것 — 경기 중 전술 대본과 같은 원리
 Form search_form(const State &tmpl, int team, const Form &opp_form, const std::vector<Form> &forms, int sampled, int sweeps, bool both,
 		unsigned long long seed, const Net &net, float *v_out, int *evals_out, const Style *st = nullptr);
-LineupPick choose_lineup(const State &tmpl, int team, int n, const int pos[], const int bonus[][GROW_W], const int *stam, const Form &opp_form,
-		const std::vector<Form> &forms, int sampled, unsigned long long seed, const Net &net, const Style *st = nullptr);
-
 // 길 고르기용 상태 가치 — card::value_path 의 PathValue (ctx = const Net *, 망이 안 읽혔으면 휴리스틱 값). team 에 좋을수록 큼
 float state_value(const State &s, int team, const void *ctx);
 
