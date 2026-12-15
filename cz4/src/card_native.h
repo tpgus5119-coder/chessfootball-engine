@@ -29,9 +29,6 @@ protected:
 public:
 	void new_match(int first);
 	void set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus);   // 출전 4 · 성장 4×4 (킥·무브·디펜스·체력) — 키퍼 지정 없음
-	// 경기 전 결정 (망 가치 — 망이 없으면 빈 사전): 선수단 n(≤ 5)명 · 성장 n×4 · 체력 n · 상대 대형 8칸 · 후보 대형 k×8 · 무작위 대형 수
-	// → {starters: 선수단 번호 4 (대형 순서), form: 8칸 [x, y] × 4, v, evals}. 지금 state(상대 선수단이 정해진 배치 전 판)를 틀로 쓴다
-	Dictionary choose_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus, PackedInt32Array stam, PackedInt32Array opp_form, PackedInt32Array forms, int sampled, int seed);
 	void set_stamina(int team, PackedInt32Array stam);   // 경기 시작 체력 (출전 4칸 순서 · set_lineup 뒤 · 0~최대로 자름 — 안 부르면 가득)
 	static PackedInt32Array stat_info(int position, PackedInt32Array bonus);   // [체력 최대, 경기 사이 회복]
 	void dev_stam(int uid, int stam);   // 개발·시험용 — 남은 체력 놓기
@@ -57,12 +54,12 @@ public:
 	int feed = FEED;   // 선수 모드 동료: 유저에게 가는 패스가 동료 수 가운데 이 등수 안이면 그 패스를 준다 (2 = 차선이어도 · 0 = 끔 · 측정 도구가 고친다)
 	static constexpr int FEED = 2;
 	void ai_feed(int rank) { feed = rank; }
-	void ai_tactic(int team, int tac);                     // 전술 대본 — 막대 10개 = card_tactic.cpp
+	void ai_tactic(int team, int tac);                     // 전술 대본 — 막대 11개 = card_tactic.cpp
 	float tac_slider(int tac, int i) const;
 	// 임무 둘 (uid 순 [[첫째, 둘째], …] · 없으면 0 · 다른 팀 [0, 0]) — 같은 az::roles_of (내 선수 포함 한 계산 · 12-12) · roles() = 첫째만 (옛 꼴)
 	Array roles2(int team, int phase) const;
 	// uid 선수의 수 (t, x, y) 가 임무 role 에 맞나 — az::role_act_ok (그 팀 전술 · 공 임자 임무 = 수 종류 · 자리 임무 = 도착 칸 · 태세 = 제자리)
-	bool role_ok(int uid, int role, int t, int x, int y, const Array &path = Array()) const;   // path = apply 에 넘길 그린 길 (버티기 판정이 실제와 같게 · 12-12)
+	bool role_ok(int uid, int role, int t, int x, int y) const;
 	bool role_hold_ok(int uid, int role) const;
 	bool role_able(int uid, int role) const;
 	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)   // 그 선수가 능력상 해낼 수 있는 임무 (능력값만 · 12-12)
@@ -71,14 +68,16 @@ public:
 	bool crisis_guard(int uid) const;   // 지금 판에서 그 선수가 실점 위기를 막으러 가는 1~2명인가 (그 차례 임무 셈에서 뺌 · 12-12)   // 자리 임무를 지금 칸에서 해내나 (차례 끝 퀘스트 셈 · 12-12)
 	// 임무 표 [[짧은 이름, 쉬운 설명], …] (번호 = 임무 번호 · 0 = 없음 "") — 엔진 한 곳 (az::role_name·role_desc)
 	Array role_info() const;
-	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록(roles 가 자리 임무로) → [[uid, x, y, 묶음, 자리 이름 임무 번호] × PER_TEAM] (판 좌표 · 원정 거울)
-	// set_lineup 뒤 배치 단계에서 · 선수 모드 내 선수 선호(set_pref)를 먼저 · new_match 가 자리를 지운다
+	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록(roles 가 자리 임무로) → [[uid, x, y, 묶음, 자리 이름 임무 번호, 자리 번호] × PER_TEAM] (판 좌표 · 원정 거울)
+	// set_lineup 뒤 배치 단계에서 · 선수 모드 정해 준 자리(fix_slot)·내 선수 선호(set_pref)를 먼저 · new_match 가 자리를 지운다
 	Array formation(int team);
 	// 전술 자리 표 [[자리 이름 임무, 기본 묶음, 공격 · 수비 · 공격 전환 · 수비 전환 국면 임무, x, y] × PER_TEAM] (홈 좌표 · tac −1 = 없음 · 국면 몫 = role_group(임무))
 	Array slot_info(int tac) const;
 	// 선수 모드 내 선수 선호 묶음 (12-12 「선호 포지션 그대로 넣어」): group −1 없음 · 0 공격 · 1 미드 · 2 수비 — roles·roles2·AI 대본이 모두 이 몫으로 (az::set_role_pref · 엔진 전역 — 새 경기에도 남으니 화면이 매번 정함)
 	void set_pref(int uid, int group);
 	int get_pref(int uid) const;
+	// 정해 준 자리 (자리 번호 0 키퍼 ~ 5 · −1 = 풀기) — 감독이 바꾼 자리 · 지친 선수를 골대로. 나머지는 formation 이 배정 · new_match 가 지운다 (az::fix_slot)
+	void fix_slot(int uid, int slot);
 	// 임무 묶음 (−1 묶음 없음 · 0 공격 · 1 미드 · 2 수비) — az::role_group
 	int role_group(int role) const;
 	PackedInt32Array roles(int team, int phase) const;   // 임무 번호 (uid 순 · az::roles_of — 전술 = ai_tactic 로 준 그 팀 전술)

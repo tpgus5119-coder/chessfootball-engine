@@ -18,7 +18,7 @@ inline unsigned long long xs(unsigned long long &r) {
 	return r * 0x2545F4914F6CDD1Dull;
 }
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 6명 · 직업 12 · 성장 5단계 · 입력 13874 · 수 8561 (12-15) ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 6명 · 직업 12 · 성장 5단계 · 입력 13298 · 수 56195 (12-16) ----------
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NPOS = POOL_N + 1;                       // 직업 12 + 신입생 칸
 constexpr int NF = NT;                                  // 96
@@ -35,8 +35,7 @@ constexpr int OFF_PLV = OFF_PSTAT + 2 * GROW_K * PST_N * NF;   // 직업 능력 
 constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌려 줄 수 없는 선수 (바로 주고받기 금지 — State.pass_from): rel·NF + 칸
 constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 태세(존) 중인 선수: rel·NF + 칸
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
-constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 빈 판 (늘 0) — 옛 「이번 차례에 행동한 선수」: 12-15 부터 몇 번째 행동이든 포인트 1 이라 쓸모없음 · 망 형식 그대로 두려고 자리만
-constexpr int OFF_STAM = OFF_ACTED + PER_TEAM * NF;             // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
+constexpr int OFF_STAM = OFF_ZONE + 2 * NF;              // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
 constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존): rel·NF + 칸
 // 힌트 (자가학습 쉽게): 엔진이 열거로 이미 아는 「이기는 길로 닿는 칸」 — 팀마다 (두는 팀 = 지금 수 · 다른 팀 = 그 팀 차례였다면)
 constexpr int OFF_HREACH = OFF_AUT + 2 * NF;     // 이동·드리블로 닿는 칸: rel·NF + 칸 (팀 안 아무 선수나 — 골대로 들어감 = 골대 두 칸)
@@ -47,10 +46,15 @@ constexpr bool CAGE_HINT = true;
 constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 수)·NF + 칸 (골대 칸 선수 = 두 칸 모두) · 끄면 0칸
 // 임무 (12-13 대표님 「망이 전술이랑 임무도 직접 배우게」): 선수마다 지금 임무 첫째·둘째 (card_tactic roles_of — 그 팀 전술 g_team_tac · 국면 phase_of · 대본·화면과 같은 계산)
 //   (rel·ROLE_IN + 임무 − 1)·NF + 칸 · 임무 없음은 칸 없음 · 맨 뒤에 붙여 옛 입력 번호는 그대로 (망 수술 = 새 판 줄기 무게 0 — tools/az/train.py --grow)
-constexpr int ROLE_IN = 21;                            // card_tactic.h RL_N − 1 (임무 없음 뺌 — 거기서 static_assert)
+constexpr int ROLE_IN = 14;                            // 임무 판 수 (card_tactic.h net_role 1~14)
 constexpr int OFF_ROLE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
-constexpr int SPARSE = OFF_ROLE + 2 * ROLE_IN * NF;
-static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 13874 : 12914), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 21 — 12-15 6명으로 OFF_ACTED 판 +1 · 옛 13778) — tools/az/train.py 와 같게 (gen3 --tables)");
+// 깎인 디펜스 (12-16): 성장 칸은 +로만 보여 기본 4 밑으로 깎인 선수가 망에 안 보였다 — 기본보다 1·2·3·4 이상 낮음 (rel·5 + 0~3) · 깎인 양이 있음 = 그 팀이 먹히면 돌아옴 (rel·5 + 4)
+//   같이 넣은 것: 뺏기 덤 선수(지금 공짜 한 번 · 다음 차례에 받을 선수 — rel) · 체력 3 이상인데 가득은 아님 (rel — 강하게 두 번째까지 되는지)
+constexpr int OFF_DCUT = OFF_ROLE + 2 * ROLE_IN * NF;
+constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;
+constexpr int OFF_STAM3 = OFF_STEAL + 2 * NF;
+constexpr int SPARSE = OFF_STAM3 + 2 * NF;
+static_assert(NF == NT && NPL == 47 && SPARSE == (CAGE_HINT ? 13298 : 12338), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 14) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6)
 
@@ -62,24 +66,30 @@ struct NetInput {
 // acts = s 의 두는 팀 열거 결과(이미 있으면 — 탐색 마디) · nullptr 이면 여기서 센다 (결과는 같다)
 void net_input(const State &s, int team, NetInput &in, const std::vector<Action> *acts = nullptr);
 
-// ---------- 수 번호 (상대 좌표: AlphaZero 체스처럼 「누가 · 무엇을 · 자기 자리에서 얼마나」) ----------
-// 이동·드리블·패스 = (종류·PER_TEAM + me)·NREL + 상대 칸. 상대 칸 = 뒤집은 판에서 (dx, dy) — 맨해튼 RREL 안 마름모 (가운데 뺌).
-// 기준 칸 = 그 선수 칸 · 골대 안 선수는 골대 가운데(y GOAL_Y0 + 0.5) 기준 dy (아래 1·2… · 위 −1·−2… — 위아래 뒤집어도 dy → −dy)
-// 범위: 이동 최대 7 (무브 4 + 스프린터 2단계 2 + 1차 1) · 킥(패스·슛) 최대 8 (킥 5 + 스나이퍼 2단계 2 + 1차 1) · 강하게 +1 · 골대 안 선수는 가운데 기준 dy 라 +1 → 10 (시험이 합법 수가 다 들어가는지 본다)
-constexpr int RREL = 10;                                      // 12-15 강하게로 9 → 10
-constexpr int NREL = 2 * RREL * (RREL + 1);                   // 220 (옛 180)
+// ---------- 수 번호 = 무엇을 · **선 칸** · 도착 칸 (AlphaZero 체스의 from·to) ----------
+// 선수 번호(uid)는 어디에도 없다 (12-16): 옛 번호는 「몇 번 선수」였는데 망 입력엔 그 번호가 없어, 공 없는 이동·태세의 확률이 누구 것인지 구별되지 않았다.
+// 칸 = 공격 +x 로 뒤집은 판 칸 · 골대 두 칸은 대표 칸 하나. 이동·드리블·패스 = ((종류 + 3·강하게)·NT + 선 칸)·NT + 도착 칸
+constexpr int KIND_N = 9;                                     // 종류: 이동·드리블·패스 · 강하게 셋 · 슛 · 강하게 슛 · 태세
 constexpr int OFF_TILE = 0;
-constexpr int OFF_SHOT = OFF_TILE + 3 * PER_TEAM * NREL;      // 슛: me
-constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;             // 제자리 태세: me
-constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;            // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
-constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;      // 자기 골대로 들어감: me
-// 강하게 (12-15 대표님 「2체력 소모해서 강하게」): 보통 수 칸과 같은 꼴을 맨 뒤에 한 벌 더 — 이동·드리블·패스 · 슛 · 골대로 들어감 (태세·배치 없음)
-constexpr int OFF_S_TILE = OFF_GKIN + PER_TEAM;               // (종류·PER_TEAM + me)·NREL + 상대 칸 (보통과 같은 번호 꼴)
-constexpr int OFF_S_SHOT = OFF_S_TILE + 3 * PER_TEAM * NREL;  // 강하게 슛: me
-constexpr int OFF_S_GKIN = OFF_S_SHOT + PER_TEAM;             // 강하게 골대로 들어감: me
-constexpr int NA = OFF_S_GKIN + PER_TEAM;
-static_assert(NREL == 220 && NA == 8561, "수 칸 수 (6명 · 자기 진영 47자리 · 강하게 한 벌) — tools/az/train.py 는 gen3 --tables 로 읽는다");
+constexpr int OFF_SHOT = OFF_TILE + 6 * NT * NT;              // 슛: 강하게·NT + 선 칸
+constexpr int OFF_STANCE_A = OFF_SHOT + 2 * NT;               // 제자리 태세: 선 칸
+constexpr int OFF_PLACE = OFF_STANCE_A + NT;                  // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
+constexpr int NA = OFF_PLACE + (POOL_N + 1) * NPL;
+static_assert(NA == 56195, "수 칸 수 — 기보(uint16 · 0xFFFF = 빈 칸)에 들어가야 · tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
+
+// 점수 줄: 수 칸마다 (종류, 얼마나 = 상대 칸) 하나 — 선 칸이 달라도 같은 줄을 나눠 쓴다
+// 상대 칸 = (dx, dy) 맨해튼 RREL 안 마름모 (가운데 뺌). 골대 안 선수는 골대 가운데(y GOAL_Y0 + 0.5) 기준 dy (아래 1·2… · 위 −1·−2…) · 골대로 = 칸 하나(NREL)
+constexpr int RREL = 10;                                      // 12-15 강하게로 9 → 10
+constexpr int NREL = 2 * RREL * (RREL + 1);                   // 220
+constexpr int ROW_SHOT = 6 * (NREL + 1);                      // 슛 · 강하게 슛
+constexpr int ROW_STANCE = ROW_SHOT + 2;
+constexpr int ROW_PLACE = ROW_STANCE + 1;
+constexpr int ROWS = ROW_PLACE + (POOL_N + 1) * NPL;          // 1940
+struct ActRow {
+	int16_t row, kind, src, dst;   // 줄 · 종류 · 선 칸 · 도착 칸 (배치 = 종류 −1 · 둘 수 없는 짝 = 줄 −1)
+};
+const std::vector<ActRow> &act_rows();
 
 // ---------- 위아래 거울 (y → H − 1 − y) — 학습 증강 (train.py) · 시험 ----------
 // in[f] = 거울 입력 칸 · act[a] = 거울 수 칸. 숫자 입력(dense)은 위아래와 무관 (heuristic 포함)
@@ -94,16 +104,18 @@ bool mirror_exact(const State &s);
 
 // ---------- 망 — 머리표 MAGIC = 망 형식 판 · fp32 · ResNet 만 (다른 망은 거절 → 망 없음 = 탐색+손평가) ----------
 // "CFZ5" 10×6·4대4 (옛) · "CFZ6"·"CFZ7" 12×8·5대5 (포위 힌트 끔·켬 — 12-11) · "CFZ8" + 성장 5단계 (스탯 눈금 3 · 직업 2단계 · 수 범위 9) · "CFZ9" + 되돌림 패스 금지 칸 (12-12)
-// · "CFZB" + 임무 판 42장 (12-13 — CFZ9 망은 train.py --grow 로 옮김) — 입력·수 칸 수가 바뀌면 올린다
+// · "CFZB" + 임무 판 42장 (12-13) · "CFZD" 수 번호 = 선 칸·도착 칸 + 깎인 디펜스 판 · 임무 판 28장 (12-16 — CFZB 망은 train.py --grow 로 옮기거나 legacy 로 그대로 둔다) — 입력·수 칸 수가 바뀌면 올린다
 // KataGo 꼴 작은 판: 칸 입력 판 P장(W×H) 3×3 줄기 + 칸 없는 입력 → 채널 덤 · 잔차 블록 B개(3×3 두 번 · 가운데 전역 평균 덤)
-//   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치·정책 머리 (파일의 보조 머리는 학습 목표용 — 건너뜀)
-constexpr int MAGIC = CAGE_HINT ? 0x425A4643 : 0x435A4643;   // "CFZB" (힌트 켬 — 지금) · "CFZC" (힌트 끔)
+//   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치 머리 · 정책 = 줄(종류·상대 칸) 무게 × (h2, 선 칸 특징) + 선 칸 특징 × 도착 칸 특징 (파일의 보조 머리는 학습 목표용 — 건너뜀)
+constexpr int MAGIC = CAGE_HINT ? 0x445A4643 : 0x455A4643;   // "CFZD" (힌트 켬 — 지금 · 12-16: 수 번호 = 선 칸·도착 칸 · 빈 판 6장 뺌 · 깎인 디펜스 등 14장 보탬 · 임무 42 → 28장) · "CFZE" (힌트 끔)
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 struct Net {
 	bool ok = false;
 	int h2 = 0, na = 0, blocks = 0, ch = 0;
 	// ws [planes·9·ch] · wg [globs·ch] · bs [ch] · 블록마다 c1 [9·ch·ch] cb1 · q [ch·ch] · c2 cb2 · wh [ch·4] bh [4] · wf [(2ch + 4·NT)·h2] bf
-	std::vector<float> ws, wg, bs, wh, bh, wf, bf, wv, wp, bp;
+	std::vector<float> ws, wg, bs, wh, bh, wf, bf, wv, wp, bp;   // wp [ROWS·(h2 + ch)] = 줄마다 (몸통 h2, 선 칸 특징 ch) 무게 · bp [ROWS]
+	std::vector<float> wm, wd;   // 정책 짝: wm [KIND_N·ch·ch] 선 칸 특징 × 도착 칸 특징 · wd [KIND_N·ch] 도착 칸 특징
+	bool legacy = false;         // 옛 형식 CFZB (수 번호 = 선수 번호 — wp [8561·h2]): 고정 상대·사다리 단으로만 둔다
 	std::vector<std::vector<float>> c1, cb1, q, c2, cb2;
 	float bv = 0.0f;
 	bool load(const char *path);

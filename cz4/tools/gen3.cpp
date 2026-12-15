@@ -86,7 +86,7 @@ void rest_in_goal(const State &s) {
 
 } // namespace
 
-// 표 파일: int32 SPARSE · NA · planes · globs · 그다음 uint16 in[SPARSE] · act[NA] · int16 plane[SPARSE] · tile[SPARSE] · glob[SPARSE] · 끝 int32 W · H · MAX_ACTIVE · LEG_K · MAGIC
+// 표 파일: int32 SPARSE · NA · planes · globs · 그다음 uint16 in[SPARSE] · act[NA] · int16 plane[SPARSE] · tile[SPARSE] · glob[SPARSE] · 수 칸마다 {줄, 종류, 선 칸, 도착 칸}[NA] · 끝 int32 W · H · MAX_ACTIVE · LEG_K · MAGIC
 static int write_tables(const char *path) {
 	const az::Mirror &m = az::mirror();
 	FILE *f = fopen(path, "wb");
@@ -99,6 +99,8 @@ static int write_tables(const char *path) {
 	fwrite(m.plane.data(), 2, m.plane.size(), f);
 	fwrite(m.tile.data(), 2, m.tile.size(), f);
 	fwrite(m.glob.data(), 2, m.glob.size(), f);
+	for (const az::ActRow &r : az::act_rows())   // 수 칸마다 점수 줄 · 종류 · 선 칸 · 도착 칸
+		fwrite(&r, 2, 4, f);
 	const int32_t wh[5] = { cf::W, cf::H, az::MAX_ACTIVE, az::LEG_K, az::MAGIC };   // 판 크기 · 기록 입력 칸 수 · 기록 합법 수 칸 수 · 망 형식 판 (train.py 가 기록 꼴·머리표를 이것으로 안다)
 	fwrite(wh, 4, 5, f);
 	fclose(f);

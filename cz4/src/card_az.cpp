@@ -121,6 +121,15 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		if (s.pass_from == q.uid)   // 공 임자가 되돌려 줄 수 없는 선수
 			addp(in, OFF_PBACK + rel * NF, q, team);
 		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득
+		const int cut = std::min(4, q.dmg - q.bonus[ST_DEF]);   // 기본 디펜스보다 낮아진 양
+		for (int t = 0; t < cut; t++)
+			addp(in, OFF_DCUT + (rel * 5 + t) * NF, q, team);
+		if (q.dmg > 0)
+			addp(in, OFF_DCUT + (rel * 5 + 4) * NF, q, team);
+		if (s.bonus1 == q.uid + 1 || s.bonus_next1[q.team] == q.uid + 1)
+			addp(in, OFF_STEAL + rel * NF, q, team);
+		if (stam(q) >= 3 && stam(q) < stam_max(q))
+			addp(in, OFF_STAM3 + rel * NF, q, team);
 		if (q.tai)   // 태세(존) 중
 			addp(in, OFF_TAI + rel * NF, q, team);
 		if (q.aut)
@@ -135,7 +144,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			const int rel = t == team ? 0 : 1;
 			for (const Player &q : s.players)
 				if (q.team == t && q.placed())
-					for (const int r : { r1[q.uid], r2[q.uid] })
+					for (const int r : { r1[q.uid], r2[q.uid] == r1[q.uid] ? 0 : r2[q.uid] })   // 둘째가 첫째와 같은 판이면 한 번
 						if (r > 0 && r <= ROLE_IN)
 							addp(in, OFF_ROLE + (rel * ROLE_IN + r - 1) * NF, q, team);
 		}
@@ -206,7 +215,78 @@ static const struct Rel {
 	int of(int x, int y) const { return std::abs(x) + std::abs(y) > RREL || (!x && !y) ? -1 : at[y + RREL][x + RREL]; }
 } g_rel;
 
+// 칸 → 공격 +x 칸 (골대 두 칸 = 대표 칸)
+static inline int canon(V2 v, int team) { return ftile(is_goal(v) ? goal_tile(v.x == 0 ? HOME : AWAY, 0) : v, team); }
+
 int action_index(const State &s, const Action &a) {
+	const int team = s.turn_team;
+	if (a.t == A_PLACE) {   // uid = 드래프트 슬롯
+		if (a.uid < 0 || a.uid > POOL_N || !in_bounds(a.dest))
+			return -1;
+		const int p = g_tiles.place[flip_tile(a.dest, team)];
+		return p < 0 ? -1 : OFF_PLACE + a.uid * NPL + p;
+	}
+	if (a.uid < PER_TEAM * team || a.uid >= PER_TEAM * (team + 1))
+		return -1;
+	const V2 at = s.players[a.uid].pos;
+	const int src = canon(at, team);
+	if (src < 0)
+		return -1;
+	if (a.t == A_SHOT)
+		return OFF_SHOT + (a.strong ? NT : 0) + src;
+	if (a.t == A_STANCE)   // 태세 = 제자리 (공 없는 팀만)
+		return a.dest == at ? OFF_STANCE_A + src : -1;
+	const int dst = canon(a.dest, team);
+	if (dst < 0 || (a.t != A_MOVE && a.t != A_DRIBBLE && a.t != A_PASS))
+		return -1;
+	const int i = OFF_TILE + (((a.t == A_MOVE ? 0 : a.t == A_DRIBBLE ? 1 : 2) + (a.strong ? 3 : 0)) * NT + src) * NT + dst;
+	return act_rows()[size_t(i)].row < 0 ? -1 : i;
+}
+
+const std::vector<ActRow> &act_rows() {
+	static const std::vector<ActRow> t = [] {
+		std::vector<ActRow> v(size_t(NA), ActRow{ -1, -1, 0, 0 });
+		const int his = canon(goal_tile(AWAY, 0), HOME);
+		for (int q = 0; q < 6; q++)
+			for (int a = 0; a < NT; a++)
+				for (int b = 0; b < NT; b++) {
+					const V2 f{ a % W, a / W }, d{ b % W, b / W };
+					if (a == b || canon(f, HOME) != a || canon(d, HOME) != b)
+						continue;
+					const int dy = is_goal(f) ? (d.y > GOAL_Y0 ? d.y - GOAL_Y0 : d.y - GOAL_Y0 - 1) : d.y - f.y;   // 골대 안 선수: 가운데 기준 (0 없음 · 거울에서 dy → −dy)
+					const int r = is_goal(d) ? NREL : g_rel.of(d.x - f.x, dy);
+					if (r >= 0)
+						v[size_t(OFF_TILE + (q * NT + a) * NT + b)] = { int16_t(q * (NREL + 1) + r), int16_t(q), int16_t(a), int16_t(b) };
+				}
+		for (int a = 0; a < NT; a++) {
+			for (int k = 0; k < 2; k++)
+				v[size_t(OFF_SHOT + k * NT + a)] = { int16_t(ROW_SHOT + k), int16_t(6 + k), int16_t(a), int16_t(his) };
+			v[size_t(OFF_STANCE_A + a)] = { int16_t(ROW_STANCE), 8, int16_t(a), int16_t(a) };
+		}
+		for (int p = OFF_PLACE; p < NA; p++)
+			v[size_t(p)] = { int16_t(ROW_PLACE + p - OFF_PLACE), -1, 0, 0 };
+		return v;
+	}();
+	return t;
+}
+
+// 옛 망(CFZB)의 수 번호 — 선수 번호 꼴 그대로 (고정 상대·사다리 단이 예전과 똑같이 두게)
+namespace old {
+constexpr int OFF_TILE = 0;
+constexpr int OFF_SHOT = OFF_TILE + 3 * PER_TEAM * NREL;
+constexpr int OFF_STANCE_A = OFF_SHOT + PER_TEAM;
+constexpr int OFF_PLACE = OFF_STANCE_A + PER_TEAM;
+constexpr int OFF_GKIN = OFF_PLACE + (POOL_N + 1) * NPL;
+constexpr int OFF_S_TILE = OFF_GKIN + PER_TEAM;
+constexpr int OFF_S_SHOT = OFF_S_TILE + 3 * PER_TEAM * NREL;
+constexpr int OFF_S_GKIN = OFF_S_SHOT + PER_TEAM;
+constexpr int NA = OFF_S_GKIN + PER_TEAM;   // 8561
+constexpr int MAGIC = 0x425A4643, SPARSE = 13874, ACT_PLANE = (OFF_STAM - OFF_MARKED + OFF_UNPLACED) / NF;   // 빈 판 6장이 체력 칸 앞에 끼어 있었다
+constexpr int ROLE_TO[21] = { 1, 2, 2, 2, 3, 3, 7, 7, 8, 8, 9, 10, 3, 11, 12, 13, 14, 12, 4, 5, 6 };
+constexpr float ROLE_USE[2][21] = { { 45.49f, 39.79f, 10.11f, 14.88f, 3.29f, 6.38f, 15.26f, 7.71f, 4.24f, 17.25f, 10.65f, 8.19f, 21.05f, 9.04f, 4.22f, 5.04f, 0.98f, 8.57f, 3.91f, 15.53f, 9.03f }, { 45.75f, 39.96f, 10.09f, 14.95f, 2.65f, 5.10f, 14.87f, 7.72f, 4.84f, 21.46f, 10.88f, 9.41f, 18.32f, 9.22f, 4.28f, 5.16f, 0.96f, 8.86f, 3.33f, 13.17f, 7.97f } };   // 바퀴 1414~1417 기보에서 켜진 횟수 (만)
+} // namespace old
+
+static int action_index_old(const State &s, const Action &a) {
 	const int team = s.turn_team;
 	const int me = a.uid - PER_TEAM * team;   // 두는 팀 안 번호 (배치는 uid = 드래프트 슬롯)
 	const bool mine = me >= 0 && me < PER_TEAM;
@@ -215,7 +295,7 @@ int action_index(const State &s, const Action &a) {
 		case A_DRIBBLE:
 		case A_PASS: {
 			if (a.t == A_MOVE && is_goal_of(team, a.dest))
-				return mine ? (a.strong ? OFF_S_GKIN : OFF_GKIN) + me : -1;   // 자기 골대로 들어감
+				return mine ? (a.strong ? old::OFF_S_GKIN : old::OFF_GKIN) + me : -1;   // 자기 골대로 들어감
 			if (!mine || !in_bounds(a.dest))
 				return -1;
 			const V2 ref = s.players[a.uid].pos;
@@ -229,17 +309,17 @@ int action_index(const State &s, const Action &a) {
 			if (r < 0)
 				return -1;
 			const int kind = a.t == A_MOVE ? 0 : a.t == A_DRIBBLE ? 1 : 2;
-			return (a.strong ? OFF_S_TILE : OFF_TILE) + (kind * PER_TEAM + me) * NREL + r;
+			return (a.strong ? old::OFF_S_TILE : old::OFF_TILE) + (kind * PER_TEAM + me) * NREL + r;
 		}
 		case A_SHOT:
-			return mine ? (a.strong ? OFF_S_SHOT : OFF_SHOT) + me : -1;
+			return mine ? (a.strong ? old::OFF_S_SHOT : old::OFF_SHOT) + me : -1;
 		case A_STANCE:   // 태세 = 제자리 (공 없는 팀만)
-			return mine && a.dest == s.players[a.uid].pos ? OFF_STANCE_A + me : -1;
+			return mine && a.dest == s.players[a.uid].pos ? old::OFF_STANCE_A + me : -1;
 		case A_PLACE: {
 			if (a.uid < 0 || a.uid > POOL_N || !in_bounds(a.dest))
 				return -1;
 			const int p = g_tiles.place[flip_tile(a.dest, team)];
-			return p < 0 ? -1 : OFF_PLACE + a.uid * NPL + p;
+			return p < 0 ? -1 : old::OFF_PLACE + a.uid * NPL + p;
 		}
 		default:
 			return -1;
@@ -263,7 +343,8 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_ACTED, PER_TEAM }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 }, { OFF_ROLE, 2 * ROLE_IN } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
+		{ OFF_ZONE, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 }, { OFF_ROLE, 2 * ROLE_IN },
+		{ OFF_DCUT, 10 }, { OFF_STEAL, 2 }, { OFF_STAM3, 2 } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -285,10 +366,18 @@ static const Mirror g_mirror = [] {
 		}
 	for (int a = 0; a < NA; a++)
 		m.act[a] = uint16_t(a);
-	for (const int off : { OFF_TILE, OFF_S_TILE })   // 보통 · 강하게 (같은 꼴)
-		for (int kk = 0; kk < 3 * PER_TEAM; kk++)
-			for (int r = 0; r < NREL; r++)
-				m.act[off + kk * NREL + r] = uint16_t(off + kk * NREL + g_rel.of(g_rel.dx[r], -g_rel.dy[r]));
+	auto mt = [&](int t) { return canon(V2{ t % W, H - 1 - t / W }, HOME); };   // 칸 거울 (골대 대표 칸은 그대로)
+	for (int q = 0; q < 6; q++)
+		for (int t = 0; t < NT; t++)
+			for (int d = 0; d < NT; d++) {
+				const int i = OFF_TILE + (q * NT + t) * NT + d;
+				if (act_rows()[size_t(i)].row >= 0)
+					m.act[size_t(i)] = uint16_t(OFF_TILE + (q * NT + mt(t)) * NT + mt(d));
+			}
+	for (int t = 0; t < NT; t++)
+		if (mt(mt(t)) == t)
+			for (const int off : { OFF_SHOT, OFF_SHOT + NT, OFF_STANCE_A })
+				m.act[size_t(off + t)] = uint16_t(off + mt(t));
 	int pm[NPL];
 	for (int t = 0; t < NT; t++)
 		if (g_tiles.place[t] >= 0)
@@ -347,37 +436,57 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	};
 	ok = false;
 	int head[10];
-	// 옛 형식 CFZ9 (임무 판 42장 없음 — 12-13 전 망 · 게임 assets/ai/card.bin)도 받는다: 빠진 판 무게 = 0 (train.py --grow 와 같은 망 수술 · 값·정책 그대로)
-	constexpr int MAGIC_CFZ9 = 0x395A4643, SPARSE_CFZ9 = SPARSE - 2 * ROLE_IN * NF;
+	// 옛 형식 CFZB (12-16 전 망 — 고정 상대·사다리 단·게임 card.bin)도 받는다: 빈 판 6장은 버리고 새 판 14장 무게 = 0 · 정책은 옛 수 번호 그대로 (legacy)
 	if (!take(head, sizeof(head)))
 		return false;
-	const bool old9 = CAGE_HINT && head[0] == MAGIC_CFZ9 && head[2] == SPARSE_CFZ9;
-	if ((!old9 && (head[0] != MAGIC || head[2] != SPARSE)) || head[1] != 1 || head[3] != DENSE || head[6] != NA ||
+	legacy = CAGE_HINT && head[0] == old::MAGIC;
+	const int na_f = legacy ? old::NA : ROWS;
+	if (head[0] != (legacy ? old::MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : NA) ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
 	h2 = head[5];
-	na = head[6];
+	na = na_f;
 	blocks = head[8];
 	ch = head[9];
 	const Mirror &m = mirror();
 	const size_t C = size_t(ch);
-	const size_t planes_in = size_t(m.planes - (old9 ? 2 * ROLE_IN : 0));
-	bool good = takev(ws, planes_in * 9 * C) && takev(wg, size_t(m.globs + DENSE) * C) && takev(bs, C);
-	ws.resize(size_t(m.planes) * 9 * C, 0.0f);   // 옛 형식이면 임무 판 줄기 0
+	bool good = takev(ws, size_t(legacy ? old::SPARSE - (OFF_MARKED - OFF_UNPLACED) : m.planes * NF) / NF * 9 * C) && takev(wg, size_t(m.globs + DENSE) * C) && takev(bs, C);
+	if (legacy && good) {
+		ws.erase(ws.begin() + size_t(old::ACT_PLANE) * 9 * C, ws.begin() + size_t(old::ACT_PLANE + PER_TEAM) * 9 * C);
+		// 임무 판 42 → 28장: 합쳐진 임무의 무게 = 쓰임 횟수로 무게 준 평균 (tools/az/train.py ROLE_USE 와 같은 표)
+		const size_t R0 = ws.size() - 42 * 9 * C, P = 9 * C;
+		std::vector<float> w(2 * ROLE_IN * P, 0.0f);
+		for (int rel = 0; rel < 2; rel++) {
+			float sum[ROLE_IN] = {};
+			for (int r = 0; r < 21; r++)
+				sum[old::ROLE_TO[r] - 1] += old::ROLE_USE[rel][r];
+			for (int r = 0; r < 21; r++) {
+				const int t = old::ROLE_TO[r] - 1;
+				for (size_t k = 0; k < P; k++)
+					w[size_t(rel * ROLE_IN + t) * P + k] += ws[R0 + size_t(rel * 21 + r) * P + k] * old::ROLE_USE[rel][r] / sum[t];
+			}
+		}
+		ws.resize(R0);
+		ws.insert(ws.end(), w.begin(), w.end());
+	}
+	ws.resize(size_t(m.planes) * 9 * C, 0.0f);
 	c1.resize(blocks), cb1.resize(blocks), q.resize(blocks), c2.resize(blocks), cb2.resize(blocks);
 	for (int k = 0; k < blocks && good; k++)
 		good = takev(c1[k], 9 * C * C) && takev(cb1[k], C) && takev(q[k], C * C) && takev(c2[k], 9 * C * C) && takev(cb2[k], C);
 	good = good && takev(wh, C * RES_HEAD) && takev(bh, RES_HEAD) && takev(wf, (2 * C + RES_HEAD * NT) * size_t(h2)) && takev(bf, h2);
 	good = good && takev(wv, h2) && take(&bv, 4) && at + 4 * (size_t(h2) + 1) <= n;
 	at += 4 * (size_t(h2) + 1);   // 보조 머리 (학습 목표용)
-	good = good && takev(wp, size_t(h2) * na) && takev(bp, na);
+	const int wn = legacy ? h2 : h2 + ch;   // 파일 = 줄마다 한 줄이 아니라 무게 종류마다 (옛·새 같음)
+	good = good && takev(wp, size_t(wn) * na) && takev(bp, na);
+	if (!legacy)
+		good = good && takev(wm, size_t(KIND_N) * C * C) && takev(wd, size_t(KIND_N) * C);
 	if (!good)
 		return false;
 	// 정책 머리를 **수마다 한 줄**(NA×h2)로 뒤집어 둔다 — 파일 그대로(h2×NA)면 수 하나를 셀 때 NA칸씩 건너뛰며 읽는다 (캐시 낭비)
 	std::vector<float> t(wp.size());
-	for (int k = 0; k < h2; k++)
+	for (int k = 0; k < wn; k++)
 		for (int a = 0; a < na; a++)
-			t[size_t(a) * h2 + k] = wp[size_t(k) * na + a];
+			t[size_t(a) * wn + k] = wp[size_t(k) * na + a];
 	wp.swap(t);
 	ok = true;
 	return true;
@@ -493,7 +602,7 @@ static float dot(const float *a, const float *b, int n) {
 	return r;
 }
 
-static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
+static void forward(const Net &net, const NetInput &in, std::vector<float> &b, std::vector<float> *tf = nullptr) {   // tf = 칸마다 끝 특징 [NT·ch] (정책 짝)
 	const Mirror &m = mirror();
 	const int C = net.ch;
 	static thread_local std::vector<float> x, u, t1, t2;
@@ -579,6 +688,14 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
 		for (int h = 0; h < RES_HEAD; h++)
 			f[2 * C + h * NT + t] = std::max(0.0f, o[h]);
 	}
+	if (tf) {
+		*tf = u;
+		for (const int x0 : { 0, W - 1 })   // 골대 두 칸 = 한 자리 (평균 — 위아래 거울 그대로)
+			for (int c = 0; c < C; c++) {
+				float &p = (*tf)[size_t(GOAL_Y0 * W + x0) * C + c], &q = (*tf)[size_t((GOAL_Y0 + 1) * W + x0) * C + c];
+				p = q = 0.5f * (p + q);
+			}
+	}
 	const int h2 = net.h2;
 	b.assign(net.bf.begin(), net.bf.end());
 	for (int j = 0; j < F; j++) {
@@ -593,19 +710,52 @@ static void forward(const Net &net, const NetInput &in, std::vector<float> &b) {
 		b[k] = std::min(std::max(b[k], 0.0f), 1.0f);
 }
 
-float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *logits) {
-	static thread_local std::vector<float> b;
-	forward(net, in, b);
+// 정책 점수 = 줄 무게 · (몸통 b, 선 칸 특징) + 선 칸 특징 × 도착 칸 특징 (종류마다) + 도착 칸 특징
+struct Scorer {
+	const Net &net;
+	const std::vector<float> &b, &tf;
+	std::vector<float> a;        // [(종류·NT + 선 칸)·ch] 도착 칸에 곱할 줄 (처음 쓸 때 셈)
+	std::vector<char> have;
+	Scorer(const Net &n, const std::vector<float> &b_, const std::vector<float> &tf_) : net(n), b(b_), tf(tf_), a(size_t(KIND_N * NT) * n.ch), have(size_t(KIND_N * NT), 0) {}
+	float of(int i) {
+		const ActRow &r = act_rows()[size_t(i)];
+		const int C = net.ch, H2 = net.h2;
+		if (r.row < 0)
+			return 0.0f;
+		const float *w = &net.wp[size_t(r.row) * (H2 + C)];
+		float v = net.bp[r.row] + dot(b.data(), w, H2);
+		if (r.kind < 0)
+			return v;
+		const float *us = &tf[size_t(r.src) * C];
+		const size_t k = size_t(r.kind) * NT + r.src;
+		float *q = &a[k * C];
+		if (!have[k]) {
+			have[k] = 1;
+			std::memcpy(q, &net.wd[size_t(r.kind) * C], sizeof(float) * C);
+			for (int c = 0; c < C; c++) {
+				const float *m = &net.wm[(size_t(r.kind) * C + c) * C];
+				for (int d = 0; d < C; d++)
+					q[d] += us[c] * m[d];
+			}
+		}
+		return v + dot(us, w + H2, C) + dot(q, &tf[size_t(r.dst) * C], C);
+	}
+};
+
+static float value_of(const Net &net, const std::vector<float> &b) {
 	float v = net.bv;
 	for (int k = 0; k < net.h2; k++)
 		v += b[k] * net.wv[k];
-	for (int i = 0; i < n; i++) {
-		logits[i] = 0.0f;
-		if (ai[i] < 0 || ai[i] >= net.na)
-			continue;
-		logits[i] = net.bp[ai[i]] + dot(b.data(), &net.wp[size_t(ai[i]) * net.h2], net.h2);
-	}
 	return std::tanh(v);
+}
+
+float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *logits) {
+	static thread_local std::vector<float> b, tf;
+	forward(net, in, b, &tf);
+	Scorer sc(net, b, tf);
+	for (int i = 0; i < n; i++)
+		logits[i] = net.legacy || ai[i] < 0 || ai[i] >= NA ? 0.0f : sc.of(ai[i]);
+	return value_of(net, b);
 }
 
 static void evaluate(const Net &net, const State &s, const std::vector<Action> &acts, Eval &out) {
@@ -616,18 +766,22 @@ static void evaluate(const Net &net, const State &s, const std::vector<Action> &
 	}
 	NetInput in;
 	net_input(s, s.turn_team, in, &acts);
-	static thread_local std::vector<float> b;
-	forward(net, in, b);
-	const int h2 = net.h2;
-	float v = net.bv;
-	for (int k = 0; k < h2; k++)
-		v += b[k] * net.wv[k];
-	out.v = std::tanh(v);
+	static thread_local std::vector<float> b, tf;
+	forward(net, in, b, &tf);
+	out.v = value_of(net, b);
+	if (net.legacy) {
+		for (size_t i = 0; i < acts.size(); i++) {
+			const int ai = action_index_old(s, acts[i]);
+			if (ai >= 0)
+				out.logits[i] = net.bp[ai] + dot(b.data(), &net.wp[size_t(ai) * net.h2], net.h2);
+		}
+		return;
+	}
+	Scorer sc(net, b, tf);
 	for (size_t i = 0; i < acts.size(); i++) {
 		const int ai = action_index(s, acts[i]);
-		if (ai < 0 || ai >= net.na)
-			continue;
-		out.logits[i] = net.bp[ai] + dot(b.data(), &net.wp[size_t(ai) * h2], h2);
+		if (ai >= 0)
+			out.logits[i] = sc.of(ai);
 	}
 }
 

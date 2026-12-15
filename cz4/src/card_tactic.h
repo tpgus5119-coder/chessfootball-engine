@@ -13,13 +13,10 @@ namespace az {
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
 constexpr int SL_N = 11;    // 막대 수 (번호 1~11 = 칸 0~10 · 11 = 키퍼 나가 뺏기)
 // 임무(역할) 번호 — 이름·설명 = role_name·role_desc (이 표 한 곳 · 화면은 CardNative.role_info) · 대본 점수가 임무 맞춤(role_act_ok)을 더한다 (12-12)
-// 14~ = 12-12 「감독이 모든 선수에게 임무 · 내 선수 포함 · 한 상황에 둘까지」: 공 임자 5 (슛·전진·짧은 연결·롱볼·버티기) · 빈칸 채움 3 (좁히기·패스길 막기·대인 마크)
-enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_LIBERO, RL_BLOCK, RL_PRESS1, RL_CAGE, RL_FRONT, RL_COUNTER, RL_PIVOT, RL_LINK, RL_RUN, RL_WIDE, RL_PRESS,
-	RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_LONG, RL_HOLD, RL_SHIFT, RL_LANE, RL_MARK, RL_N,
-	RL_SWEEPER = RL_N, RL_ALL };   // 키퍼 자리 이름 하나 더 (스위퍼 키퍼 — 전술 막대 11 이 켜진 팀): 판정·묶음은 키퍼와 같은 함수 · 망 입력은 키퍼 칸 그대로(net_role — 망 형식 안 바뀜)
-inline bool keeper_role(int r) { return r == RL_KEEPER || r == RL_SWEEPER; }
-inline int net_role(int r) { return keeper_role(r) ? int(RL_KEEPER) : r; }
-static_assert(RL_N - 1 == ROLE_IN, "망 입력 임무 판 수 (card_az.h ROLE_IN) = 임무 수 − 없음 — 임무를 늘리면 망 형식(MAGIC)도 올린다");
+// 14개 (12-15 대표님 확정 「임무 14개로 합쳐」 — 22개에서 판정이 거의 같던 것을 합침): 공 없는 임무 10 · 공 임자 임무 4 (11~14)
+enum Role { RL_NONE, RL_KEEPER, RL_LAST, RL_PRESS, RL_SHIFT, RL_LANE, RL_MARK, RL_COUNTER, RL_LINK, RL_RUN, RL_WIDE,
+	RL_SHOOT, RL_ADVANCE, RL_SHORT, RL_LONG, RL_N };
+static_assert(RL_N - 1 == ROLE_IN, "망 입력 임무 판 수 (card_az.h ROLE_IN) = 임무 수 — 임무 번호 그대로 들어간다 · 바꾸면 망 형식(MAGIC)도 올린다");
 const char *role_name(int role);   // 짧은 이름 (RL_NONE = "")
 // 임무 묶음 (선호 포지션 — 12-12 사용자 「선호 포지션 그대로 넣어」): 0 공격 · 1 미드 · 2 수비 · −1 = 묶음 없음(없음·키퍼) — 표·이유 = card_tactic.cpp role_group
 enum RoleGroup { RG_NONE = -1, RG_ATK = 0, RG_MID = 1, RG_DEF = 2 };
@@ -67,18 +64,18 @@ enum Phase { PH_ATK, PH_DEF, PH_ATK_TR, PH_DEF_TR };
 // 공 임자 포함 모든 선수(선수 모드 내 선수도 — 같은 계산에서 몫을 나눔)에 첫째 임무가 늘 있다 (경기 중 · 공 임자 있을 때)
 void roles_of(const State &s, int team, int tac, int phase, int out[PLAYERS], int out2[PLAYERS] = nullptr);
 // 능력상 해낼 수 있는 임무만 (12-12 사용자 「감독은 그 선수가 능력상 해낼 수 없는 임무를 주지 않는다」) — roles_of 가 끝에 거른다 (게임·gen3 공통)
-//   판정 = 능력값만 (직업·단계·성장 · 마커·체력 같은 판 상황 안 봄 = 결정론) · 못 하면 그 전술의 다음 공 임자 임무 (카테 롱볼 → 전진 · 키퍼 롱볼 → 짧은 연결)
+//   판정 = 능력값만 (직업·단계·성장 · 마커·체력 같은 판 상황 안 봄 = 결정론) · 못 하면 그 전술의 다음 공 임자 임무 (카테 롱볼 → 전진 · 골대 칸 선수 롱볼 → 짧은 연결)
 int kick_reach(const Player &p);   // 능력 최대 킥 범위 (멀티 체력 가득 포함 · 마커 없음)
 int move_reach(const Player &p);   // 능력 최대 무브 범위
 bool role_able(int role, const Player &p);
 int able_role(int tac, int role, int other, const Player &p, bool keeper);
 // 그 팀 지금 국면 (State.poss_team · poss_tc — 화면 player_mode.phase_of 와 같은 셈 · 대본 role_term 이 씀)
 int phase_of(const State &s, int team);
-// uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 키퍼 = 우리 골대 칸 · 압박 = 공 임자 곁 1칸 안 (12-12 도착만) · 뒤에 남음 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
-// · 앞에 남음 = 우리 진영 맨 앞 줄 이상 · 폭 = 바깥 두 줄 · 침투 = 상대 마지막 필드 수비보다 한 줄 더 깊이 (상대 키퍼 늘 뺌 · 12-12) · 축·연결 = 공 임자에서 1~2칸 (tac = 그 팀 전술 · −1 = 없음)
+// uid 선수(지금 칸 = s)가 dest 에 서면 임무 role 에 맞나 — 키퍼 = 우리 골대 칸 · 압박 = 공 임자 곁 1칸 안 (12-12 도착만) · 최후방 = 수비 땐 공과 우리 골대 사이 줄 · 공격 땐 라인(막대 8) 아래
+// · 역습수 = 상대 진영 · 폭 = 바깥 두 줄 · 침투 = 상대 마지막 필드 수비보다 한 줄 더 깊이 (상대 키퍼 늘 뺌 · 12-12) · 연결 = 공 임자에서 1~2칸 · 패스가 닿음 (tac = 그 팀 전술 · −1 = 없음)
 bool role_ok(const State &s, int tac, int role, int uid, V2 dest);
-// 수 a 가 임무 role 에 맞나 — 공 임자 임무(슛·전진·짧은 연결·롱볼·버티기)는 수 종류로 · 자리 임무는 도착 칸(이동) · 제자리(태세 — 압박 임무는 곁 태세 = 태클)
-bool role_act_ok(const State &s, int tac, int role, const Action &a, const std::vector<V2> *path = nullptr);   // path = 실제로 둘 길 (버티기 판정 — nullptr = 엔진 기본 길)
+// 수 a 가 임무 role 에 맞나 — 공 임자 임무(슛·전진·짧은 연결·롱볼)는 수 종류로 · 자리 임무는 도착 칸(이동) · 제자리(태세 — 압박 임무는 곁 태세 = 태클)
+bool role_act_ok(const State &s, int tac, int role, const Action &a);
 // 자리 임무를 지금 칸에서 해내고 있나 (12-12 — 퀘스트는 우리 차례가 끝날 때 이것으로 셈 · 가만히 지킨 것도 1) · 공 임자 임무 = false
 bool role_hold_ok(const State &s, int tac, int role, int uid);
 // 실점 위기 막기 (12-12 「실제 축구처럼」): team 이 수비일 때 위기를 막을 선수 0~2명 (uid · 위기 칸) — 대본은 그 선수만 임무 대신 막기 · 퀘스트는 그 차례 임무 셈에서 뺌
@@ -94,7 +91,7 @@ bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask =
 //   keeper_pick = 고른 수가 0 이면 키퍼 수 아닌 것·의미 있는 키퍼 수 가운데 1수 값(망) 최선으로 바꿈 · 게임 ai_pick · gen3 · 측정 모두 crisis_pick 다음
 int keeper_of(const State &s, int team);   // 그 팀 키퍼 자리 선수 uid (자리 없음 = −1)
 // 키퍼 전진 = 나가 뺏기 (12-15 대표님 · 전술 막대 11 = 공 깊이 한도 · 0 = 안 나감): 키퍼 자리 선수 uid 가 칸 d 로 나가는 것이 뜻 있는 자리인가 — 조건·근거 = card_tactic.cpp
-//   keeper_meaning 5 · role_ok(키퍼 임무) 도 이 함수 · 게임 AI·자가학습·측정 같음
+//   keeper_meaning 5 · 대본 임무 덤(role_term 키퍼) 도 이 함수 · 게임 AI·자가학습·측정 같음
 bool keeper_out(const State &s, int uid, V2 d, bool strong = false);
 void set_keeper_out(bool on);   // 측정 도구만 (기본 켬)
 int keeper_meaning(const State &s, const Action &a);
