@@ -9,7 +9,6 @@ namespace cf {
 constexpr int W = 12, H = 8, NT = W * H;          // 판 12×8 (12-11) — 진영 x 0~5 / 6~11
 constexpr int PER_TEAM = 6, PLAYERS = 2 * PER_TEAM;   // 6대6 (12-15 대표님 ④안) · 키퍼 지정 없음 — uid 홈 0~5 · 원정 6~11 · game_state.gd PLAYERS_PER_TEAM
 constexpr int POINTS_PER_TURN = 3;   // 차례마다 포인트
-constexpr int SECOND_COST = 2;       // 같은 선수의 그 차례 두 번째(이후) 행동 포인트 (첫 행동 1 · 엔진 공짜 행동 0)
 constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
 constexpr int POOL_N = 12;                  // 드래프트 풀 직업 수 = 직업 12 (신입생 빼고 · card_az.h 슬롯)
 constexpr int LONG_PASS_MIN = 6;                   // 이 거리부터 공중볼 (12-12 사용자 「롱킥은 6칸부터」 — 킥 6 이상만) — 패스·슛 모두 (ball_actions.gd)
@@ -31,8 +30,7 @@ enum Phase { PLACEMENT = 0, PLAY = 1, GAME_OVER = 2 };
 // 직업 번호는 player_state.gd Pos 와 같다 — 빈 번호 11·12·13 (번호를 당기지 않는다). 이름: CANNON = 스나이퍼(킥 범위) · STRIKER = 캐논(킥 힘)
 enum Pos { PROSPECT = 0, CANNON = 1, TOWER = 2, TRICKSTER = 3, TITAN = 4, MARKER = 5,
 	HUNTER = 6, MULTI = 7, WALL = 8, STRIKER = 9, SPRINTER = 10, BOOSTER = 14, ENGINE = 15 };
-constexpr int ENGINE_COST = 2;   // 엔진 공짜 행동 하나 = 체력 2 · 포인트 0 (체력 2 이상이면 — 아니면 보통 행동 · card.cpp engine_free)
-constexpr int ENGINE_FREE_N = 2;   // 엔진 공짜 행동 = 한 차례 2번까지 (1·2단계 같음 · 2단계 = 체력 최대 +1 — 12-15 ④안)
+constexpr int ENGINE_COST = 2;   // 2단계 엔진 공짜 행동 하나 = 체력 2 · 포인트 0 (체력 2 이상이면 늘 · 횟수 제한 없음 — card.cpp engine_free · 12-15)
 
 inline bool in_bounds(V2 t) { return t.x >= 0 && t.x < W && t.y >= 0 && t.y < H; }
 inline int idx(V2 t) { return t.y * W + t.x; } // in_bounds 전제

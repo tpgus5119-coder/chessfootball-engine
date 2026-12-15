@@ -139,10 +139,6 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 						if (r > 0 && r <= ROLE_IN)
 							addp(in, OFF_ROLE + (rel * ROLE_IN + r - 1) * NF, q, team);
 		}
-	if (s.phase == PLAY && s.turn_team >= 0)   // 두는 팀: 이번 차례에 행동한 선수 칸
-		for (const Player &q : s.players)
-			if (q.placed() && q.team == s.turn_team && q.acted)
-				addp(in, OFF_ACTED + (q.uid - s.turn_team * PER_TEAM) * NF, q, team);
 	for (int r = 0; r < 2; r++) {   // 태세 존 칸 — 팀마다 겹친 칸은 한 번
 		bool on[NT] = {};
 		for (const Player &q : s.players) {

@@ -128,9 +128,9 @@ int waiter(const State &s, const Sit &x, const float *S) {
 int rest_n(const Sit &x, const float *S) {
 	return std::max(0, int(S[REST]) - (S[OUT] >= 1 && !x.counter ? 1 : 0));
 }
-// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 엔진은 공짜 두 번(체력 4 이상)이면 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-15 ④안)
+// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 2단계 엔진은 공짜로 옮기고도 체력이 남으면(3 이상) 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-15)
 int deliver_range(const State &s, const Player &hp) {
-	return act_range(s, hp, C_KICK) + (hp.position == ENGINE && stam(hp) >= ENGINE_FREE_N * ENGINE_COST ? move_stat(hp) : 0);
+	return act_range(s, hp, C_KICK) + (engine_free(hp) && stam(hp) > ENGINE_COST ? move_stat(hp) : 0);
 }
 
 // 공 가진 선수 (막대 1~3 · 10 이면 앞 선수에게 곧장)
@@ -239,9 +239,6 @@ static bool shot_scores(const State &s, int team) {
 	const int opp = 1 - team, bo = s.ball_owner;
 	State t = s;
 	t.turn_team = opp, t.pts = POINTS_PER_TURN, t.bonus1 = 0, t.keeper = -1;
-	for (Player &q : t.players)
-		if (q.team == opp)
-			q.acted = 0;
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
 	g_events = nullptr, g_path = nullptr;

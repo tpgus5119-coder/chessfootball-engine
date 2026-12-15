@@ -35,7 +35,7 @@ constexpr int OFF_PLV = OFF_PSTAT + 2 * GROW_K * PST_N * NF;   // 직업 능력 
 constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌려 줄 수 없는 선수 (바로 주고받기 금지 — State.pass_from): rel·NF + 칸
 constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 태세(존) 중인 선수: rel·NF + 칸
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
-constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 이번 차례에 행동한 두는 팀 선수: me·NF + 칸
+constexpr int OFF_ACTED = OFF_ZONE + 2 * NF;           // 빈 판 (늘 0) — 옛 「이번 차례에 행동한 선수」: 12-15 부터 몇 번째 행동이든 포인트 1 이라 쓸모없음 · 망 형식 그대로 두려고 자리만
 constexpr int OFF_STAM = OFF_ACTED + PER_TEAM * NF;             // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
 constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존): rel·NF + 칸
 // 힌트 (자가학습 쉽게): 엔진이 열거로 이미 아는 「이기는 길로 닿는 칸」 — 팀마다 (두는 팀 = 지금 수 · 다른 팀 = 그 팀 차례였다면)

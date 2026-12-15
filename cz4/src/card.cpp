@@ -34,7 +34,7 @@ static void emit(const Event &e) {
 // 헌터 디펜스 +1/+2 · 타워 = 공을 쥐면 버팀 +1/+2 · 마커 = 곁 적 범위 −1/−2 (겨루기 없이)
 // 월 = 1단계 켠 태세 중에도 차례 시작 회복 · 2단계 = 그대로 + 상시 존 (12-12 사용자 확정 — 옛 2단계 디펜스 +1 없앰) · 타이탄 = 도착 때 곁 적 1칸 밀기 (2단계 = 그대로 + 무브 +1)
 // 멀티 = 체력 가득일 때 행동 힘·범위 +1/+2 (태세는 힘만) · 부스터 = 곁 아군 행동 체력 −1 (2단계 = 그대로 + 곁 아군 차례 회복 +1)
-// 엔진 = 공짜 행동(포인트 0 · 체력 ENGINE_COST): 체력 ENGINE_COST 이상이면 · 한 차례 2번 — 아니면 보통 선수 (engine_free) · 2단계 = 그대로 + 체력 최대 +1
+// 엔진 = 체력 최대 +1 (stam_max) · 2단계 = 그대로 + 공짜 행동(포인트 0 · 체력 ENGINE_COST) — 체력 ENGINE_COST 이상이면 늘 · 횟수 제한 없음 · 아니면 보통 (engine_free)
 // 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
 	switch (pos) {
@@ -211,7 +211,7 @@ static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] +
 int move_stat(const Player &p) { return std::max(1, move_base(p)); }
 
 // ---------- 체력 ----------
-int stam_max(const Player &p) { return BASE_STAM + p.bonus[ST_STAM] + (p.position == ENGINE && spec_lv(p) >= 2 ? 1 : 0); }   // 엔진 2단계 = +1 (12-15 ④안)
+int stam_max(const Player &p) { return BASE_STAM + p.bonus[ST_STAM] + (p.position == ENGINE ? 1 : 0); }   // 엔진 = +1 (1단계부터 · 12-15)
 int stam(const Player &p) { return std::max(0, stam_max(p) - p.fat); }
 int rest_gain(int position) { (void)position; return 1; }
 
@@ -227,10 +227,10 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 static bool spent_out(const Player &p) { return stam(p) < 1; }
 // 체력 0 = 행동 불가 (엔진도 같음 — 엔진 공짜 행동이 안 되면 보통 선수처럼 둔다)
 static bool cant_act(const Player &p) { return stam(p) < 1; }
-// 엔진 공짜 행동 (대표님 확정 12-15 ④안): 포인트 0 · 체력 ENGINE_COST(부스터 곁 −1) — 체력 ENGINE_COST 이상이면 (1·2단계 같음)
-// 공짜 행동은 한 차례 2번 (acted — 켠 태세 끄기는 안 셈). 아니면 보통 선수와 같다 (포인트 1·두 번째 SECOND_COST · 체력 1). 2단계 = 그대로 + 체력 최대 +1 (stam_max)
+// 엔진 공짜 행동 (대표님 확정 12-15 「1차 = 체력 +1 · 2차 = 0액포 소모 + 2체력 소모 · 횟수제한 없음」): 2단계 · 체력 ENGINE_COST 이상이면 포인트 0 · 체력 ENGINE_COST(부스터 곁 −1)
+// 체력 1 = 보통 선수와 같다 (포인트 1 · 체력 1) · 유저가 고르지 않는다 — 공짜가 되면 늘 공짜로
 bool engine_free(const Player &p) {
-	return p.position == ENGINE && p.acted < ENGINE_FREE_N && stam(p) >= ENGINE_COST;
+	return p.position == ENGINE && spec_lv(p) >= 2 && stam(p) >= ENGINE_COST;
 }
 
 // 부스터: 행동을 시작할 때 곁(4방향)에 우리 부스터가 있으면 그 행동 체력 −1 — 공·태세와 상관없이 늘 켜짐
@@ -517,7 +517,6 @@ static void settle_bonus(State &s) {
 
 static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 3 · 체력 +1(켠 태세는 부스터 곁·월일 때만) · 태세는 안 풀린다 · 월 상시 존 다시 섬
 	for (Player &p : s.players) {
-		p.acted = 0;   // 행동 표시는 그 차례 안에서만
 		if (p.team == team && p.position >= 0 && s.tturn[team] > 0   // 경기 첫 차례는 회복 없음 — 홈에서 보던 체력 그대로 시작
 				&& (!(p.tai && !p.aut) || boosted(s, p) || p.position == WALL))   // 켠 태세는 회복 없음 — 부스터 곁 · 월(1단계부터 · 12-12)이면 회복 · 상시 존(aut)은 켠 태세가 아니라 회복
 			p.fat = std::max(0, p.fat - REST_TURN - (boost_lv(s, p) >= 2 ? 1 : 0));   // 2단계 부스터 곁 = 회복 +1 더
@@ -575,7 +574,7 @@ static void restart_half(State &s, int scorer) {
 	for (Player &p : s.players) {
 		p.pos = s.half_pos[p.uid];
 		p.placed_order = s.half_order[p.uid];
-		p.stance = p.tai = p.aut = p.acted = 0;
+		p.stance = p.tai = p.aut = 0;
 		if (p.team != scorer)
 			p.dmg = 0;   // 골을 먹힌 팀만 깎인 디펜스가 돌아온다 (넣은 팀은 그대로)
 	}
@@ -723,8 +722,8 @@ static bool has_bonus(const State &s, const Player &p) { return s.bonus1 == p.ui
 static bool bonus_live(const State &s) {
 	return s.bonus1 > 0 && s.players[s.bonus1 - 1].team == s.turn_team;
 }
-// 행동 포인트 = 그 차례 그 선수의 첫 행동 1 · 두 번째(이후) SECOND_COST (엔진 공짜 행동 0 · 셈은 차례마다 새로 — turn_start 가 acted 를 지움)
-static int act_cost(const Player &p) { return engine_free(p) ? 0 : p.acted ? SECOND_COST : 1; }
+// 행동 포인트 = 몇 번째든 1 (대표님 확정 12-15 「두번째 행동 1포인트」 · 엔진 공짜 행동 0)
+static int act_cost(const Player &p) { return engine_free(p) ? 0 : 1; }
 
 // 둘 수가 하나라도 있나 — 거의 늘 있다(빈 곁 칸으로 한 걸음). 빠른 길 먼저 보고, 애매하면 수 목록을 다 만든다
 static bool any_action(const State &s) {
@@ -1756,10 +1755,9 @@ static bool apply_plain(State &s, const Action &a) {
 
 static bool apply_core(State &s, const Action &a) {
 	const bool u = a.uid >= 0 && a.uid < PLAYERS;
-	const int team = s.turn_team;
 	g_met = 0;
 	g_multi = -1;
-	const bool off = u && a.t == A_STANCE && a.dest == s.players[a.uid].pos && can_unstance(s, s.players[a.uid]);   // 태세 끄기 = 무료 · 행동으로 안 셈 (두 번째 행동 값)
+	const bool off = u && a.t == A_STANCE && a.dest == s.players[a.uid].pos && can_unstance(s, s.players[a.uid]);   // 태세 끄기 = 무료
 	const int pf = s.pass_from, ow = s.ball_owner;   // 주고받기 셈: 준 선수·받은 선수가 이 수에서 칸을 옮기면 끝 (이동·드리블·밀림 모두)
 	const V2 pa = pf >= 0 ? s.players[pf].pos : V2{}, pb = ow >= 0 ? s.players[ow].pos : V2{};
 	const unsigned char bonus0 = s.bonus1;
@@ -1767,7 +1765,7 @@ static bool apply_core(State &s, const Action &a) {
 		g_free = u && s.bonus1 == a.uid + 1 ? a.uid : -1;
 		s.bonus1 = 0;
 	}
-	const bool ok = apply_one(s, a), was_free = g_free >= 0;
+	const bool ok = apply_one(s, a);
 	g_free = -1;
 	if (!ok && s.bonus1 == 0)
 		s.bonus1 = bonus0;   // 못 둔 수 = 판 그대로
@@ -1776,8 +1774,6 @@ static bool apply_core(State &s, const Action &a) {
 		return false;
 	if (pf >= 0 && s.pass_from == pf && (s.players[pf].pos != pa || s.players[ow].pos != pb))
 		s.pass_from = -1;
-	if (u && !off && !was_free && a.t != A_PLACE && s.players[a.uid].team == team && s.turn_team == team)   // 뺏기 덤 = 행동으로 안 셈 (두 번째 행동 값 · 엔진 공짜 횟수)
-		s.players[a.uid].acted = std::min(2, s.players[a.uid].acted + 1);
 	return true;
 }
 

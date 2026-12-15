@@ -41,7 +41,6 @@ struct Player {
 	int team = HOME;
 	int stance = 0;        // 태세 힘 = 선 순간의 디펜스 (존·태클 · 닳지 않음 — 지면 태세가 풀림) — 공 임자의 힘은 State.hold 하나
 	int aut = 0;           // 1 = 상시 태세 (월 존 — 공짜로 저절로 선 것 · 직접 누르면 0)
-	int acted = 0;         // 이번 차례 행동 수 0·1·2 (망 입력 · 포인트 = 0 이면 1 · 아니면 SECOND_COST) — 켠 태세 끄기는 안 셈
 	int tai = 0;           // 1 = 태세 중 (힘이 아니라 이 칸으로 봄) · 0 = 없음
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 상시 존 먼저 → 먼저 건 선수 → 센 존)
 	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind)
@@ -119,11 +118,11 @@ int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (caged 
 int multi_bonus(const Player &p);   // 멀티(7) 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 + 직업 단계 (1·2)
 int def_now(const State &s, const Player &p);   // 지금 디펜스 (화면 D · 존·몸 통과가 겨루는 값) — 태세 중 = 태세 힘(선 순간의 디펜스) · 아니면 디펜스
 int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수의 지금 디펜스(헌터·멀티 포함 · 깎인 양 Player.dmg 뺌) · 비면 0
-int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 2단계 +1)
+int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 +1)
 int spec_lv(const Player &p);    // 직업 능력 단계: 0 신입생 · 1 전직 · 2 2단계 (Player.lv == 2)
 int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −1 = 신입생) — 킥 = 스나이퍼·캐논·타워 · 무브 = 스프린터·트릭스터·타이탄 · 디펜스 = 헌터·월·마커 · 체력 = 멀티·부스터·엔진
 int stam(const Player &p);       // 남은 체력
-bool engine_free(const Player &p);   // 엔진이 지금 공짜 행동(포인트 0 · 체력 ENGINE_COST)으로 두나 — 체력 2 이상 · 한 차례 2번
+bool engine_free(const Player &p);   // 2단계 엔진이 지금 공짜 행동(포인트 0 · 체력 ENGINE_COST)으로 두나 — 체력 2 이상이면 늘
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
 // 멀티 = 체력 가득일 때 행동 힘·범위 +단계 · 부스터 = 곁(맨해튼 BOOSTER_RANGE) 아군 행동 체력 −1 (2단계 = 곁 아군 차례 회복 +1 더)
 constexpr int BOOSTER_RANGE = 1;
