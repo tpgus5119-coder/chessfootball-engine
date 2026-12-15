@@ -156,10 +156,21 @@ struct Params {
 	bool gumbel = true;
 	double c_visit = 50.0, c_scale = 1.0;
 	bool root_all = false;   // 뿌리 합법 수를 모두 한 번씩 평가하고(탐색 횟수에 안 셈) 그 값까지 넣은 개선 점수로 후보 top_m 을 고른다 — 합법 수 평균 316개라 망 확률만으로 고른 16개는 좋은 수를 놓쳤다 (12-15)
-	double max_ms = 0.0;     // 시간 한도 (0 = 없음 · 게임만) — 넘으면 거기까지 본 것으로 고른다. 느린 기기에서 한 수가 1초를 넘지 않게
+	double max_ms = 0.0;     // 이 탐색의 시간 한도 (0 = 없음 · 게임만) — 넘으면 거기까지 본 것으로 고른다
 	unsigned long long seed = 1;
 	double dirichlet_eps = 0.0, dirichlet_alpha = 0.3;
 };
+
+// 한 수 전체의 시간 한도 (게임 ai_pick 만 켠다 · 자가학습·측정은 끔 = 탐색 횟수 그대로): 탐색 · 키퍼 빼고 다시 찾기 · 의미 있는 수 고르기가 모두 이 안에서 끝난다
+struct MoveClock {
+	explicit MoveClock(double ms);
+	~MoveClock();
+	static bool on();
+	static bool late(double keep_ms = 0.0);   // 끝까지 keep_ms 도 안 남았는가 (안 켜져 있으면 늘 거짓)
+};
+constexpr double MOVE_MS = 750.0;        // 대표님 「1초까지」 — 실제 최대 900 ms 아래로 여유
+constexpr double SEARCH_MS = 400.0;      // 첫 탐색
+constexpr double AFTER_MS = 150.0;       // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
 
 struct Result {
 	bool found = false;

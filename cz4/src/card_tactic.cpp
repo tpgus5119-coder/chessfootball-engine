@@ -450,6 +450,8 @@ int keeper_meaning(const State &s, const Action &a) {
 		return 2;
 	return 0;
 }
+// 시간 한도가 있으면 수 목록을 띄엄띄엄 돈다 — 도중에 끊겨도 앞 번호 선수 수만 보지 않게 (없으면 1 = 목록 순서 그대로)
+static size_t clock_step(size_t n) { return MoveClock::on() && n % 97 ? 97 : 1; }
 bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask) {
 	if (!g_keeper_rule || s.phase != PLAY || keeper_meaning(s, a) != 0)
 		return false;   // 키퍼 수가 아니거나 의미 있는 수 = 그대로
@@ -461,9 +463,13 @@ bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask) 
 	g_events = nullptr, g_path = nullptr;
 	int best = -1;
 	float bv = -1e9f;
-	for (size_t i = 0; i < v.size(); i++) {
+	const size_t step = clock_step(v.size());
+	for (size_t j = 0; j < v.size(); j++) {
+		const size_t i = j * step % v.size();
 		if ((uid_mask && !(uid_mask >> v[i].uid & 1u)) || keeper_meaning(s, v[i]) == 0)
 			continue;
+		if (best >= 0 && MoveClock::late())
+			break;
 		State u = s;
 		if (!apply_action(u, v[i]))
 			continue;
@@ -688,7 +694,9 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 	struct C { size_t i; float val; };
 	std::vector<C> cand;
 	std::vector<State> after(v.size());
-	for (size_t i = 0; i < v.size(); i++) {
+	const size_t step = clock_step(v.size());
+	for (size_t j = 0; j < v.size() && !MoveClock::late(AFTER_MS * 0.5); j++) {
+		const size_t i = j * step % v.size();
 		if (uid_mask && !(uid_mask >> v[i].uid & 1u))
 			continue;
 		if (v[i].t == a.t && v[i].uid == a.uid && v[i].dest == a.dest && v[i].strong == a.strong)
@@ -702,11 +710,12 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 	}
 	std::stable_sort(cand.begin(), cand.end(), [](const C &x, const C &y) { return x.val > y.val; });
 	int pick = -1;
+	// 값 매기기는 고르기 몫의 절반까지 · 나머지 절반에 뜻을 가린다 — 시계가 다 되면 거기까지 본 것으로 (못 찾았으면 고른 수 그대로)
 	// A: 실질 이득 수 (값 ≥ 고른 수 − TAC_EPS · 차례 끝 키퍼만 남지 않음) — B 로 바꿀 때는 고른 수가 의미 있으면 의미 있는 수 먼저
 	if (want_a || (want_b && ja.cls != MN_NULL)) {
 		const float floor = va - (want_a ? TAC_EPS : GUARD_EPS);
 		for (const C &c : cand) {
-			if (c.val < floor)
+			if (c.val < floor || MoveClock::late())
 				break;
 			const Meaning j = judge_meaning(s, after[c.i], v[c.i], T, f0);
 			if ((want_a ? m_real(j.cls) : j.cls != MN_NULL) && !(j.wor & 7) && !keeper_dead_end(after[c.i], T)) {
@@ -718,7 +727,7 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 	// B · C: 해롭지 않고 차례 끝에 키퍼만 남지 않는 수 (값 ≥ 고른 수 − GUARD_EPS)
 	if (pick < 0 && (want_b || want_c)) {
 		for (const C &c : cand) {
-			if (c.val < va - GUARD_EPS)
+			if (c.val < va - GUARD_EPS || MoveClock::late())
 				break;
 			if (keeper_dead_end(after[c.i], T))
 				continue;
@@ -740,7 +749,7 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 		int best = bad(a, ja.wor);
 		float bv = va;
 		for (const C &c : cand) {
-			if (c.val < va - GUARD_EPS)
+			if (c.val < va - GUARD_EPS || MoveClock::late())
 				break;
 			if (keeper_dead_end(after[c.i], T))
 				continue;
@@ -865,7 +874,7 @@ float form_score(const State &, int, const V2 tiles[PER_TEAM], const Style &st) 
 
 // 팀 모양 점수 (12-13 대표님 「팀 모양 목표」 — 수 하나 점수가 아니라 차례 끝 팀 배치가 목표 모양에 가까운 정도) — 탐색이 마디 값에 더한다 (card_az g_tac_shape)
 //   필드 선수 = 골대 칸·키퍼 자리 빼고 · 깊이 = 우리 골 0 → 상대 골 W−1 · 띠에서 벗어난 칸 수(zone_gap) 평균의 음수 = 0 이 목표
-//   게겐 (무게 0.1): 상대 공 = 전원 상대 진영(W/2~) + 가장 가까운 선수가 공 곁 · 우리 공 = 높은 선(상대 진영 띠 · 반 무게 — 잃자마자 압박할 자리)
+//   게겐은 없음 (12-16 뺌): 끈 쪽이 색이 더 뚜렷했다 — 앞 뺏기 판당 0.47 → 1.07 · 4차례 안 되찾음 0.37 → 0.56 (128판씩, 망 바퀴 1428)
 //   티키 (0.05): 우리 공 = 전원 공 깊이 −2 ~ +1 (함께 전진) + 공 곁 2칸 안 동료 둘 (짧은 패스 길)
 //   카테 (0.3): 상대 공 = 가장 앞 한 명은 상대 진영(W/2~) · 나머지는 뒤 1/3(~3)
 //     우리 공 = 「더 기다렸다가 한 번에 역습」(대표님 12-13): 상대 필드 3명 미만이 우리 진영이면 기다림(우리 진영에서 공 지킴 덤)
@@ -887,17 +896,7 @@ static float shape_raw(const State &s, int team, int tac) {
 		return 0.0f;
 	const int bd = depth(team, x.ball);
 	float gap = 0.0f, extra = 0.0f;
-	if (tac == 0) {
-		if (x.atk) {
-			for (int i = 0; i < n; i++)
-				gap += float(zone_gap(d[i], W / 2, W - 1));
-			return -0.5f * gap / float(n);
-		}
-		int near = 99;
-		for (int i = 0; i < n; i++)
-			gap += float(zone_gap(d[i], W / 2, W - 1)), near = std::min(near, manhattan(s.players[u[i]].pos, x.ball));
-		extra = float(std::max(0, near - 1));
-	} else if (tac == 1) {
+	if (tac == 1) {
 		if (!x.atk)
 			return 0.0f;
 		int sup = 0;
@@ -944,8 +943,8 @@ static float shape_raw(const State &s, int team, int tac) {
 }
 
 float shape_score(const State &s, int team, const Style &st) {
-	static constexpr float SHAPE_W[TAC_N] = { 0.5f, 0.1f, 0.5f };   // 게겐·티키·카테 — 대표님 12-14 (나) 확정 (3×3 상성만 기준 · docs/전술_1213.md)
-	if (st.tac < 0 || st.tac >= TAC_N)
+	static constexpr float SHAPE_W[TAC_N] = { 0.0f, 0.1f, 0.5f };   // 게겐(12-16 뺌)·티키·카테 — 대표님 12-14 (나) 확정 (3×3 상성만 기준 · docs/전술_1213.md)
+	if (st.tac < 0 || st.tac >= TAC_N || SHAPE_W[st.tac] == 0.0f)
 		return 0.0f;
 	return SHAPE_W[st.tac] * shape_raw(s, team, st.tac);
 }

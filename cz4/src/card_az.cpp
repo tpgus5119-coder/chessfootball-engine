@@ -912,7 +912,7 @@ struct Tree {
 			Eval e;
 			evaluate(net, s, nd.acts, e);
 			nd.v = nd.pv = e.v;   // s.turn_team(= mover) 관점
-			if (g_tac_shape && g_shape_w > 0.0f && p.style.tac >= 0 && p.style_team >= 0 && s.phase == PLAY) {   // 팀 모양 (12-13 — 전술 팀 관점 → mover 관점)
+			if (g_tac_shape && g_shape_w > 0.0f && p.style.tac >= 1 && p.style_team >= 0 && s.phase == PLAY) {   // 팀 모양 (12-13 — 전술 팀 관점 → mover 관점)
 				const float b = g_shape_w * g_tac_shape(s, p.style_team, p.style);
 				nd.v = std::max(-1.0f, std::min(1.0f, nd.v + (nd.mover == p.style_team ? b : -b)));
 			}
@@ -1037,10 +1037,24 @@ struct Tree {
 
 } // namespace
 
+static thread_local bool g_clock_on = false;
+static thread_local std::chrono::steady_clock::time_point g_clock_end;
+MoveClock::MoveClock(double ms) {
+	g_clock_on = true;
+	g_clock_end = std::chrono::steady_clock::now() + std::chrono::microseconds((long long)(ms * 1000.0));
+}
+MoveClock::~MoveClock() { g_clock_on = false; }
+bool MoveClock::on() { return g_clock_on; }
+bool MoveClock::late(double keep_ms) {
+	return g_clock_on && std::chrono::duration<double, std::milli>(g_clock_end - std::chrono::steady_clock::now()).count() <= keep_ms;
+}
+
 Result search(const State &s0, const Net &net, const Params &p) {
 	Result res;
 	const auto t0 = std::chrono::steady_clock::now();
-	const auto late = [&] { return p.max_ms > 0.0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > p.max_ms; };
+	const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+	double step = 0.0;   // 한 번 더 보는 데 걸린 가장 긴 시간 — 남은 시간이 이보다 짧으면 시작하지 않는다
+	const auto late = [&] { return (p.max_ms > 0.0 && spent() + step > p.max_ms) || MoveClock::late(AFTER_MS + step); };
 	Tree tree(net, p);
 	tree.nodes.reserve(size_t(p.sims) * 2 + 1032);
 	const int root = tree.make(s0, -1);
@@ -1055,6 +1069,15 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		return res;
 	}
 	const size_t k = r0.acts.size();
+	const auto look = [&](int a) {
+		if (p.max_ms <= 0.0) {
+			tree.simulate(root, a);
+			return;
+		}
+		const double at = spent();
+		tree.simulate(root, a);
+		step = std::max(step, spent() - at);
+	};
 	Rng rng(p.seed);
 	std::vector<double> g(k, 0.0);
 	if (p.gumbel)
@@ -1082,9 +1105,20 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		res.root_v = r0.pv;
 		return res;
 	}
+	int sims = p.sims;
 	if (p.root_all) {
-		for (int a : cand)
-			tree.simulate(root, a);
+		if (p.max_ms > 0.0)   // 느린 컴퓨터는 다 못 본다 — 망이 좋게 본 수부터, 한도의 절반까지
+			std::stable_sort(cand.begin(), cand.end(), [&](int a, int b) { return r0.logits[a] > r0.logits[b]; });
+		const double s0_ms = spent();
+		int looked = 0;
+		for (int a : cand) {
+			if (looked > 0 && p.max_ms > 0.0 && (spent() > p.max_ms * 0.5 || late()))
+				break;
+			look(a);
+			looked++;
+		}
+		if (p.max_ms > 0.0)   // 남은 시간에 돌 수 있는 횟수로 예산을 줄인다 — 후보 반씩 줄이기가 끝까지 간다
+			sims = std::max(1, std::min(p.sims, int((p.max_ms - spent()) / std::max(1e-3, (spent() - s0_ms) / looked))));
 		Node &r = tree.nodes[root];
 		std::vector<double> cq;
 		tree.completed_q(r, cq);
@@ -1114,7 +1148,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 			}
 		m = int(cand.size());
 	}
-	if (g_tac_shape && g_shape_w > 0.0f && p.style.tac >= 0 && r0.mover == p.style_team) {   // 팀 모양을 가장 많이 올리는 수 SHAPE_CAND 개도 꼭 탐색 (12-13 — 망 상위 후보에 뒤 선수 올리기가 잘 안 들어옴)
+	if (g_tac_shape && g_shape_w > 0.0f && p.style.tac >= 1 && r0.mover == p.style_team) {   // 팀 모양을 가장 많이 올리는 수 SHAPE_CAND 개도 꼭 탐색 (12-13 — 망 상위 후보에 뒤 선수 올리기가 잘 안 들어옴)
 		constexpr int SHAPE_CAND = 4;
 		std::vector<float> sh(k);
 		for (size_t i = 0; i < k; i++) {
@@ -1139,13 +1173,13 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		for (int x = m; x > 1; x = (x + 1) / 2)
 			phases++;
 		int used = 0;
-		while (cand.size() > 1 && used < p.sims && !late()) {
-			int per = std::max(1, (p.sims - used) / (phases * int(cand.size())));
-			for (int rep = 0; rep < per && used < p.sims && !late(); rep++)
+		while (cand.size() > 1 && used < sims && !late()) {
+			int per = std::max(1, (sims - used) / (phases * int(cand.size())));
+			for (int rep = 0; rep < per && used < sims && !late(); rep++)
 				for (int a : cand) {
-					if (used >= p.sims)
+					if (used >= sims)
 						break;
-					tree.simulate(root, a);
+					look(a);
 					used++;
 				}
 			phases = std::max(1, phases - 1);
@@ -1160,19 +1194,19 @@ Result search(const State &s0, const Net &net, const Params &p) {
 				cand.resize((cand.size() + 1) / 2);
 		}
 		// 남은 예산은 1등을 더 다진다 (뿌리 가치 추정 정밀도)
-		while (used < p.sims && !late()) {
-			tree.simulate(root, cand[0]);
+		while (used < sims && !late()) {
+			look(cand[0]);
 			used++;
 		}
 	} else {
-		for (int i = 0; i < std::max(1, p.sims / 4); i++)
-			tree.simulate(root, cand[0]);
+		for (int i = 0; i < std::max(1, sims / 4); i++)
+			look(cand[0]);
 	}
 	Node &r = tree.nodes[root];
 	res.found = true;
 	res.action = r.acts[cand[0]];
 	if (tac) {   // 허용 폭 안에서 대본 점수가 가장 높은 수 (값은 많이 간 수만 믿는다)
-		int nmin = std::max(2, p.sims / (4 * std::max(1, m)));
+		int nmin = std::max(2, sims / (4 * std::max(1, m)));
 		double best = -2.0;
 		for (int a : cand0)
 			if (r.n[a] >= nmin)
