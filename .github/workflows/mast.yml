@@ -6,8 +6,9 @@ on:
       net: {description: "판정 망 (release exp 자산)", required: true}
       old: {description: "견줄 망", required: true}
       n: {description: "프로세스당 판수", default: "8"}
+      env: {description: "환경 변수들", default: "CF_P=0.12"}
       seed: {description: "시드", default: "1"}
-run-name: "mast ${{ github.event.inputs.net }} vs ${{ github.event.inputs.old }}"
+run-name: "mast ${{ github.event.inputs.net }} vs ${{ github.event.inputs.old }} · ${{ github.event.inputs.env }}"
 permissions:
   contents: read
 jobs:
@@ -26,10 +27,11 @@ jobs:
           F: ${{ github.event.inputs.net }}
           O: ${{ github.event.inputs.old }}
           C: ${{ github.event.inputs.n }}
+          E: ${{ github.event.inputs.env }}
           D: ${{ github.event.inputs.seed }}
         run: |
           gh release download exp -p "$F" -p "$O" -D . --clobber
-          for i in 0 1 2 3; do ./mast "$F" "$O" "$C" "$((D * 1000 + ${{ matrix.k }} * 10 + i))" > "k_${{ matrix.k }}_$i.txt" & done
+          for i in 0 1 2 3; do env $E ./mast "$F" "$O" "$C" "$((D * 1000 + ${{ matrix.k }} * 10 + i))" > "k_${{ matrix.k }}_$i.txt" & done
           wait
           cat k_*.txt | wc -l
       - uses: actions/upload-artifact@v4
