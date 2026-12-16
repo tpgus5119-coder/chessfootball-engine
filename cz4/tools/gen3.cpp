@@ -300,7 +300,10 @@ int main(int argc, char **argv) {
 			const int tc0 = s.turn_count;   // 그 수를 둔 차례
 			const int b0 = s.phase == cf::PLAY ? s.ball_team() : -1, gh0 = s.goals[HOME], ga0 = s.goals[AWAY];
 			play_ply += s.phase == cf::PLAY;
-			apply_action(s, a);
+			if (!apply_action(s, a)) {   // 목록에 있는데 못 두는 수 = 엔진 실수 — 같은 국면을 끝없이 적지 않게 판을 접고 알린다
+				fprintf(stderr, "#거절 판 %d 종류 %d 선수 %d 칸 %d,%d\n", g, int(a.t), a.uid, a.dest.x, a.dest.y);
+				break;
+			}
 			const bool scored = s.goals[HOME] != gh0 || s.goals[AWAY] != ga0;
 			int gain = -1;
 			float mag = 0.5f;

@@ -1100,59 +1100,107 @@ static void walk_paths(V2 from, V2 dest, int max_steps, V2 goal_dest, At at_dest
 	go(go, from);
 }
 
+// 가운데 줄에서 먼 만큼 (PathKey.mid 한 칸 몫)
+static constexpr int mid_of(int y) { return 2 * y - (H - 1) < 0 ? H - 1 - 2 * y : 2 * y - (H - 1); }
+// 남은 걸음 n 으로 가로 dx 칸 떨어진 줄 y1 → y2 에 닿을 때 mid 합의 하한 (벽·되돌기 안 봄) — best_path 가지치기
+constexpr int MID_N = 14;
+static const struct MidLow {
+	short at[MID_N + 1][W][H][H];
+	MidLow() {
+		for (int n = 0; n <= MID_N; n++)
+			for (int dx = 0; dx < W; dx++)
+				for (int y2 = 0; y2 < H; y2++)
+					for (int y = 0; y < H; y++) {
+						int b = n == 0 ? (dx == 0 && y == y2 ? 0 : 9999) : 9999;
+						if (n > 0)
+							for (int k = 0; k < 4; k++) {
+								const int x = k == 0 ? std::abs(dx - 1) : k == 1 ? dx + 1 : dx, v = k == 2 ? y - 1 : k == 3 ? y + 1 : y;
+								if (x < W && v >= 0 && v < H)
+									b = std::min(b, at[n - 1][x][v][y2] + mid_of(v));
+							}
+						at[n][dx][y][y2] = short(b);
+					}
+	}
+} g_mid_low;
+
 // 엔진이 고르는 기본 길 (안 그린 길·AI 기본값): 이기는 길 가운데 PathKey 가 가장 작은 길 (지는 길은 버린다). f = 경합 보기 또는 null(경합 없는 행동)
 static std::vector<V2> best_path(V2 from, V2 dest, int max_steps, const Foe *f, V2 goal_dest) {
-	std::vector<V2> best;
-	PathKey bk;
+	if (max_steps < 1 || manhattan(from, dest) > max_steps)
+		return {};
 	Tiles T;   // 칸 표는 한 번 — 길마다 같다
 	if (f)
 		make_tiles(*f->s, f->s->players[f->uid], f->zone, T, thru_of(*f), own_goal_save(*f));
-	if (max_steps < 1 || manhattan(from, dest) > max_steps)
-		return best;
 	int fv[W + H + NT];   // 길이마다 처음 힘
 	const int nfv = std::min(max_steps, NT - 1) + 1;
 	for (int k = 0; k <= nfv && f; k++)
 		fv[k] = fval(*f, k);
-	std::vector<V2> cur;
+	V2 cur[NT + 1], best[NT + 1];
+	int nb = 0, bleft = 0, bmid = 0;
 	bool used[NT] = {};
 	used[idx(from)] = true;
-	// 앞부분 경합 셈(r)을 들고 가며 자른다: 남은 길 길이 하한 lb 로도 이미 지거나, 지금 최선보다 남는 힘이 많을 수 없으면 그만 (모든 길을 도는 것과 고르는 길이 같다)
-	auto go = [&](auto &&self, V2 at, const Run &r) -> void {
-		if (at == dest && !cur.empty()) {
-			PathKey k = path_key(f, cur, &T);
-			if (!k.lose && (best.empty() || key_less(k, cur, bk, best)))
-				best = cur, bk = k;
+	const bool thru = f && thru_of(*f);
+	// 앞부분 경합 셈(r)을 들고 가며 자른다: 남은 길 길이 하한 lb 로도 이미 지거나, 지금 최선보다 나을 수 없으면 그만 (모든 길을 도는 것과 고르는 길이 같다)
+	auto go = [&](auto &&self, V2 at, int n, int mid, const Run &r) -> void {
+		if (at == dest && n) {
+			const int left = f ? -(fv[n] - r.spent) : 0;
+			if (f && r.need > fv[n])
+				return;
+			bool less = !nb;
+			if (nb) {
+				if (left != bleft)
+					less = left < bleft;
+				else if (n != nb)
+					less = n < nb;
+				else if (mid != bmid)
+					less = mid < bmid;
+				else {   // key_less 의 끝 — 앞 걸음일수록 가운데 줄 가까이 → 앞 걸음의 x → 위쪽 먼저
+					int c = 0;
+					for (int i = 0; i < n && !c; i++)
+						c = mid_of(cur[i].y) != mid_of(best[i].y) ? mid_of(cur[i].y) - mid_of(best[i].y) : cur[i].x - best[i].x;
+					for (int i = 0; i < n && !c; i++)
+						c = cur[i].y - best[i].y;
+					less = c < 0;
+				}
+			}
+			if (less)
+				std::memcpy(static_cast<void *>(best), cur, sizeof(V2) * size_t(n)), nb = n, bleft = left, bmid = mid;
 			return;
 		}
-		const int lb = int(cur.size()) + manhattan(at, dest);
+		const int rest = manhattan(at, dest), lb = n + rest;
 		if (lb > max_steps)
 			return;
 		if (f && r.need > fv[lb])
 			return;
-		if (!best.empty()) {
+		if (nb) {
 			const int left = f ? -(fv[lb] - r.spent) : 0;
-			if (left > bk.left || (left == bk.left && lb > bk.len))
+			if (left > bleft || (left == bleft && (lb > nb || (lb == nb && rest <= MID_N && mid + g_mid_low.at[rest][std::abs(at.x - dest.x)][at.y][dest.y] > bmid))))
 				return;
 		}
-		for (int pass = 0; pass < 2; pass++)   // 끝 칸에 가까워지는 걸음 먼저 (짧은 길을 일찍 찾아 많이 자른다 — 고르는 길은 순서와 무관)
-			for (const V2 &d : DIRS) {
-				const V2 t = at + d;
-				if (!in_bounds(t) || used[idx(t)] || (t == goal_dest ? t != dest : is_goal(t) && !(f && thru_of(*f))))
-					continue;
-				if ((manhattan(t, dest) < manhattan(at, dest)) != (pass == 0))
-					continue;
-				Run c = r;
-				if (f && t != dest)
-					run_tile(T, t, false, c);
-				used[idx(t)] = true;
-				cur.push_back(t);
-				self(self, t, c);
-				cur.pop_back();
-				used[idx(t)] = false;
-			}
+		V2 to[4];   // 끝 칸에 가까워지는 걸음 먼저 · 그 안에선 가운데 줄 쪽 먼저 (좋은 길을 일찍 찾아 많이 자른다 — 고르는 길은 순서와 무관)
+		int key[4], m = 0;
+		for (const V2 &d : DIRS) {
+			const V2 t = at + d;
+			if (!in_bounds(t) || used[idx(t)] || (t == goal_dest ? t != dest : is_goal(t) && !thru))
+				continue;
+			const int k = (manhattan(t, dest) < rest ? 0 : 100) + mid_of(t.y);
+			int j = m++;
+			for (; j > 0 && key[j - 1] > k; j--)
+				key[j] = key[j - 1], to[j] = to[j - 1];
+			key[j] = k, to[j] = t;
+		}
+		for (int j = 0; j < m; j++) {
+			const V2 t = to[j];
+			Run c = r;
+			if (f)
+				run_tile(T, t, t == dest, c);
+			used[idx(t)] = true;
+			cur[n] = t;
+			self(self, t, n + 1, mid + mid_of(t.y), c);
+			used[idx(t)] = false;
+		}
 	};
-	go(go, from, Run());
-	return best;
+	go(go, from, 0, 0, Run());
+	return std::vector<V2>(best, best + nb);
 }
 
 // 그린 길이 쓸 만한가: 출발 칸에 붙어 한 칸씩, 같은 칸 두 번 ×, 범위 안, 골대 ×, 끝 = dest (골대는 끝으로만)
@@ -1191,6 +1239,31 @@ static struct GoalWall {
 } g_goal_wall;
 static const bool *const goal_wall = g_goal_wall.b;
 static const bool no_wall[NT] = {};
+
+// 칸마다 곁 칸 (DIRS 순서 · −1 = 판 밖) · 벽 없는 넓이 우선 순서 (reach 와 같은 순서 — 먼 칸일수록 뒤라 앞에서부터 n 걸음 안만 쓴다)
+static const struct Grid {
+	short nb[NT][4], near[NT][NT];   // near[칸][걸음] = 그 걸음 안 칸 수
+	bool goal[NT];
+	V2 order[NT][NT];
+	Grid() {
+		for (int i = 0; i < NT; i++) {
+			const V2 v{ i % W, i / W };
+			goal[i] = is_goal(v);
+			for (int k = 0; k < 4; k++)
+				nb[i][k] = short(in_bounds(v + DIRS[k]) ? idx(v + DIRS[k]) : -1);
+			Reach r;
+			reach(v, W + H, no_wall, UNSET, r);
+			for (int j = 0; j < r.n; j++)
+				order[i][j] = r.order[j];
+			for (int n = 0; n < NT; n++) {
+				int c = 0;
+				while (c < r.n && r.step[idx(r.order[c])] <= n)
+					c++;
+				near[i][n] = short(c);
+			}
+		}
+	}
+} g_grid;
 
 // 이기는 길이 닿는 칸 (열거 — route 와 같은 판정): from 에서 rng 걸음 안 같은 칸 두 번 없는 길마다, 그 칸에서 끝날 때의 need 최솟값 → need[] (못 닿음 = NO_WAY).
 // 골대 칸은 end_goal 팀 골대만 끝으로 (슛 · 키퍼 돌아가기) · cap = 가장 센 처음 힘 (need 가 넘으면 가지치기) · aim = 끝으로 볼 칸들(없으면 모든 칸 — 남은 걸음으로 못 닿으면 가지치기)
@@ -1259,12 +1332,12 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 		return;
 	}
 	bool foe = false;   // 경합이 날 수 있나 — 적의 몸(지나는 칸)·존(곁)이 범위 안에 없으면 넓이 우선으로 충분
-	for (const Player &q : s.players)
-		foe = foe || (q.placed() && q.team != me.team && manhattan(from, q.pos) <= rng + (f.zone ? 1 : 0));
+	for (const Player &q : s.players)   // 골대 칸 선수 = 두 칸 (한 칸만 재면 먼 골대 칸의 존을 놓쳐 못 두는 수가 목록에 남는다 · 12-16: 한 판이 같은 수 8000번)
+		foe = foe || (q.placed() && q.team != me.team && (in_goal(q) ? goal_dist(q.team, from) : manhattan(from, q.pos)) <= rng + (f.zone ? 1 : 0));
 	if (foe) {
 		make_tiles(s, me, f.zone, T, thru_of(f), own_goal_save(f));
 		// 걸음 층마다 넓이 우선: 같은 칸 · 같은 겨룬 상대(met)면 덜 깎인 것만 남긴다 — 빙 돌아 같은 칸에 온 길은 짧은 길보다 나을 수 없다 (모든 안 겹치는 길 훑기와 결과 같음)
-		struct Q { V2 at; Run r; };
+		struct Q { int at; Run r; };
 		static thread_local std::vector<Q> cur, nxt;
 		static thread_local std::vector<Run> seen[NT];
 		static thread_local std::vector<int> hit;
@@ -1272,36 +1345,48 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 			seen[i].clear();
 		hit.clear();
 		cur.clear();
-		cur.push_back({ from, Run() });
+		const int from_i = idx(from);
+		const bool thru = thru_of(f);
+		signed char kind[NT];   // −1 아직 · 1 지나감 · 2 끝으로 셈 · 4 경합 있는 칸
+		std::memset(kind, -1, sizeof(kind));
+		int alb[NT];   // 끝 칸까지 남은 걸음 하한
+		const auto look = [&](int i) {
+			const V2 t{ i % W, i / W };
+			const bool g = g_grid.goal[i], ge = g && (end_goal < 0 || !is_goal_of(end_goal, t));
+			int k = 0;
+			if (!(ge && !thru))
+				k = (g && !thru ? 0 : 1) | (!ge && (!na || want[i]) ? 2 : 0) | (T.nz[i] || T.nzf[i] || T.body[i] >= 0 ? 4 : 0);
+			if (na) {
+				alb[i] = NO_WAY;
+				for (int j = 0; j < na; j++)
+					alb[i] = std::min(alb[i], manhattan(t, aim[j]));
+			}
+			return kind[i] = (signed char)k;
+		};
+		cur.push_back({ from_i, Run() });
 		for (int steps = 0; steps < rng && !cur.empty(); steps++) {
 			nxt.clear();
 			const int pv = f.use < 0 ? cap : fv[steps + 1];
 			for (const Q &c0 : cur)
-				for (const V2 &d : DIRS) {
-					const V2 t = c0.at + d;
-					if (!in_bounds(t) || t == from)
+				for (const int i : g_grid.nb[c0.at]) {
+					if (i < 0 || i == from_i)
 						continue;
-					const int i = idx(t);
-					const bool ge = is_goal(t) && (end_goal < 0 || !is_goal_of(end_goal, t)), goal = is_goal(t) && !thru_of(f);
-					if (ge && !thru_of(f))
-						continue;
-					if (!ge && (!na || want[i])) {
-						Run e = c0.r;
-						run_tile(T, t, true, e);
-						if (e.need <= pv)
-							need[i] = std::min(need[i], f.use < 0 ? e.need : e.need - pv + fv[manhattan(from, t)]);
+					const int k = kind[i] >= 0 ? kind[i] : look(i);
+					if (k & 2) {
+						int nd = c0.r.need;
+						if (k & 4) {
+							Run e = c0.r;
+							run_tile(T, V2{ i % W, i / W }, true, e);
+							nd = e.need;
+						}
+						if (nd <= pv)
+							need[i] = std::min(need[i], f.use < 0 ? nd : nd - pv + fv[manhattan(from, V2{ i % W, i / W })]);
 					}
-					if (goal || steps + 1 >= rng)
+					if (!(k & 1) || steps + 1 >= rng || (na && steps + 1 + alb[i] > rng))
 						continue;
-					if (na) {
-						int lb = NO_WAY;
-						for (int k = 0; k < na; k++)
-							lb = std::min(lb, manhattan(t, aim[k]));
-						if (steps + 1 + lb > rng)
-							continue;
-					}
 					Run c = c0.r;
-					run_tile(T, t, false, c);
+					if (k & 4)
+						run_tile(T, V2{ i % W, i / W }, false, c);
 					if (c.need > pv)
 						continue;
 					bool dom = false;
@@ -1315,7 +1400,7 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 					if (seen[i].empty())
 						hit.push_back(i);
 					seen[i].push_back(c);
-					nxt.push_back({ t, c });
+					nxt.push_back({ i, c });
 				}
 			std::swap(cur, nxt);
 		}
@@ -2081,6 +2166,10 @@ static void enumerate_raw(const State &s, std::vector<Action> &out, bool any, in
 	if (s.phase != PLAY || (s.pts < 1 && !bonus_live(s)))
 		return;
 	const int team = s.turn_team;
+	bool occ[NT] = {};   // 선수가 선 칸
+	for (const Player &q : s.players)
+		if (q.placed() && in_bounds(q.pos))
+			occ[idx(q.pos)] = true;
 	for (const Player &q : s.players) {
 		if (any && !out.empty())
 			return;
@@ -2100,22 +2189,28 @@ static void enumerate_raw(const State &s, std::vector<Action> &out, bool any, in
 			V2 from[2];
 			const int nf = origins(q, from);   // 골대 안 선수 = 두 칸 어느 쪽에서든 (드리블도)
 			bool ok[NT] = {};
-			Reach r;   // 칸 순서 = 넓이 우선
+			int pw[W + H];   // 거리마다 힘
+			for (int k = 0; k < W + H; k++)
+				pw[k] = power(s, q, use, k);
+			V2 order[NT];   // 칸 순서 = 넓이 우선
+			int no = 0;
+			bool in[NT] = {};
 			for (int i = 0; i < nf; i++) {   // 골대 안 선수 = 두 칸 어느 쪽에서든
 				int need[NT];
 				need_map(Foe{ &s, carry, u, 0, use }, from[i], mr, power(s, q, use, 1), home ? team : -1, nullptr, 0, need);
 				for (int k = 0; k < NT; k++)
-					if (need[k] < NO_WAY && need[k] <= power(s, q, use, manhattan(from[i], V2{ k % W, k / W })))
+					if (need[k] < NO_WAY && need[k] <= pw[manhattan(from[i], V2{ k % W, k / W })])
 						ok[k] = true;
-				Reach ri;
-				reach(from[i], mr, no_wall, UNSET, ri);
-				for (int k = 0; k < ri.n; k++)
-					if (!r.has(ri.order[k]))
-						r.step[idx(ri.order[k])] = ri.step[idx(ri.order[k])], r.order[r.n++] = ri.order[k];
+				const int fi = idx(from[i]);
+				for (int k = 0; k < g_grid.near[fi][mr]; k++) {
+					const V2 t = g_grid.order[fi][k];
+					if (!in[idx(t)])
+						in[idx(t)] = true, order[no++] = t;
+				}
 			}
-			for (int i = 0; i < r.n; i++) {
-				const V2 t = r.order[i];
-				if (!ok[idx(t)] || !stand_ok(s, t))   // 공 없는 이동이면 킥오프 차례 아님·공 임자 아님 (carry 가 거짓)
+			for (int i = 0; i < no; i++) {
+				const V2 t = order[i];
+				if (!ok[idx(t)] || occ[idx(t)] || is_goal(t))   // 공 없는 이동이면 킥오프 차례 아님·공 임자 아님 (carry 가 거짓)
 					continue;
 				out.push_back({ carry ? A_DRIBBLE : A_MOVE, u, t });
 			}
