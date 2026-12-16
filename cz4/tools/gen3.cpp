@@ -127,12 +127,14 @@ int main(int argc, char **argv) {
 				in.idx[in.n] = rec.idx[in.n], in.n++;
 			std::memcpy(in.dense, rec.dense, sizeof(in.dense));
 			int ai[az::PI_K];
-			float lg[az::PI_K];
+			float lg[az::PI_K], sty[az::STYLE_N];
 			for (int i = 0; i < az::PI_K; i++)
 				ai[i] = rec.pi_idx[i] == 0xFFFF ? -1 : rec.pi_idx[i];
-			printf("%.6f", az::net_eval(net, in, ai, az::PI_K, lg));
+			printf("%.6f", az::net_eval(net, in, ai, az::PI_K, lg, sty));
 			for (int i = 0; i < az::PI_K; i++)
 				printf(" %.6f", lg[i]);
+			for (float x : sty)
+				printf(" %.6f", x);
 			printf("\n");
 		}
 		fclose(f);
@@ -242,6 +244,12 @@ int main(int argc, char **argv) {
 		std::vector<size_t> pend;
 		std::vector<State> hist;
 		int guard = 0, play_ply = 0;
+		struct Sev {   // 개성 사건 (card_az.h STYLE_K): 몇 번째 기록 뒤 · 차례 · 팀 · 종류
+			size_t at;
+			int turn, team, kind;
+		};
+		std::vector<Sev> sev;
+		int lost[2] = { -99, -99 }, won[2] = { -99, -99 }, lured[2] = {};
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
 		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
 			const bool full = rng.unit() < full_frac;
@@ -277,7 +285,7 @@ int main(int argc, char **argv) {
 				az::Rec frec;
 				fill_rec(frec, s, r.acts, r.policy, true);   // 뿌리에서 모든 합법 수를 평가하므로 빠른 탐색 줄도 정책 목표로 쓴다 (12-15)
 				frec.q = r.root_v;
-				frec.z = frec.aux = frec.sd = 0.0f, frec.game = (gid & 0x7FFFFFFFu) | (exact ? 0u : 0x80000000u);
+				frec.z = frec.aux = frec.sd = 0.0f, frec.style = az::STYLE_NONE, frec.game = (gid & 0x7FFFFFFFu) | (exact ? 0u : 0x80000000u);
 				frec.w = r.surprise;
 				fout.push_back(frec);
 				flipped += !exact;
@@ -289,6 +297,7 @@ int main(int argc, char **argv) {
 			}
 			nodes += sims;
 			shots += a.t == A_SHOT;
+			const int tc0 = s.turn_count;   // 그 수를 둔 차례
 			const int b0 = s.phase == cf::PLAY ? s.ball_team() : -1, gh0 = s.goals[HOME], ga0 = s.goals[AWAY];
 			play_ply += s.phase == cf::PLAY;
 			apply_action(s, a);
@@ -303,6 +312,21 @@ int main(int argc, char **argv) {
 				for (size_t q : pend)
 					trk[q] = mover[q] == gain ? mag : -mag;
 				pend.clear();
+			}
+			if (scored) {   // 끌어들인 뒤(뺏을 때 상대 셋 이상이 우리 진영) 4차례 안 골
+				if (tc0 - won[gain] <= 4 && lured[gain] >= 3)
+					sev.push_back({ mover.size(), tc0, gain, 2 });
+				lost[0] = lost[1] = won[0] = won[1] = -99;
+			} else if (gain >= 0) {
+				const int lo = cf::opponent(gain);
+				auto dep = [&](V2 p) { return gain == HOME ? p.x : W - 1 - p.x; };
+				if (s.ball_owner >= 0 && dep(s.players[s.ball_owner].pos) >= W / 2)
+					sev.push_back({ mover.size(), tc0, gain, 0 });
+				if (tc0 - lost[gain] <= 4)
+					sev.push_back({ mover.size(), tc0, gain, 1 });
+				won[gain] = lost[lo] = tc0, lost[gain] = won[lo] = -99, lured[gain] = 0;
+				for (const Player &q : s.players)
+					lured[gain] += q.placed() && q.team == lo && dep(q.pos) < W / 2;
 			}
 			auto keep = [&](const State &x, int kind) {
 				if (x.phase != cf::PLAY)
@@ -331,6 +355,10 @@ int main(int argc, char **argv) {
 			const double z = win == -1 ? 0.0 : (win == me ? 1.0 : -1.0);
 			az::Rec &r = fout[r0 + i];
 			r.z = float(LAMBDA * z + (1.0 - LAMBDA) * r.q), r.aux = trk[i];
+			r.style = 0;
+			for (const Sev &e : sev)
+				if (e.at > i && e.turn - hist[i].turn_count <= az::STYLE_TURNS)
+					r.style |= 1u << (e.kind + (e.team == me ? 0 : az::STYLE_K));
 			r.sd = float(std::max(-1.0, std::min(1.0, (s.goals[me] - s.goals[cf::opponent(me)]) / 2.0)));   // 점수 목표 = 최종 골 차 / 2 (2골이면 끝 — 정규는 ±1·±2)
 			if (std::fabs(qv[i] - z) > MISS_V && hist[i].phase == cf::PLAY && rb.next() % (unsigned long long)(++snap_n[0]) == 0)
 				pool[0] = hist[i];

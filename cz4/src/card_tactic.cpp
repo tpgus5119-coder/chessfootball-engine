@@ -425,6 +425,8 @@ int keeper_meaning(const State &s, const Action &a) {
 	const int team = p.team;
 	if (s.ball_owner == a.uid)
 		return a.t == A_PASS ? 3 : 0;
+	if (a.t == A_STANCE && is_goal_of(team, p.pos))
+		return p.tai ? 0 : 4;   // 골대 태세 = 뜻 있는 수
 	if (a.t == A_MOVE) {
 		if (is_goal_of(team, a.dest))
 			return is_goal_of(team, p.pos) ? 0 : 4;

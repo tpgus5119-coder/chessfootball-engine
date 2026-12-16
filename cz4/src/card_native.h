@@ -6,7 +6,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 
-#include "card_az.h"
+#include "card_tactic.h"
 
 namespace godot {
 
@@ -20,6 +20,7 @@ class CardNative : public RefCounted {
 	int goal_sum = 0;
 	int fed_from = -1, fed_to = -1;   // 방금 패스 준 선수 → 받은 선수 (받은 선수가 공을 쥔 채 아직 아무것도 안 한 동안만)
 	cf::V2 fed_at = cf::UNPLACED;   // 준 선수가 패스한 자리 — 그 자리에 그대로면 바로 되돌려주지 않는다 (자리를 옮겼으면 주고 뛰고 받기)
+	cf::card::az::KeeperJobs keeper_tally;   // 키퍼 임무 셈 (card_tactic.h)
 	void note();
 	void feed_user(cf::card::az::Result &r, int user) const;
 
@@ -61,6 +62,7 @@ public:
 	// uid 선수의 수 (t, x, y) 가 임무 role 에 맞나 — az::role_act_ok (그 팀 전술 · 공 임자 임무 = 수 종류 · 자리 임무 = 도착 칸 · 태세 = 제자리)
 	bool role_ok(int uid, int role, int t, int x, int y) const;
 	bool role_hold_ok(int uid, int role) const;
+	PackedInt32Array keeper_jobs() const;   // 키퍼 임무 이 경기 셈 [해낸 바퀴, 할 일 있던 바퀴] × uid (az::KeeperJobs)
 	bool role_able(int uid, int role) const;
 	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)   // 그 선수가 능력상 해낼 수 있는 임무 (능력값만 · 12-12)
 	int keeper_meaning(int uid, int t, int x, int y) const;
