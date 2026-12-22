@@ -238,7 +238,10 @@ static bool shot_scores(const State &s, int team) {
 		return false;
 	const int opp = 1 - team, bo = s.ball_owner;
 	State t = s;
-	t.turn_team = opp, t.pts = POINTS_PER_TURN, t.bonus1 = 0, t.keeper = -1;
+	t.turn_team = opp, t.pts = POINTS_PER_TURN, t.keeper = -1;
+	for (Player &q : t.players)
+		if (q.team == opp)
+			q.acted = 0;   // 상대의 다음 차례 = 새 차례 (두 번 셈 0)
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
 	g_events = nullptr, g_path = nullptr;
@@ -364,7 +367,7 @@ int keeper_of(const State &s, int team) {
 // 키퍼 전진 — 모든 팀이 같은 함수 · 전술 막대 11(나가 뺏기) 값만 다르다 (규칙 아님 · 판만 보는 결정론)
 //   나가 뺏기 (게겐 · 12-15 대표님 「아군이 모두 적진에 올라간 상황에서 갑자기 적이 공을 몰고 우리 진영으로 왔다 … 키퍼가 올라와서 뺏고 다시 전방으로 패스 연결할 수 있다면」 — 노이어):
 //     ① 상대 공 임자가 막대 11 깊이 안 ② 놓인 우리 필드 선수 모두 공보다 상대 골대 쪽 (뒤에 키퍼뿐) ③ 엔진으로 그대로 둬 봄: 이번 차례에 d 로 가서(공 임자 곁) 태클하면 우리 공
-//     ④ 뺏은 키퍼가 그 자리에서 앞(공보다 상대 쪽) 동료에게 바로 패스할 수 있음 (뺏기 덤 = 공짜 한 번 · 5.1)
+//     ④ 뺏은 키퍼가 그 자리에서 앞(공보다 상대 쪽) 동료에게 패스할 수 있는 판 (나감·태클로 두 번을 다 써서 패스는 다음 차례 — 한 차례 2번 · 12-16)
 static bool g_keeper_out = true;
 void set_keeper_out(bool on) { g_keeper_out = on; }
 bool keeper_out(const State &s, int uid, V2 d, bool strong) {
@@ -390,6 +393,7 @@ bool keeper_out(const State &s, int uid, V2 d, bool strong) {
 	ok = ok && u.phase == PLAY && u.ball_owner == uid && u.turn_team == team;
 	if (ok) {
 		std::vector<Action> v;
+		u.players[uid].acted = 0, u.pts = std::max(u.pts, 1);   // 패스는 다음 차례 — 그 판에 앞 동료에게 패스 길이 있나만 본다
 		enumerate_actions(u, v);
 		ok = std::any_of(v.begin(), v.end(), [&](const Action &a) { return a.t == A_PASS && a.uid == uid && depth(team, a.dest) > bd; });
 	}
@@ -520,6 +524,9 @@ MFeat meaning_feat(const State &s, int T) {
 		memset(seen, 0, sizeof(seen));
 		State o = s;
 		o.turn_team = t, o.pts = POINTS_PER_TURN;
+		if (t != s.turn_team)
+			for (Player &q : o.players)
+				q.acted = 0;   // 상대 차례로 바꿔 봄 = 새 차례
 		enumerate_actions(o, v);
 		for (const Action &a : v) {
 			if (a.t == A_SHOT)
