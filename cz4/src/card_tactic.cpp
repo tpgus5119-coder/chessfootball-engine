@@ -238,7 +238,10 @@ static bool shot_scores(const State &s, int team) {
 		return false;
 	const int opp = 1 - team, bo = s.ball_owner;
 	State t = s;
-	t.turn_team = opp, t.pts = POINTS_PER_TURN, t.bonus1 = 0, t.keeper = -1;
+	t.turn_team = opp, t.pts = POINTS_PER_TURN, t.keeper = -1;
+	for (Player &q : t.players)
+		if (q.team == opp)
+			q.acted = 0;   // 상대의 다음 차례 = 새 차례 (두 번 셈 0)
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
 	g_events = nullptr, g_path = nullptr;
@@ -364,7 +367,7 @@ int keeper_of(const State &s, int team) {
 // 키퍼 전진 — 모든 팀이 같은 함수 · 전술 막대 11(나가 뺏기) 값만 다르다 (규칙 아님 · 판만 보는 결정론)
 //   나가 뺏기 (게겐 · 12-15 대표님 「아군이 모두 적진에 올라간 상황에서 갑자기 적이 공을 몰고 우리 진영으로 왔다 … 키퍼가 올라와서 뺏고 다시 전방으로 패스 연결할 수 있다면」 — 노이어):
 //     ① 상대 공 임자가 막대 11 깊이 안 ② 놓인 우리 필드 선수 모두 공보다 상대 골대 쪽 (뒤에 키퍼뿐) ③ 엔진으로 그대로 둬 봄: 이번 차례에 d 로 가서(공 임자 곁) 태클하면 우리 공
-//     ④ 뺏은 키퍼가 그 자리에서 앞(공보다 상대 쪽) 동료에게 바로 패스할 수 있음 (뺏기 덤 = 공짜 한 번 · 5.1)
+//     ④ 뺏은 키퍼가 그 자리에서 앞(공보다 상대 쪽) 동료에게 패스할 수 있는 판 (나감·태클로 두 번을 다 써서 패스는 다음 차례 — 한 차례 2번 · 12-16)
 static bool g_keeper_out = true;
 void set_keeper_out(bool on) { g_keeper_out = on; }
 bool keeper_out(const State &s, int uid, V2 d, bool strong) {
@@ -390,6 +393,7 @@ bool keeper_out(const State &s, int uid, V2 d, bool strong) {
 	ok = ok && u.phase == PLAY && u.ball_owner == uid && u.turn_team == team;
 	if (ok) {
 		std::vector<Action> v;
+		u.players[uid].acted = 0, u.pts = std::max(u.pts, 1);   // 패스는 다음 차례 — 그 판에 앞 동료에게 패스 길이 있나만 본다
 		enumerate_actions(u, v);
 		ok = std::any_of(v.begin(), v.end(), [&](const Action &a) { return a.t == A_PASS && a.uid == uid && depth(team, a.dest) > bd; });
 	}
@@ -520,6 +524,9 @@ MFeat meaning_feat(const State &s, int T) {
 		memset(seen, 0, sizeof(seen));
 		State o = s;
 		o.turn_team = t, o.pts = POINTS_PER_TURN;
+		if (t != s.turn_team)
+			for (Player &q : o.players)
+				q.acted = 0;   // 상대 차례로 바꿔 봄 = 새 차례
 		enumerate_actions(o, v);
 		for (const Action &a : v) {
 			if (a.t == A_SHOT)
@@ -1415,7 +1422,7 @@ const int SLOT_ROLES2[TAC_N + 1][PER_TEAM][4] = {   // 6대6 (12-15): 자리 4 =
 };
 // 자리 맞는 직업 [전술 + 1][자리][직업 번호 0~15] — 0 안 맞음 · 1 보통 · 2 잘 맞음. 12-14 측정으로 채움 (docs/전술_1213.md 직업×자리 180칸 — 64탐색 6,000판 ·
 //   같은 자리 평균 대비 승률 효과가 95 % 폭의 1.5배 넘게 0 에서 먼 칸만 · 나머지 보통). 전술 없음 = 세 전술 모두 같은 쪽으로 뚜렷한 키퍼 칸만 (헌터 +21~24 · 스프린터 −13~−14 %p)
-int JOB_FIT[TAC_N + 1][PER_TEAM][16];
+int JOB_FIT[TAC_N + 1][PER_TEAM][17];   // 16 스크리너 = 모두 1 보통 [미측정 — 12-16 새 직업, 직업×자리 표를 다시 잴 때 채운다]
 struct FitInit {
 	FitInit() {
 		for (auto &a : JOB_FIT)
@@ -1509,7 +1516,7 @@ void formation_of(int tac, Slot out[PER_TEAM]) {
 
 int job_fit(int tac, int slot, int position) {
 	const int k = tac >= 0 && tac < TAC_N ? tac + 1 : 0;
-	return slot >= 0 && slot < PER_TEAM && position >= 0 && position < 16 ? JOB_FIT[k][slot][position] : 1;
+	return slot >= 0 && slot < PER_TEAM && position >= 0 && position <= 16 ? JOB_FIT[k][slot][position] : 1;
 }
 
 // 직업 계열 → 묶음 (화면 선호 첫 값과 같은 규칙 — family_of): 킥 계열 = 공격 · 디펜스 계열 = 수비 · 무브·체력 계열·신입생 = 미드

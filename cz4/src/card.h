@@ -46,6 +46,7 @@ struct Player {
 	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind)
 	int lv = 0;            // 직업 능력 단계 — 2 = 2단계 (사다리 ③) · 그 밖 = 직업이면 1단계 (spec_lv) · 신입생은 늘 0
 	int dmg = 0;           // 깎인 디펜스 — 골대에서 슛을 막아 깎인 양. 어디에 서 있든 디펜스에서 빠짐 · 그 팀이 골을 먹히면 0 (12-15 대표님 「필드에서도 깎이게 해」)
+	int acted = 0;         // 이번 차례에 행동한 수 (0·1·2 — 한 선수 한 차례 최대 ACT_MAX · 차례 시작·골 뒤 0 · 태세 끄기·패스 받기·밀림은 안 셈, 엔진 공짜 행동은 셈 · 12-16 대표님 「한선수 최대2번」)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
 	bool placed() const { return placed_order >= 0; }
 };
@@ -74,9 +75,7 @@ struct State {
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][CARD_POOL_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다)
 	unsigned char golden = 0;     // 1 = 실제 게임: TURN_CAP 끝에 같으면 골든골(다음 골이 이김) · 0 = 자가학습: 무승부
-	// 뺏기 덤 (대표님 확정 12-15): 공을 뺏었는데 포인트 0 이거나 체력 0 이라 못 움직이면 그 선수만 딱 한 번 공짜(포인트 0 · 체력 0). uid + 1 (0 = 없음)
-	unsigned char bonus1 = 0;          // 지금 공짜 한 번 둘 수 있는 선수 (card.cpp settle_bonus 가 조건을 본다) · 다른 수를 두면 사라짐
-	unsigned char bonus_next1[2] = {}; // 팀마다: 상대 차례에 뺏은 선수 → 그 팀 다음 차례 시작(회복 뒤)에 같은 조건으로 bonus1 로 (채움 바이트 없음: rep 8×12 + 4 = 100)
+	unsigned char pad_[3] = {};   // 채움 (바이트로 견주므로 빈 바이트가 없어야 한다: rep 8×12 + golden 1 + 3 = 100)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)

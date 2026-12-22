@@ -63,6 +63,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("role_info"), &CardNative::role_info);
 	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
 	ClassDB::bind_method(D_METHOD("slot_info", "tac"), &CardNative::slot_info);
+	ClassDB::bind_method(D_METHOD("job_fit", "tac", "slot", "job"), &CardNative::job_fit);
 	ClassDB::bind_method(D_METHOD("set_pref", "uid", "group"), &CardNative::set_pref);
 	ClassDB::bind_method(D_METHOD("fix_slot", "uid", "slot"), &CardNative::fix_slot);
 	ClassDB::bind_method(D_METHOD("get_pref", "uid"), &CardNative::get_pref);
@@ -180,7 +181,6 @@ Dictionary CardNative::get_state() const {
 	d["ball_owner"] = s.ball_owner;
 	d["pts"] = s.pts;
 	d["role_phase"] = Array::make(ck::az::phase_of(s, cf::HOME), ck::az::phase_of(s, cf::AWAY));   // 팀마다 임무 국면 (0 공격 · 1 수비 · 2 공격 전환 · 3 수비 전환) — 바뀌면 임무가 새로 정해짐 (12-12 「국면 바뀔 때만」)
-	d["bonus"] = int(s.bonus1) - 1;   // 뺏기 덤 = 지금 공짜 한 번(포인트 0 · 체력 0) 둘 수 있는 선수 uid (−1 = 없음)
 	d["pts_turn"] = cf::POINTS_PER_TURN;   // 차례마다 포인트 (기본 2 · 실험 ③ 3 — 포인트 동그라미 수)
 	d["turn_count"] = s.turn_count;
 	d["half_turn"] = s.turn_count;   // 경기 차례 수 (turn_count 와 같은 값)
@@ -215,6 +215,7 @@ Dictionary CardNative::get_state() const {
 		q["lv"] = ck::spec_lv(p);   // 직업 능력 단계 0 신입생 · 1 · 2
 		q["stam"] = ck::stam(p);   // 남은 체력
 		q["stam_max"] = ck::stam_max(p);
+		q["acted"] = p.acted;   // 이번 차례에 행동한 수 (ACT_MAX 면 이 차례 끝)
 		q["pos"] = Vector2i(p.pos.x, p.pos.y);
 		q["placed_order"] = p.placed_order;
 		q["stance"] = p.stance;   // 태세 힘
@@ -497,6 +498,10 @@ Array CardNative::formation(int team) {
 	return out;
 }
 
+int CardNative::job_fit(int tac, int slot, int job) const {
+	return ck::az::job_fit(tac, slot, job);
+}
+
 Array CardNative::slot_info(int tac) const {
 	Array out;
 	ck::az::Slot f[cf::PER_TEAM];
@@ -654,6 +659,8 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 	s.phase = cf::PLAY;
 	s.turn_team = turn_team;
 	s.pts = cf::POINTS_PER_TURN;
+	for (ck::Player &q : s.players)
+		q.acted = 0;   // 판을 새로 짬 = 새 차례
 	(void)x, (void)y;   // 화면이 넘기는 칸 자리 — 안 씀
 	s.ball_owner = owner;
 	s.keeper = -1;   // 판을 새로 짜면 키퍼가 쥔 공도 비운다

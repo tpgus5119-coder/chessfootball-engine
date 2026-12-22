@@ -138,8 +138,6 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_DCUT + (rel * 5 + t) * NF, q, team);
 		if (q.dmg > 0)
 			addp(in, OFF_DCUT + (rel * 5 + 4) * NF, q, team);
-		if (s.bonus1 == q.uid + 1 || s.bonus_next1[q.team] == q.uid + 1)
-			addp(in, OFF_STEAL + rel * NF, q, team);
 		if (stam(q) >= 3 && stam(q) < stam_max(q))
 			addp(in, OFF_STAM3 + rel * NF, q, team);
 		if (q.tai)   // 태세(존) 중

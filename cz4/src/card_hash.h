@@ -31,12 +31,11 @@ inline void hash_state(Fnv &f, const State &s) {
 		f.i(s.tturn[t]);
 	}
 	f.i(s.team_n);
-	f.i(s.bonus1); f.i(s.bonus_next1[0]); f.i(s.bonus_next1[1]);   // 뺏기 덤
 	f.i(s.poss_tc); f.i(s.poss_team);   // 임무 국면 셈 (12-12)
 	for (int u = 0; u < PLAYERS; u++) {
 		const Player &p = s.players[u];
 		f.v(p.pos); f.i(p.placed_order); f.i(p.position); f.i(p.uid); f.i(p.team);
-		f.i(p.stance); f.i(p.aut); f.i(p.tai); f.i(p.st_ord); f.i(p.fat); f.i(p.dmg);
+		f.i(p.stance); f.i(p.aut); f.i(p.tai); f.i(p.st_ord); f.i(p.fat); f.i(p.dmg); f.i(p.acted);
 		for (int k = 0; k < GROW_K; k++) f.i(p.bonus[k]);
 		f.i(p.lv);
 		f.v(s.half_pos[u]); f.i(s.half_order[u]); f.i(s.st_turn[u]);

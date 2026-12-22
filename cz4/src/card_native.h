@@ -75,6 +75,7 @@ public:
 	Array formation(int team);
 	// 전술 자리 표 [[자리 이름 임무, 기본 묶음, 공격 · 수비 · 공격 전환 · 수비 전환 국면 임무, x, y] × PER_TEAM] (홈 좌표 · tac −1 = 없음 · 국면 몫 = role_group(임무))
 	Array slot_info(int tac) const;
+	int job_fit(int tac, int slot, int job) const;   // 직업이 그 전술 자리에 0 안 맞음 · 1 보통 · 2 잘 맞음 (career.gd 전직 고르기)
 	// 선수 모드 내 선수 선호 묶음 (12-12 「선호 포지션 그대로 넣어」): group −1 없음 · 0 공격 · 1 미드 · 2 수비 — roles·roles2·AI 대본이 모두 이 몫으로 (az::set_role_pref · 엔진 전역 — 새 경기에도 남으니 화면이 매번 정함)
 	void set_pref(int uid, int group);
 	int get_pref(int uid) const;
