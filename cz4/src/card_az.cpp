@@ -5,7 +5,6 @@
 #include "card_az.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1085,21 +1084,21 @@ struct Tree {
 } // namespace
 
 static thread_local bool g_clock_on = false;
-static thread_local std::chrono::steady_clock::time_point g_clock_end;
+static thread_local unsigned long long g_clock_end = 0;   // 이 수의 일 한도 (g_work = 수 놓기 횟수)
 MoveClock::MoveClock(double ms) {
 	g_clock_on = true;
-	g_clock_end = std::chrono::steady_clock::now() + std::chrono::microseconds((long long)(ms * 1000.0));
+	g_clock_end = g_work + (unsigned long long)(ms * WORK_PER_MS);
 }
 MoveClock::~MoveClock() { g_clock_on = false; }
 bool MoveClock::on() { return g_clock_on; }
 bool MoveClock::late(double keep_ms) {
-	return g_clock_on && std::chrono::duration<double, std::milli>(g_clock_end - std::chrono::steady_clock::now()).count() <= keep_ms;
+	return g_clock_on && double(g_clock_end) - double(g_work) <= keep_ms * WORK_PER_MS;
 }
 
 Result search(const State &s0, const Net &net, const Params &p) {
 	Result res;
-	const auto t0 = std::chrono::steady_clock::now();
-	const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+	const unsigned long long w0 = g_work;
+	const auto spent = [&] { return double(g_work - w0) / WORK_PER_MS; };   // 「ms」 = 일 횟수 ÷ WORK_PER_MS (벽시계 아님 — 같은 판이면 늘 같은 수)
 	double step = 0.0;   // 한 번 더 보는 데 걸린 가장 긴 시간 — 남은 시간이 이보다 짧으면 시작하지 않는다
 	const auto late = [&] { return (p.max_ms > 0.0 && spent() + step > p.max_ms) || MoveClock::late(AFTER_MS + step); };
 	Tree tree(net, p);

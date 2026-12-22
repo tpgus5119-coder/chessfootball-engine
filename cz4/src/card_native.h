@@ -18,6 +18,7 @@ class CardNative : public RefCounted {
 	std::vector<uint32_t> seen;   // 이번 경기에 나온 판 (az::pos_key) — AI 가 같은 판으로 돌아가는 수를 피한다 (fresh_pick)
 	size_t goal_mark = 0;          // 마지막 골이 난 때의 seen 길이 — 골 없이 오래 가면(막힘) AI 탐색에 Gumbel 무작위(시드)를 켠다
 	int goal_sum = 0;
+	int pick_slot = -1, pick_v = 0;   // 카드 모드: 화면이 고른 카드 (칸 0 킥|디펜스 · 1 무브 · 숫자 1~3 · 0 = 안 고름)
 	int fed_from = -1, fed_to = -1;   // 방금 패스 준 선수 → 받은 선수 (받은 선수가 공을 쥔 채 아직 아무것도 안 한 동안만)
 	cf::V2 fed_at = cf::UNPLACED;   // 준 선수가 패스한 자리 — 그 자리에 그대로면 바로 되돌려주지 않는다 (자리를 옮겼으면 주고 뛰고 받기)
 	cf::card::az::KeeperJobs keeper_tally;   // 키퍼 임무 셈 (card_tactic.h)
@@ -43,6 +44,11 @@ public:
 	int path_check(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 그리는 길 (이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
 	Array shot_tiles(int uid) const;   // 슛이 이기는 길로 닿는 골대 칸 (Vector2i)
 	void force_end_turn();
+	void set_cards(bool on);              // 카드 모드 (실험실) 켜기 · 손패 6장씩
+	void card_pick(int slot, int v);      // 화면이 고른 카드 (v 0 = 안 고름)
+	Dictionary card_info() const;
+	bool card_discard(int slot, int v);
+	bool card_any(int uid, int exclude) const;
 	void dev_set(int uid, int x, int y, int stance);
 	void dev_ball(int owner, int x, int y, int turn_team);
 	void dev_pos(int uid, int position);

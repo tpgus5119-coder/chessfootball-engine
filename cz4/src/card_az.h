@@ -186,9 +186,10 @@ struct MoveClock {
 	static bool on();
 	static bool late(double keep_ms = 0.0);   // 끝까지 keep_ms 도 안 남았는가 (안 켜져 있으면 늘 거짓)
 };
-constexpr double MOVE_MS = 750.0;        // 대표님 「1초까지」 — 실제 최대 900 ms 아래로 여유
-constexpr double SEARCH_MS = 400.0;      // 첫 탐색
-constexpr double AFTER_MS = 150.0;       // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
+constexpr double WORK_PER_MS = 395.0;   // 이 맥(M 시리즈) 한 코어가 1 ms 에 하는 수 놓기 횟수 (12-23 실측: 경기 123수 CPU 시간 회귀 0.00253 ms/번) — 한도는 ms 로 적고 횟수(g_work)로 잰다: 부하·컴퓨터 빠르기와 무관하게 같은 판이면 같은 수
+constexpr double MOVE_MS = 240.0;        // 대표님 「1초까지」 — 이 맥보다 4배 느린 PC 에서도 약 960 ms (이 맥 실측 한 수 평균 31 · 최대 207 ms)
+constexpr double SEARCH_MS = 160.0;      // 첫 탐색
+constexpr double AFTER_MS = 60.0;        // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
 
 struct Result {
 	bool found = false;

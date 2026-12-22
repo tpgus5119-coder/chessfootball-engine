@@ -15,12 +15,19 @@ namespace ck = cf::card;
 
 static ck::az::Net g_card_net;   // 프로세스에 망 하나
 // 화면과 주고받는 수: [종류, uid, x, y, 다섯째] 5칸 — 다섯째 = 강하게 (0 보통 · 1 강하게 — 12-15 · 옛 스킬 칸)
-static void put_action(PackedInt32Array &out, const ck::Action &a) {
+// 카드 모드(실험실): 다섯째 = 카드 숫자 (AI 수 · 버리기 t 6 = uid 칸·다섯째 숫자) — 화면이 고른 카드(g_pick)는 actions() 가 걸러 다섯째 0 으로 준다
+static void put_action(PackedInt32Array &out, const ck::Action &a, bool card = false) {
 	out.push_back(a.t);
 	out.push_back(a.uid);
 	out.push_back(a.dest.x);
 	out.push_back(a.dest.y);
-	out.push_back(a.strong);
+	out.push_back(card ? a.card : a.strong);
+}
+static int card_of(const ck::State &s, int sk, int pick) { return s.cards ? (sk > 0 ? sk : pick) : 0; }   // 카드 모드: sk 칸 = 카드 숫자 · 0 = 화면이 고른 카드 (pick_v)
+static ck::Action make_act(const ck::State &s, int t, int uid, int dx, int dy, int sk, int pick) {
+	ck::Action a{ t, uid, { dx, dy }, s.cards ? 0 : sk };
+	a.card = card_of(s, sk, pick);
+	return a;
 }
 
 void CardNative::_bind_methods() {
@@ -31,6 +38,11 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("stat_info", "position", "bonus"), &CardNative::stat_info);
 	ClassDB::bind_method(D_METHOD("dev_stam", "uid", "stam"), &CardNative::dev_stam);
 	ClassDB::bind_method(D_METHOD("get_state"), &CardNative::get_state);
+	ClassDB::bind_method(D_METHOD("set_cards", "on"), &CardNative::set_cards);
+	ClassDB::bind_method(D_METHOD("card_pick", "slot", "v"), &CardNative::card_pick);
+	ClassDB::bind_method(D_METHOD("card_info"), &CardNative::card_info);
+	ClassDB::bind_method(D_METHOD("card_discard", "slot", "v"), &CardNative::card_discard);
+	ClassDB::bind_method(D_METHOD("card_any", "uid", "exclude"), &CardNative::card_any);
 	ClassDB::bind_method(D_METHOD("actions"), &CardNative::actions);
 	ClassDB::bind_method(D_METHOD("apply", "t", "uid", "dx", "dy", "sk", "path"), &CardNative::apply, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("events"), &CardNative::events);
@@ -244,18 +256,69 @@ PackedInt32Array CardNative::actions() const {
 	std::vector<ck::Action> acts;
 	ck::enumerate_actions(state, acts);
 	PackedInt32Array out;
-	for (const ck::Action &a : acts)
+	for (const ck::Action &a : acts) {
+		if (state.cards && state.phase == cf::PLAY && a.t != ck::A_DISCARD && a.card && (a.card != pick_v || ck::card_slot(a.t) != pick_slot))
+			continue;   // 카드 모드: 고른 카드로 두는 수만 (태세 끄기 = 카드 없음 · 늘)
+		if (state.cards && a.t == ck::A_DISCARD)
+			continue;   // 버리기는 card_info().stuck · card_discard
 		put_action(out, a);
+	}
 	return out;
+}
+
+void CardNative::set_cards(bool on) {
+	state.cards = on ? 1 : 0;
+	state.hand[0] = state.hand[1] = 0x3F;
+	pick_slot = -1, pick_v = 0;
+	note();
+}
+void CardNative::card_pick(int slot, int v) { pick_slot = v > 0 ? slot : -1, pick_v = v > 0 ? v : 0; }
+// {on · hand [팀0 비트, 팀1 비트] (칸·3 + 숫자 − 1) · role [팀0, 팀1] (0 공격 = 칸 0 이 킥 · 1 수비 = 디펜스) · pick [칸, 숫자] · stuck = 쓸 카드가 없어 버려야 함}
+Dictionary CardNative::card_info() const {
+	Dictionary d;
+	d["on"] = state.cards != 0;
+	Array h, r, pk;
+	h.push_back(state.hand[0]), h.push_back(state.hand[1]);
+	r.push_back(state.role[0]), r.push_back(state.role[1]);
+	pk.push_back(pick_slot), pk.push_back(pick_v);
+	d["hand"] = h, d["role"] = r, d["pick"] = pk;
+	bool stuck = false;
+	if (state.cards && state.phase == cf::PLAY) {
+		std::vector<ck::Action> v;
+		ck::enumerate_actions(state, v);
+		stuck = !v.empty() && v[0].t == ck::A_DISCARD;
+	}
+	d["stuck"] = stuck;
+	return d;
+}
+// 카드 고르기와 상관없이 그 선수(uid −1 = exclude 말고 아무 우리 선수)가 둘 수 있는 수가 있나 — 선수 모드 동료에게 넘기기
+bool CardNative::card_any(int uid, int exclude) const {
+	std::vector<ck::Action> v;
+	ck::enumerate_actions(state, v);
+	for (const ck::Action &a : v)
+		if (a.t != ck::A_DISCARD && a.uid >= 0 && (uid >= 0 ? a.uid == uid : a.uid != exclude))
+			return true;
+	return false;
+}
+bool CardNative::card_discard(int slot, int v) {
+	ck::Action a;
+	a.t = ck::A_DISCARD, a.uid = slot, a.card = v;
+	const bool ok = state.cards && ck::apply_action(state, a);
+	if (ok) {
+		pick_slot = -1, pick_v = 0;
+		last_events.clear();
+		note();
+	}
+	return ok;
 }
 
 // 수 하나를 s 에 둔다 (apply·preview 공용): 그린 길 그대로, 안 그린 길(AI 수·탭)은 결과가 다른 길 후보 중 망 가치가 가장 높은 길 (망이 없으면 엔진 기본 길).
 // sk = 강하게 (0 보통 · 1 강하게 · 그 밖 거절)
-static bool run_action(ck::State &s, int t, int uid, int dx, int dy, int sk, const Array &path, std::vector<ck::Event> &ev) {
-	if (sk < 0 || sk > 1)
+static bool run_action(ck::State &s, int t, int uid, int dx, int dy, int sk, const Array &path, std::vector<ck::Event> &ev, int pick) {
+	if (sk < 0 || sk > (s.cards ? 3 : 1))
 		return false;
 	std::vector<cf::V2> drawn = to_path(path);
-	const ck::Action a{ t, uid, { dx, dy }, sk };
+	const ck::Action a = make_act(s, t, uid, dx, dy, sk, pick);
 	if (drawn.empty() && g_card_net.loaded())
 		ck::value_path(s, a, ck::az::state_value, &g_card_net, drawn);
 	ck::g_events = &ev;
@@ -270,8 +333,10 @@ bool CardNative::apply(int t, int uid, int dx, int dy, int sk, const Array &path
 	std::vector<ck::Event> ev;
 	keeper_tally.see(state);
 	const ck::State before = state;
-	const bool ok = run_action(state, t, uid, dx, dy, sk, path, ev);
+	const bool ok = run_action(state, t, uid, dx, dy, sk, path, ev, pick_v);
 	last_events = to_events(ev);
+	if (ok && state.cards)
+		pick_slot = -1, pick_v = 0;   // 카드 모드: 낸 카드는 손에서 나감 — 다음 수는 다시 고름
 	if (ok) {
 		keeper_tally.act(before, ck::Action{ t, uid, { dx, dy } }, state);
 		note();
@@ -287,7 +352,7 @@ bool CardNative::apply(int t, int uid, int dx, int dy, int sk, const Array &path
 Array CardNative::preview(int t, int uid, int dx, int dy, int sk, const Array &path) const {
 	ck::State c = state;
 	std::vector<ck::Event> ev;
-	const bool ok = run_action(c, t, uid, dx, dy, sk, path, ev);   // apply 와 같다 — 경합 미리보기가 실제와 같게
+	const bool ok = run_action(c, t, uid, dx, dy, sk, path, ev, pick_v);   // apply 와 같다 — 경합 미리보기가 실제와 같게
 	// 사건 10 = 길 끝 남은 힘 (화면 미리보기 전용) — a 그 선수 · at 끝 칸 · va 남은 힘.
 	// 드리블 = 드리블 뒤 버티는 힘 · 패스 = 받은 선수 버티는 힘 (엔진 hold 그대로) · 이동 = 이동 힘 − 지나간 몸 디펜스 (run_zones 와 같은 셈의 결과 사건)
 	// 슛은 골대 칸 사건(2 골 · 9 막힘)이 이미 남은 힘을 준다
@@ -311,7 +376,7 @@ int CardNative::path_check(int t, int uid, int dx, int dy, const Array &path, in
 		return 0;
 	ck::State c = state;
 	ck::g_path = &drawn;
-	const bool ok = ck::apply_action(c, ck::Action{ t, uid, { dx, dy }, sk ? 1 : 0 });
+	const bool ok = ck::apply_action(c, make_act(state, t, uid, dx, dy, sk ? (state.cards ? sk : 1) : 0, pick_v));
 	ck::g_path = nullptr;
 	return ok ? 2 : ck::path_can_continue(state, t, uid, drawn) ? 1 : 0;
 }
@@ -336,14 +401,18 @@ void CardNative::force_end_turn() {
 int CardNative::act_range(int uid, int want, int sk) const {
 	if (uid < 0 || uid >= cf::PLAYERS)
 		return 0;
-	return ck::act_range(state, state.players[uid], want == 0 ? ck::C_KICK : want == 3 ? ck::C_SHOT : ck::C_MOVE, sk == 1);
+	const int ct = want == 1 ? ck::A_MOVE : ck::A_PASS;
+	const ck::CardMod cm(uid, sk > 0 || ck::card_slot(ct) == pick_slot ? card_of(state, sk, pick_v) : 0, ct);
+	return ck::act_range(state, state.players[uid], want == 0 ? ck::C_KICK : want == 3 ? ck::C_SHOT : ck::C_MOVE, !state.cards && sk == 1);
 }
 
 // 그 선수의 판정 힘 (use = card.h Use: 0 패스 · 1 슛 · 2 이동 · 3 드리블 · 4 태세 · dist = 킥 거리) · sk = 강하게 (1 = +1 · 태세 아님)
 int CardNative::act_power(int uid, int use, int dist, int sk) const {
 	if (uid < 0 || uid >= cf::PLAYERS)
 		return 0;
-	return ck::act_power(state, state.players[uid], use, dist, sk == 1);
+	const int ct = use == ck::U_PASS || use == ck::U_SHOT ? ck::A_PASS : use == ck::U_STANCE ? ck::A_STANCE : ck::A_MOVE;
+	const ck::CardMod cm(uid, sk > 0 || ck::card_slot(ct) == pick_slot ? card_of(state, sk, pick_v) : 0, ct);
+	return ck::act_power(state, state.players[uid], use, dist, !state.cards && sk == 1);
 }
 
 bool CardNative::ai_load(const PackedByteArray &bytes) { return g_card_net.load_mem(bytes.ptr(), size_t(bytes.size())); }
@@ -424,7 +493,7 @@ bool CardNative::role_ok(int uid, int role, int t, int x, int y) const {
 // 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」) — 엔진 why_not 그대로 (ok = 열거 · 길 주면 그 길로 apply)
 Dictionary CardNative::why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const {
 	const std::vector<cf::V2> drawn = to_path(path);
-	const ck::WhyNot w = ck::why_not(state, t, uid, cf::V2{ dx, dy }, drawn.empty() ? nullptr : &drawn, sk ? 1 : 0);
+	const ck::WhyNot w = ck::why_not(state, t, uid, cf::V2{ dx, dy }, drawn.empty() ? nullptr : &drawn, state.cards ? card_of(state, sk, pick_v) : sk ? 1 : 0);
 	auto arr = [](const std::vector<cf::V2> &v) {
 		Array a;
 		for (const cf::V2 &p : v)
@@ -583,6 +652,20 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 	ck::az::g_team_tac[1] = tac_of[1];
 	p.uid_mask = only_uid >= 0 ? 1u << only_uid : exclude_uid >= 0 ? ~(1u << exclude_uid) : 0u;
 	PackedInt32Array out;
+	if (state.cards && state.phase == cf::PLAY) {   // 카드 모드: 쓸 카드가 없으면 버리기 — 포인트를 넘지 않는 가장 큰 숫자부터 (없으면 가장 작은 것 · 손 규칙)
+		std::vector<ck::Action> v;
+		ck::enumerate_actions(state, v);
+		if (!v.empty() && v[0].t == ck::A_DISCARD) {
+			const ck::Action *best = nullptr;
+			for (const ck::Action &a : v) {
+				const bool fit = a.card <= state.pts;
+				if (!best || (fit && (best->card > state.pts || a.card > best->card)) || (!fit && best->card > state.pts && a.card < best->card))
+					best = &a;
+			}
+			put_action(out, *best, true);
+			return out;
+		}
+	}
 	ck::az::Result r = ck::az::search(state, g_card_net, p);
 	if (!r.found)
 		return out;
@@ -601,7 +684,30 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 		ck::az::meaning_pick(state, g_card_net.loaded() ? &g_card_net : nullptr, r.action, p.uid_mask);
 	if (exclude_uid >= 0 && only_uid < 0 && state.phase == cf::PLAY)
 		feed_user(r, exclude_uid);
-	put_action(out, r.action);
+	if (state.cards && state.phase == cf::PLAY && r.action.t >= ck::A_MOVE && r.action.t <= ck::A_STANCE) {   // 뒤처리가 카드 없이 바꾼 수 = 같은 수의 손패 카드 (2 → 1 → 3) · 그 수가 합법이 아니면 탐색 수
+		std::vector<ck::Action> v;
+		ck::enumerate_actions(state, v);
+		const ck::Action *hit = nullptr;
+		for (const ck::Action &a : v)
+			if (a.t == r.action.t && a.uid == r.action.uid && (a.t == ck::A_SHOT || a.t == ck::A_STANCE || a.dest == r.action.dest)) {
+				if (a.card == r.action.card) {
+					hit = &a;
+					break;
+				}
+				const int rank[4] = { 0, 2, 3, 1 };
+				if (!hit || rank[a.card] > rank[hit->card])
+					hit = &a;
+			}
+		if (hit)
+			r.action = *hit;
+		else
+			for (const ck::Action &a : r.acts)
+				if (a.card) {
+					r.action = a;
+					break;
+				}
+	}
+	put_action(out, r.action, state.cards != 0);
 	return out;
 }
 
