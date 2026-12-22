@@ -39,7 +39,7 @@ jobs:
       - shell: bash
         run: |
           curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/$GV/Godot_v${GV}_win64.exe.zip
-          unzip -q g.zip
+          7z x -y g.zip > /dev/null
           cd cz4/win
           ../../Godot_v${GV}_win64_console.exe --headless --path . --import > imp.log 2>&1 || true
           ../../Godot_v${GV}_win64_console.exe --headless --path . --script res://t.gd 2>&1 | tee run.log
