@@ -1,0 +1,47 @@
+name: winbuild
+# 윈도우용 엔진 dll 을 mingw 로 교차 빌드하고, 진짜 윈도우에서 Godot 4.7.1 로 불러 AI 끼리 한 판 끝까지 둬 본다
+# (게임 그림·망은 쓰지 않는다 — 엔진 소스 cz4/src 와 작은 시험 cz4/win 만)
+on:
+  push:
+    branches: [winbuild]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GV: 4.7.1-stable
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq g++-mingw-w64-x86-64-posix scons unzip
+      - run: |
+          mkdir b && cp cz4/win/SConstruct b/ && cp -r cz4/src b/src
+          git clone -q https://github.com/godotengine/godot-cpp b/godot-cpp && git -C b/godot-cpp checkout -q 7e18e40
+          curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/$GV/Godot_v${GV}_linux.x86_64.zip
+          unzip -q g.zip && ./Godot_v${GV}_linux.x86_64 --headless --dump-extension-api && mv extension_api.json b/
+          cd b && scons -j4 platform=windows use_mingw=yes arch=x86_64 target=template_release custom_api_file=extension_api.json
+          ls -l bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dll
+          path: b/bin/*.dll
+          retention-days: 1
+  run:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: dll, path: cz4/win/bin}
+      - shell: bash
+        run: |
+          curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/$GV/Godot_v${GV}_win64.exe.zip
+          unzip -q g.zip
+          cd cz4/win
+          ../../Godot_v${GV}_win64_console.exe --headless --path . --import > imp.log 2>&1 || true
+          ../../Godot_v${GV}_win64_console.exe --headless --path . --script res://t.gd 2>&1 | tee run.log
+          grep -q 'CFWIN moves=' run.log
+          ! grep -q 'SCRIPT ERROR' run.log

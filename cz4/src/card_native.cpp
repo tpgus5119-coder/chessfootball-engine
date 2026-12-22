@@ -63,6 +63,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("role_info"), &CardNative::role_info);
 	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
 	ClassDB::bind_method(D_METHOD("slot_info", "tac"), &CardNative::slot_info);
+	ClassDB::bind_method(D_METHOD("job_fit", "tac", "slot", "job"), &CardNative::job_fit);
 	ClassDB::bind_method(D_METHOD("set_pref", "uid", "group"), &CardNative::set_pref);
 	ClassDB::bind_method(D_METHOD("fix_slot", "uid", "slot"), &CardNative::fix_slot);
 	ClassDB::bind_method(D_METHOD("get_pref", "uid"), &CardNative::get_pref);
@@ -495,6 +496,10 @@ Array CardNative::formation(int team) {
 		out.append(Array::make(uid, team == cf::HOME ? sl.t.x : cf::W - 1 - sl.t.x, sl.t.y, sl.group, sl.name_role, so[i]));
 	}
 	return out;
+}
+
+int CardNative::job_fit(int tac, int slot, int job) const {
+	return ck::az::job_fit(tac, slot, job);
 }
 
 Array CardNative::slot_info(int tac) const {

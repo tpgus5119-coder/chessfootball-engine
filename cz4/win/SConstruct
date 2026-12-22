@@ -1,0 +1,13 @@
+#!/usr/bin/env python
+# 체스축구 C++ 코어 (GDExtension) 빌드 — godot-cpp를 4.7.1 API 명세로 함께 컴파일한다
+#   빌드: cd gdext && scons platform=macos target=template_release custom_api_file=extension_api.json
+env = SConscript("godot-cpp/SConstruct")
+env.Append(CPPPATH=["src/"])
+# GDScript VM과 비트 단위 동일한 부동소수점 (동일성 검증 계약) — FMA 융합 금지
+env.Append(CCFLAGS=["-ffp-contract=off"])
+sources = Glob("src/*.cpp")
+library = env.SharedLibrary(
+    "bin/libchessfootball{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
+    source=sources,
+)
+Default(library)

@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "chessfootball_init"
+compatibility_minimum = "4.7"
+[libraries]
+macos.debug = "res://bin/libchessfootball.macos.template_release.universal.dylib"
+macos.release = "res://bin/libchessfootball.macos.template_release.universal.dylib"
+windows.debug.x86_64 = "res://bin/libchessfootball.windows.template_release.x86_64.dll"
+windows.release.x86_64 = "res://bin/libchessfootball.windows.template_release.x86_64.dll"

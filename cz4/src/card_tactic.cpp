@@ -1415,7 +1415,7 @@ const int SLOT_ROLES2[TAC_N + 1][PER_TEAM][4] = {   // 6대6 (12-15): 자리 4 =
 };
 // 자리 맞는 직업 [전술 + 1][자리][직업 번호 0~15] — 0 안 맞음 · 1 보통 · 2 잘 맞음. 12-14 측정으로 채움 (docs/전술_1213.md 직업×자리 180칸 — 64탐색 6,000판 ·
 //   같은 자리 평균 대비 승률 효과가 95 % 폭의 1.5배 넘게 0 에서 먼 칸만 · 나머지 보통). 전술 없음 = 세 전술 모두 같은 쪽으로 뚜렷한 키퍼 칸만 (헌터 +21~24 · 스프린터 −13~−14 %p)
-int JOB_FIT[TAC_N + 1][PER_TEAM][16];
+int JOB_FIT[TAC_N + 1][PER_TEAM][17];   // 16 스크리너 = 모두 1 보통 [미측정 — 12-16 새 직업, 직업×자리 표를 다시 잴 때 채운다]
 struct FitInit {
 	FitInit() {
 		for (auto &a : JOB_FIT)
@@ -1509,7 +1509,7 @@ void formation_of(int tac, Slot out[PER_TEAM]) {
 
 int job_fit(int tac, int slot, int position) {
 	const int k = tac >= 0 && tac < TAC_N ? tac + 1 : 0;
-	return slot >= 0 && slot < PER_TEAM && position >= 0 && position < 16 ? JOB_FIT[k][slot][position] : 1;
+	return slot >= 0 && slot < PER_TEAM && position >= 0 && position <= 16 ? JOB_FIT[k][slot][position] : 1;
 }
 
 // 직업 계열 → 묶음 (화면 선호 첫 값과 같은 규칙 — family_of): 킥 계열 = 공격 · 디펜스 계열 = 수비 · 무브·체력 계열·신입생 = 미드
