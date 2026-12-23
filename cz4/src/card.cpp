@@ -252,7 +252,13 @@ static bool boosted(const State &s, const Player &p) { return boost_lv(s, p) > 0
 // 멀티: 행동을 시작하는 순간(그 행동 체력을 쓰기 전) 체력이 가득이면 그 행동 힘 +1 · 범위 +1 (태세 = 힘만 — 존·태클).
 // pay_point 가 체력을 쓰기 전에 g_multi 에 적어 두어, 체력을 쓴 뒤 같은 행동 안의 힘(이동 끝 태클·태세 존)도 +1
 static thread_local int g_multi = -1;
-static thread_local int g_strong = -1;   // 지금 강하게 두는 선수 uid (apply_action·열거 안에서만 — 힘·범위 +1)
+static thread_local int g_strong = -1;
+// 카드 모드 보정 — g_cu = 그 선수 uid (−2 = 두는 팀 모두 · 열거) · g_cm = −1·0·+1 · g_cc = 쓰임 (0 킥 · 1 무브 · 2 태세 · −1 모두) · g_card·g_cslot = pay_point 가 쓸 카드
+static thread_local int g_cu = -1, g_cm = 0, g_cc = -1, g_card = 0, g_cslot = 0;
+static bool card_hit(const State &s, const Player &p, int cls) { return (p.uid == g_cu || (g_cu == -2 && p.team == s.turn_team)) && (g_cc < 0 || g_cc == cls); }
+static int card_cls(int t) { return t == A_PASS || t == A_SHOT ? 0 : t == A_STANCE ? 2 : 1; }
+CardMod::CardMod(int uid, int card, int t) : sv{ g_cu, g_cm, g_cc } { g_cu = card > 0 ? uid : -1, g_cm = card - 2, g_cc = card_cls(t); }
+CardMod::~CardMod() { g_cu = sv[0], g_cm = sv[1], g_cc = sv[2]; }   // 지금 강하게 두는 선수 uid (apply_action·열거 안에서만 — 힘·범위 +1)
 struct StrongGuard {   // 그 범위 안에서만 강하게 셈 (-1 = 보통)
 	int sv;
 	explicit StrongGuard(int u) : sv(g_strong) { g_strong = u; }
@@ -393,6 +399,8 @@ static int power(const State &s, const Player &p, int use, int dist) {
 	v += multi_bonus(p);   // 멀티 (태세 힘 포함)
 	if (use != U_STANCE && p.uid == g_strong)
 		v += 1;   // 강하게 = 힘 +1 (태세 힘은 아님)
+	if (g_cu != -1 && card_hit(s, p, kick ? 0 : use == U_STANCE ? 2 : 1))
+		v += g_cm;   // 카드 모드: 1 = −1 · 2 = 그대로 · 3 = +1
 	if (kick || use == U_DRIBBLE || use == U_MOVE)
 		v += 1 - std::max(1, dist);   // 공 없는 이동도 같은 감쇠 — 몸 통과 경합 힘
 	return std::max(use == U_STANCE ? 0 : 1, v);
@@ -416,6 +424,8 @@ int act_range(const State &s, const Player &p, int want, bool strong) {
 	r -= mark_lv(s, p);   // 마커 −1·−2 (12×8 기본 범위 4·5 라 늘 2 이상 남는다)
 	if (p.uid == g_strong)
 		r += 1;   // 강하게 = 범위 +1
+	if (g_cu != -1 && card_hit(s, p, want == C_MOVE ? 1 : 0))
+		r += g_cm;   // 카드 모드 범위 ±1
 	return std::max(1, r);
 }
 
@@ -591,6 +601,7 @@ static void restart_half(State &s, int scorer) {
 	s.hold = 0;
 	s.touch_team = -1;
 	s.touch_mask = 0;
+	s.hand[0] = s.hand[1] = 0x3F;   // 카드 모드: 골 뒤 두 팀 새로 받음
 	s.first_team = scorer;   // first_team = 공 없는 쪽 (kickoff_turn 은 그 상대 차례)
 	s.role[scorer] = R_DEF;
 	s.role[opponent(scorer)] = R_ATK;
@@ -742,9 +753,57 @@ static bool any_action(const State &s) {
 	return !v.empty();
 }
 
+static void card_enum(const State &s, std::vector<Action> &out);
+static void card_discards(const State &s, std::vector<Action> &out);
 // 둘 수가 없으면 그 차례는 저절로 끝 (차례 끝 수는 없다)
 static void refresh_if_stuck(State &s) {
-	if (s.phase != PLAY || s.pts < 1 || any_action(s))
+	if (s.phase != PLAY || s.pts < 1)
+		return;
+	if (s.cards) {   // 카드 모드: 버리기도 없으면(지쳐서만 못 둠) 차례 넘김 — 수를 두는 중(카드 보정 켜짐)에 불려도 새 차례는 보정 없이 셈
+		for (const Player &p : s.players)   // 빠른 길: 한 걸음 이동이 되는 선수 + 낼 무브 카드 (거의 늘)
+			if (p.team == s.turn_team && p.placed() && !cant_act(p) && !kickoff_turn(s) && !(s.keeper == p.team && s.ball_owner >= 0))
+				for (int v = 1; v <= std::min(3, s.pts); v++) {
+					if (card_has(s, s.turn_team, 0, v) && s.ball_team() != p.team && !p.tai && s.ball_owner >= 0)
+						return;   // 디펜스 카드 + 태세 켤 선수
+					if (card_has(s, s.turn_team, 1, v))
+						for (const V2 &d : DIRS) {
+							const V2 t = p.pos + d;
+							if (in_bounds(t) && !player_at(s, t) && !is_goal(t))
+								return;
+						}
+				}
+		if (kickoff_turn(s) && s.pts >= 1 && (s.hand[s.turn_team] & 0x9))   // 킥오프: 킥 1·무브 1 이 있으면 (2·3 은 아래 셈)
+			for (const Player &p : s.players)
+				if (p.team == s.turn_team && p.placed() && !cant_act(p))
+					return;
+		if (s.ball_owner >= 0 && s.players[s.ball_owner].team == s.turn_team && !cant_act(s.players[s.ball_owner]))
+			for (int v = 1; v <= std::min(3, s.pts); v++)
+				if (card_has(s, s.turn_team, 0, v)) {   // 킥 카드 + 공 임자의 패스·슛 (그 선수만 열거)
+					const int sv0[3] = { g_cu, g_cm, g_cc };
+					g_cu = s.ball_owner, g_cm = v - 2, g_cc = 0;
+					std::vector<Action> k;
+					enumerate_raw(s, k, false, s.ball_owner);
+					g_cu = sv0[0], g_cm = sv0[1], g_cc = sv0[2];
+					for (const Action &x : k)
+						if (x.t == A_PASS || x.t == A_SHOT)
+							return;
+				}
+		const int sv[5] = { g_cu, g_cm, g_cc, g_card, g_cslot };
+		g_cu = -1, g_cm = 0, g_cc = -1, g_card = 0, g_cslot = 0;
+		std::vector<Action> v;
+		card_enum(s, v);   // 규칙 거름(성·골대 곁)은 다 막히면 안 막으니 빈지 아닌지는 같다
+		if (v.empty())
+			card_discards(s, v);
+		g_cu = sv[0], g_cm = sv[1], g_cc = sv[2], g_card = sv[3], g_cslot = sv[4];
+		static thread_local int pass_depth = 0;   // 두 팀 다 지쳐서만 못 두는 판(회복 없는 시험판) — 넘김이 끝없이 돌지 않게 한 바퀴만
+		if (v.empty() && pass_depth < 2) {
+			++pass_depth;
+			end_turn(s);
+			--pass_depth;
+		}
+		return;
+	}
+	if (any_action(s))
 		return;
 	end_turn(s);
 }
@@ -836,6 +895,7 @@ static inline bool ball_wins(int ball, int def) { return ball >= def; }
 static bool zone_contest(State &s, const Player &atk, int atk_val, int du, V2 tile, int dv) {
 	const bool win = ball_wins(atk_val, dv);
 	emit({ 0, atk.uid, du, tile, atk_val, dv, win ? 1 : 0, {} });
+	combo_win(s, win ? atk.team : s.players[du].team, win ? atk.uid : du, win ? du : atk.uid);
 	if (win)
 		release(s.players[du]);
 	return win;
@@ -1506,6 +1566,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 			met[qu] = true;
 			const bool win = body_wins(s, team, val, ph);
 			emit({ 7, uid, qu, t, val, ph, win ? 1 : 0, {} });
+			combo_win(s, win ? team : q->team, win ? uid : qu, win ? qu : uid);
 			if (!win) {
 				if (zone) {
 					take_ball(s, qu, true, ph - val);   // 남은 힘 = 디펜스 − 공 힘
@@ -1526,6 +1587,7 @@ static void tackle_do(State &s, int tuid, int tv) {
 	const int hv = hold_now(s);
 	const bool win = !ball_wins(hv, tv) || spent_out(h);
 	emit({ 0, tuid, h.uid, h.pos, tv, hv, win ? 1 : 0, {} });
+	combo_win(s, win ? s.players[tuid].team : h.team, win ? tuid : h.uid, win ? h.uid : tuid);
 	if (win) {
 		take_ball(s, tuid, true, tv - hv);   // 남은 힘 = 태클 힘 − 버티는 힘
 	} else {
@@ -1558,16 +1620,28 @@ static bool may_carry(const State &s, const Player &p) {   // 공 임자 · 킥�
 
 // 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진 공짜 행동 = 포인트 0 · 체력 ENGINE_COST (engine_free).
 // 드리블·패스·슛은 태세가 풀린다 (keep = 이동·태세)
+int card_slot(int t) { return t == A_MOVE || t == A_DRIBBLE ? 1 : 0; }
+bool card_has(const State &s, int team, int slot, int v) { return (s.hand[team] >> (slot * 3 + v - 1)) & 1; }
+int card_count(const State &s, int team) { return __builtin_popcount(unsigned(s.hand[team])); }
+static void card_take(State &s, int team, int slot, int v) {   // 한 장 내기 · 0장 = 바로 6장 (차례 중간이라도 — 남은 포인트는 그대로)
+	s.hand[team] = (unsigned char)(s.hand[team] & ~(1u << (slot * 3 + v - 1)));
+	if (!s.hand[team])
+		s.hand[team] = 0x3F;
+}
 static void pay_point(State &s, int uid, bool keep = false) {
 	Player &p = s.players[uid];
 	g_multi = p.position == MULTI && p.fat <= 0 ? uid : -1;   // 멀티 판정 = 체력 쓰기 전
 	if (s.keeper == p.team)
 		s.keeper = -1;   // 공을 쥔 골대 칸 선수(그 팀에서 혼자 행동할 수 있음)가 행동 = 공을 손에서 뗌 (킥·드리블)
 	const int xs = g_strong == uid ? STRONG_STAM : 0;   // 강하게 = 체력 +1
+	const int cv = g_card;
+	g_card = 0;
+	if (cv > 0)   // 카드 모드: 카드 한 장 · 포인트 = 숫자 (엔진 공짜 = 포인트 0 [임시])
+		card_take(s, p.team, g_cslot, cv);
 	if (engine_free(s, p))
 		tire(s, uid, ENGINE_COST + xs), p.acted += 1;   // 엔진 공짜 행동 = 한 번으로 셈
 	else
-		s.pts -= act_cost(s, p), tire(s, uid, 1 + xs), p.acted += 1;
+		s.pts -= cv > 0 ? cv : act_cost(s, p), tire(s, uid, 1 + xs), p.acted += 1;
 	if (!keep)
 		release(p);
 }
@@ -1763,12 +1837,14 @@ static bool do_shot(State &s, int uid) {
 		s.players[gu].dmg += std::max(0, pow - multi_bonus(s.players[gu]));   // 남은 체력 = 판정 체력 − 슛 힘 (멀티 보탬도 막는 데 쓰임 · 원래 체력보다 늘지는 않음)
 		take_ball(s, gu, false);
 		s.keeper = keeper;
-		emit({ 9, keeper, gu, goal, goal_hp(s, keeper), pow, 0, {} });   // 사건 9 = 골대 칸 선수가 막음 (a = 그 팀 · b = 막은 선수 uid · at = 골대 칸 · va = 막은 뒤 남은 골대 체력 · vb = 슛 남은 힘)
+		emit({ 9, keeper, gu, goal, goal_hp(s, keeper), pow, 0, {} });
+		combo_win(s, keeper, gu, uid);   // 골대 경합 — 막은 쪽 승   // 사건 9 = 골대 칸 선수가 막음 (a = 그 팀 · b = 막은 선수 uid · at = 골대 칸 · va = 막은 뒤 남은 골대 체력 · vb = 슛 남은 힘)
 		after_action(s, team);   // 공을 잃었다 — 남은 포인트는 사라지고 상대 차례
 		return true;
 	}
 	s.goals[team] += 1;
 	emit({ 2, team, pow, goal, pow, 0, 1, {} });
+	combo_win(s, team, uid, gu);   // 골대 경합 — 넣은 쪽 승 · 실점 팀 0 (빈 골대 = 팀만)
 	s.turn_count += 1;   // 넣은 팀의 차례는 여기서 끝
 	if (!clock(s))
 		restart_half(s, team);
@@ -1843,6 +1919,33 @@ static bool apply_one(State &s, const Action &a) {
 static bool apply_core(State &s, const Action &a);
 static bool apply_plain(State &s, const Action &a);
 bool strong_kind(int t) { return t >= A_MOVE && t <= A_SHOT; }
+// 콤보 (12-23 · spec 5.11) — 늘 팀·선수 둘 다 센다, 강하게 잠금이 보는 단위만 combo_unit
+static inline unsigned char combo_up(unsigned char c) { return (unsigned char)std::min(COMBO_MAX, c + 1); }
+int combo_of(const State &s, int uid) {
+	if (uid < 0 || uid >= PLAYERS)
+		return 0;
+	return s.combo_unit ? s.combo_p[uid] : s.combo_t[s.players[uid].team];
+}
+void combo_win(State &s, int win_team, int win_uid, int lose_uid) {
+	if (win_team < 0 || win_team > 1)
+		return;
+	s.combo_t[win_team] = combo_up(s.combo_t[win_team]);
+	s.combo_t[opponent(win_team)] = 0;
+	if (win_uid >= 0)
+		s.combo_p[win_uid] = combo_up(s.combo_p[win_uid]);
+	if (lose_uid >= 0)
+		s.combo_p[lose_uid] = 0;
+}
+void combo_reset(State &s, int uid) {
+	if (uid < 0 || uid >= PLAYERS)
+		return;
+	s.combo_p[uid] = 0;
+	s.combo_t[s.players[uid].team] = 0;
+}
+void combo_mission(State &s, int uid, bool ok) {
+	if (uid >= 0 && uid < PLAYERS)
+		s.combo_p[uid] = ok ? combo_up(s.combo_p[uid]) : 0;
+}
 // 강하게: 이동·드리블·패스·슛 · 체력 = 보통 값(1 · 부스터 곁 −1) + STRONG_STAM 이상 (12-15 대표님) — 엔진도 같음 (공짜 값이 모자라면 보통 값)
 bool strong_ok(const State &s, const Action &a) {
 	if (!a.strong)
@@ -1850,15 +1953,51 @@ bool strong_ok(const State &s, const Action &a) {
 	if (s.phase != PLAY || !strong_kind(a.t) || a.uid < 0 || a.uid >= PLAYERS)
 		return false;
 	const Player &p = s.players[a.uid];
-	return stam(p) >= std::max(1, stam_cost(s, p, 1 + STRONG_STAM));
+	return combo_of(s, a.uid) >= COMBO_STRONG && stam(p) >= std::max(1, stam_cost(s, p, 1 + STRONG_STAM));
 }
+struct CardGuard {
+	int sv[5];
+	CardGuard(int u, int m, int cc, int card, int slot) : sv{ g_cu, g_cm, g_cc, g_card, g_cslot } { g_cu = u, g_cm = m, g_cc = cc, g_card = card, g_cslot = slot; }
+	~CardGuard() { g_cu = sv[0], g_cm = sv[1], g_cc = sv[2], g_card = sv[3], g_cslot = sv[4]; }
+};
+// 카드 모드 (12-22 대표님 카드 안): 수마다 손패 카드 한 장 — 포인트 = 숫자 · 1 = 세기·범위 −1 · 2 = 그대로 · 3 = +1 (태세 = 힘만) · 태세 끄기는 카드 없음
+// 버리기 = 쓸 카드가 없을 때만 — 포인트가 숫자만큼 줄고(0 아래 없음) 0 이면 차례 끝 · 0장 = 바로 6장
+static bool apply_card(State &s, const Action &a) {
+	if (a.t == A_DISCARD) {
+		if (a.uid < 0 || a.uid > 1 || a.card < 1 || a.card > 3 || !card_has(s, s.turn_team, a.uid, a.card) || s.pts < 1)
+			return false;
+		std::vector<Action> v;
+		enumerate_actions(s, v);
+		if (v.empty() || v[0].t != A_DISCARD)
+			return false;   // 쓸 카드가 있으면 못 버림
+		card_take(s, s.turn_team, a.uid, a.card);
+		s.pts = std::max(0, s.pts - a.card);
+		if (s.pts <= 0)
+			end_turn(s);
+		return true;
+	}
+	const bool off = a.t == A_STANCE && a.uid >= 0 && a.uid < PLAYERS && s.players[a.uid].tai && !s.players[a.uid].aut;
+	if (off || a.t < A_MOVE || a.t > A_STANCE)
+		return apply_plain(s, a);
+	if (a.card < 1 || a.card > 3 || s.pts < a.card || !card_has(s, s.turn_team, card_slot(a.t), a.card))
+		return false;
+	const CardGuard cg(a.uid, a.card - 2, card_cls(a.t), a.card, card_slot(a.t));
+	return apply_plain(s, a);
+}
+thread_local unsigned long long g_work = 0;
 bool apply_action(State &s, const Action &a) {
+	g_work++;
+	if (s.cards && s.phase == PLAY && !a.strong)
+		return apply_card(s, a);
 	if (!a.strong)
 		return apply_plain(s, a);
 	if (!strong_ok(s, a))
 		return false;
 	const StrongGuard sg(a.uid);
-	return apply_plain(s, a);
+	if (!apply_plain(s, a))
+		return false;
+	combo_reset(s, a.uid);   // 강하게를 쓰면 콤보 0 (그 수의 경합 셈 뒤 — 12-23)
+	return true;
 }
 static bool apply_plain(State &s, const Action &a) {
 	if (g_trial || s.phase != PLAY)
@@ -2096,7 +2235,67 @@ static void add_strong(const State &s, std::vector<Action> &out) {
 	}
 }
 
+// 카드 모드 열거: 손에 있는 숫자마다 그 보정으로 다시 열거 (같은 수라도 카드가 다르면 다른 수) · 쓸 카드가 없으면 버리기만
+static void card_enum(const State &s, std::vector<Action> &out) {
+	enumerate_raw(s, out);
+	std::vector<Action> all, v;
+	const int tm = s.turn_team;
+	for (const Action &a : out)   // 태세 끄기 = 카드 없음
+		if (a.t == A_STANCE && s.players[a.uid].tai && !s.players[a.uid].aut)
+			all.push_back(a);
+	for (int c = 1; c <= 3 && c <= s.pts; c++) {
+		if (!card_has(s, tm, 0, c) && !card_has(s, tm, 1, c))
+			continue;
+		{
+			const CardGuard cg(-2, c - 2, -1, 0, 0);
+			enumerate_raw(s, v);
+		}
+		for (Action a : v) {
+			if (a.t < A_MOVE || a.t > A_STANCE || !card_has(s, tm, card_slot(a.t), c) || (a.t == A_STANCE && s.players[a.uid].tai && !s.players[a.uid].aut))
+				continue;
+			a.card = c;
+			all.push_back(a);
+		}
+	}
+	out.swap(all);
+}
+static void card_discards(const State &s, std::vector<Action> &out) {
+	if (!s.cards || s.phase != PLAY || s.pts < 1 || !out.empty())
+		return;
+	{   // 못 두는 까닭이 체력뿐이면(체력이 있다면 쓸 카드가 있음) 버리지 않고 차례만 넘김 (12-22 대표님 확정)
+		State u = s;
+		for (Player &p : u.players)
+			if (p.team == u.turn_team)
+				p.fat = 0;
+		std::vector<Action> v;
+		card_enum(u, v);
+		if (!v.empty())
+			return;
+	}
+	for (int k = 0; k < 2; k++)
+		for (int c = 1; c <= 3; c++)
+			if (card_has(s, s.turn_team, k, c)) {
+				Action a;
+				a.t = A_DISCARD, a.uid = k, a.card = c;
+				out.push_back(a);
+			}
+}
 void enumerate_actions(const State &s, std::vector<Action> &out) {
+	struct Tail { const State &s; std::vector<Action> &o; ~Tail() { card_discards(s, o); } } tail{ s, out };
+	if (s.cards && s.phase == PLAY && g_cu == -1) {
+		card_enum(s, out);
+		if (g_trial || out.empty())
+			return;
+		std::vector<Action> keep;
+		const Bodies bd(s);
+		const int ring = goal_ring(s, s.turn_team);
+		for (const Action &a : out)
+			if (!may_break(s, a, bd, ring) || !trial_breaks(s, a))
+				keep.push_back(a);
+		if (!keep.empty())
+			out.swap(keep);
+		return;
+	}
 	enumerate_raw(s, out);
 	add_strong(s, out);
 	if (s.phase != PLAY || g_trial || out.empty())
@@ -2238,7 +2437,7 @@ static bool in_enum(const State &s, const Action &a) {
 	if (!have || std::memcmp(&last, &s, sizeof(State)) != 0)
 		last = s, have = true, enumerate_actions(s, v);
 	for (const Action &b : v)
-		if (b.t == a.t && b.uid == a.uid && b.strong == a.strong && (a.t == A_SHOT || b.dest == a.dest))
+		if (b.t == a.t && b.uid == a.uid && b.strong == a.strong && b.card == a.card && (a.t == A_SHOT || b.dest == a.dest))
 			return true;
 	return false;
 }
@@ -2278,12 +2477,16 @@ static WhyRun why_run(const Foe &f, const Tiles &T, const std::vector<V2> &p) {
 
 WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *given, int strong) {
 	WhyNot w;
+	const int cardv = s.cards ? strong : 0;   // 카드 모드: strong 칸 = 카드 숫자 1~3
+	if (s.cards)
+		strong = 0;
 	if (uid < 0 || uid >= PLAYERS || t < A_MOVE || t > A_STANCE || (strong && !strong_kind(t))) {
 		w.reason = "차례";
 		return w;
 	}
 	const Player &p = s.players[uid];
 	Action a{ t, uid, dest, strong ? 1 : 0 };
+	a.card = cardv;
 	if (t == A_STANCE)
 		a.dest = p.pos;
 	if (t == A_SHOT)
@@ -2304,6 +2507,7 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 	} else
 		w.ok = in_enum(s, a);
 	const StrongGuard sg(a.strong ? uid : -1);   // 강하게 = 아래 힘·범위 셈도 +1 (열거·apply 는 위에서 끝)
+	const CardMod cm(uid, cardv, t);
 	// 기준 길 (힘 셈) — 열거와 같은 Foe · 출발 칸(골대 안 = 두 칸) · 범위
 	auto pick = [&]() -> bool {   // 길 셈을 했으면 true (w.need·have·path·at·block·by 채움)
 		if (t == A_STANCE)

@@ -64,7 +64,11 @@ constexpr int OFF_HALF = OFF_STAM4 + 2 * MORE_N * NF;           // 골 뒤 돌�
 constexpr int OFF_JOB13 = OFF_HALF + 2 * NET_SLOTS * NF;        // 열셋째 직업 선수: rel·NF + 칸
 constexpr int OFF_GLOB2 = OFF_JOB13 + 2 * NF;                   // 칸 없는 입력 여섯: 안 놓인 열셋째(rel) · 드래프트에 남은 열셋째(rel) · 그 팀 첫 차례 전 = 다음 차례에 회복 없음(rel)
 constexpr int PREV_SPARSE = OFF_STANCE5;                        // 앞 형식 CFZD 의 입력 수
-constexpr int SPARSE = OFF_GLOB2 + 6;
+constexpr int MID_SPARSE = OFF_GLOB2 + 6;                       // 앞 형식 CFZF 의 입력 수
+constexpr int OFF_ACTED = MID_SPARSE;                           // 이번 차례 행동 수 1 이상 · 2 (한 선수 한 차례 최대 2번 · CFZG): (rel·2 + 눈금)·NF + 칸
+constexpr int COMBO_N = 5;                                      // 콤보 눈금 1·2·3·4·5 이상 (5 = 강하게 열림 COMBO_STRONG)
+constexpr int OFF_COMBO = OFF_ACTED + 4 * NF;                   // 팀 콤보 (칸 없는 입력): rel·COMBO_N + 눈금
+constexpr int SPARSE = OFF_COMBO + 2 * COMBO_N;
 static_assert(NF == NT && NPL == 47 && PREV_SPARSE == (CAGE_HINT ? 13298 : 12338), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 14) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6)
@@ -120,7 +124,8 @@ bool mirror_exact(const State &s);
 // KataGo 꼴 작은 판: 칸 입력 판 P장(W×H) 3×3 줄기 + 칸 없는 입력 → 채널 덤 · 잔차 블록 B개(3×3 두 번 · 가운데 전역 평균 덤)
 //   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치 머리 · 정책 = 줄(종류·상대 칸) 무게 × (h2, 선 칸 특징) + 선 칸 특징 × 도착 칸 특징 (파일의 보조 머리는 학습 목표용 — 건너뜀)
 constexpr int PREV_MAGIC = 0x445A4643;   // "CFZD" — 읽을 때 0 으로 늘린다 (두는 수 그대로)
-constexpr int MAGIC = 0x465A4643;   // "CFZF" = CFZD + 안 보이던 상태 · 열셋째 직업 자리 · 개성 값 머리 (12-16 둘째)
+constexpr int MID_MAGIC = 0x465A4643;   // "CFZF" = CFZD + 안 보이던 상태 · 열셋째 직업 자리 · 개성 값 머리 (12-16 둘째) — 읽을 때 새 판 무게 0
+constexpr int MAGIC = 0x475A4643;   // "CFZG" = CFZF + 이번 차례 행동 수 판 4장 (한 선수 한 차례 최대 2번) + 팀 콤보 칸 10 (12-23)
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 // 개성 값 (확률의 logit) — 앞으로 STYLE_TURNS 차례 안에 그 일이 일어나나: 0 앞에서 뺏음 · 1 잃고 4차례 안 되찾음 · 2 끌어들인 뒤 역습 골 | 우리 셋 · 상대 셋.
 //   학습만 한다. 탐색은 안 쓴다 (전술 색을 값으로 고를지는 옆 시험 뒤에)
@@ -186,9 +191,10 @@ struct MoveClock {
 	static bool on();
 	static bool late(double keep_ms = 0.0);   // 끝까지 keep_ms 도 안 남았는가 (안 켜져 있으면 늘 거짓)
 };
-constexpr double MOVE_MS = 750.0;        // 대표님 「1초까지」 — 실제 최대 900 ms 아래로 여유
-constexpr double SEARCH_MS = 400.0;      // 첫 탐색
-constexpr double AFTER_MS = 150.0;       // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
+constexpr double WORK_PER_MS = 395.0;   // 이 맥(M 시리즈) 한 코어가 1 ms 에 하는 수 놓기 횟수 (12-23 실측: 경기 123수 CPU 시간 회귀 0.00253 ms/번) — 한도는 ms 로 적고 횟수(g_work)로 잰다: 부하·컴퓨터 빠르기와 무관하게 같은 판이면 같은 수
+constexpr double MOVE_MS = 240.0;        // 대표님 「1초까지」 — 이 맥보다 4배 느린 PC 에서도 약 960 ms (이 맥 실측 한 수 평균 31 · 최대 207 ms)
+constexpr double SEARCH_MS = 160.0;      // 첫 탐색
+constexpr double AFTER_MS = 60.0;        // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
 
 struct Result {
 	bool found = false;

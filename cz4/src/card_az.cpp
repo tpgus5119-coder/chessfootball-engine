@@ -5,7 +5,6 @@
 #include "card_az.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -125,6 +124,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
 			addp(in, OFF_MARKED + rel * NF, q, team);
+		for (int t = 0; t < std::min(2, q.team == s.turn_team ? q.acted : 0); t++)   // 이번 차례 행동 수 1·2 (최대 2번)
+			addp(in, OFF_ACTED + (rel * 2 + t) * NF, q, team);
 		for (int k = 0; k < GROW_K; k++)   // 스탯 성장 눈금 +1·+2·+3 이상
 			for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)   // 디펜스 = 깎인 양 뺀 값
 				addp(in, OFF_PSTAT + ((rel * GROW_K + k) * PST_N + t) * NF, q, team);
@@ -177,6 +178,10 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			for (int k = 0; k < POOL_N; k++)
 				if (!drafted[r][k])
 					add(in, k < NET_JOBS ? OFF_BENCH + r * NET_JOBS : OFF_GLOB2 + 2 + r, k < NET_JOBS ? k : 0);
+	if (s.phase == PLAY)   // 팀 콤보 눈금 (강하게 = COMBO_STRONG 이상)
+		for (int t = 0; t < 2; t++)
+			for (int k = 0; k < std::min<int>(COMBO_N, s.combo_t[t]); k++)
+				add(in, OFF_COMBO + (t == team ? 0 : 1) * COMBO_N, k);
 	if (s.phase == PLAY)
 		for (int t = 0; t < 2; t++)
 			if (s.tturn[t] == 0)
@@ -359,7 +364,7 @@ static const Mirror g_mirror = [] {
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
 		{ OFF_ZONE, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 }, { OFF_ROLE, 2 * ROLE_IN },
 		{ OFF_DCUT, 10 }, { OFF_STEAL, 2 }, { OFF_STAM3, 2 },
-		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
+		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 }, { OFF_ACTED, 4 } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -373,7 +378,9 @@ static const Mirror g_mirror = [] {
 	int g = 0;
 	for (int i = OFF_UNPLACED; i < OFF_MARKED; i++)   // 안 놓인 선수 · 드래프트 남은 직업 = 칸 없음
 		m.glob[i] = int16_t(g++);
-	for (int i = OFF_GLOB2; i < SPARSE; i++)
+	for (int i = OFF_GLOB2; i < MID_SPARSE; i++)
+		m.glob[i] = int16_t(g++);
+	for (int i = OFF_COMBO; i < SPARSE; i++)
 		m.glob[i] = int16_t(g++);
 	m.globs = g;
 	for (int i = 0; i < SPARSE; i++)
@@ -459,8 +466,9 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 		return false;
 	legacy = CAGE_HINT && head[0] == old::MAGIC;
 	const bool prev = CAGE_HINT && head[0] == PREV_MAGIC;   // 앞 형식 CFZD: 새 입력·새 줄 = 무게 0 (두는 수 그대로)
+	const bool mid = CAGE_HINT && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
 	const int na_f = legacy ? old::NA : prev ? PREV_ROWS : ROWS, na_old = OFF_PLACE + NPOS * NPL;
-	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
+	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
 	h2 = head[5];
@@ -468,8 +476,8 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	blocks = head[8];
 	ch = head[9];
 	const Mirror &m = mirror();
-	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : size_t(m.globs);
-	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : size_t(m.planes) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
+	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : mid ? size_t(m.globs - 2 * COMBO_N) : size_t(m.globs);
+	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : (size_t(m.planes) - (mid ? 4 : 0)) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
 	if (good)
 		wg.insert(wg.begin() + long(G * C), (size_t(m.globs) - G) * C, 0.0f);   // 새 칸 없는 입력은 숫자 입력 앞
 	if (legacy && good) {
@@ -497,7 +505,7 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 				float sum = 0.0f;
 				for (int j = 0; j < NET_JOBS; j++)
 					sum += ws[size_t(rel * NPOS + j) * 9 * C + k];
-				ws[size_t(m.planes - 2 + rel) * 9 * C + k] = sum / float(NET_JOBS);
+				ws[size_t(m.plane[OFF_JOB13] + rel) * 9 * C + k] = sum / float(NET_JOBS);
 			}
 	c1.resize(blocks), cb1.resize(blocks), q.resize(blocks), c2.resize(blocks), cb2.resize(blocks);
 	for (int k = 0; k < blocks && good; k++)
@@ -1085,21 +1093,21 @@ struct Tree {
 } // namespace
 
 static thread_local bool g_clock_on = false;
-static thread_local std::chrono::steady_clock::time_point g_clock_end;
+static thread_local unsigned long long g_clock_end = 0;   // 이 수의 일 한도 (g_work = 수 놓기 횟수)
 MoveClock::MoveClock(double ms) {
 	g_clock_on = true;
-	g_clock_end = std::chrono::steady_clock::now() + std::chrono::microseconds((long long)(ms * 1000.0));
+	g_clock_end = g_work + (unsigned long long)(ms * WORK_PER_MS);
 }
 MoveClock::~MoveClock() { g_clock_on = false; }
 bool MoveClock::on() { return g_clock_on; }
 bool MoveClock::late(double keep_ms) {
-	return g_clock_on && std::chrono::duration<double, std::milli>(g_clock_end - std::chrono::steady_clock::now()).count() <= keep_ms;
+	return g_clock_on && double(g_clock_end) - double(g_work) <= keep_ms * WORK_PER_MS;
 }
 
 Result search(const State &s0, const Net &net, const Params &p) {
 	Result res;
-	const auto t0 = std::chrono::steady_clock::now();
-	const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+	const unsigned long long w0 = g_work;
+	const auto spent = [&] { return double(g_work - w0) / WORK_PER_MS; };   // 「ms」 = 일 횟수 ÷ WORK_PER_MS (벽시계 아님 — 같은 판이면 늘 같은 수)
 	double step = 0.0;   // 한 번 더 보는 데 걸린 가장 긴 시간 — 남은 시간이 이보다 짧으면 시작하지 않는다
 	const auto late = [&] { return (p.max_ms > 0.0 && spent() + step > p.max_ms) || MoveClock::late(AFTER_MS + step); };
 	Tree tree(net, p);

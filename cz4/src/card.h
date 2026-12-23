@@ -31,7 +31,7 @@ constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 
 // A_STANCE = 태세 (공 없는 팀만 · 제자리 · 포인트 1 · 체력 1 · 켠 태세에 한 번 더 = 끄기 — 포인트·체력 안 씀): 존·태클(디펜스).
 // 스크린 = 존 칸에 공 없는 상대가 서 있는 동안 그 칸만 존이 아님 (태세는 그대로)
 // 풀림: 경합에서 짐 · 드리블·패스·슛 · 공이 상대 팀으로 넘어감(양 팀 모두) · 켠 태세의 체력 0. 이겨서 공을 뺏은 선수 = 버티는 힘이 차이만큼
-enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE };
+enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE, A_DISCARD };   // A_DISCARD = 카드 모드 버리기 (uid = 칸 0 킥|디펜스 · 1 무브 · card = 숫자)
 
 struct Player {
 	V2 pos = UNPLACED;
@@ -75,7 +75,9 @@ struct State {
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][CARD_POOL_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다)
 	unsigned char golden = 0;     // 1 = 실제 게임: TURN_CAP 끝에 같으면 골든골(다음 골이 이김) · 0 = 자가학습: 무승부
-	unsigned char pad_[3] = {};   // 채움 (바이트로 견주므로 빈 바이트가 없어야 한다: rep 8×12 + golden 1 + 3 = 100)
+	// 카드 모드 (실험실 · 12-22 대표님 카드 안 — 기본 규칙은 cards 0 이라 그대로): 손패 = 팀마다 비트 (칸·3 + 숫자 − 1 · 칸 0 = 킥|디펜스 — 공 가진 팀 킥 · 없는 팀 디펜스 · 칸 1 = 무브)
+	unsigned char hand[2] = { 0x3F, 0x3F };
+	unsigned char cards = 0;      // 1 = 카드 모드 (rep 8×12 + golden 1 + 3 = 100 — 채움 바이트 없음)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (월 대표 행동 기록)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (월 대표 행동 기록)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)
@@ -83,6 +85,12 @@ struct State {
 	short poss_tc = -100;
 	signed char poss_team = -1;
 	unsigned char spare2 = 0;     // 채움 바이트 없음 (4 배수)
+	// 콤보 (12-23 대표님 — spec 5.11): 경합 승리·(선수 모드) 임무 달성 +1 · 경합 패배·임무 못 함·강하게 씀 = 0 · COMBO_STRONG 이상이면 강하게 열림
+	// 늘 둘 다 센다(규칙 하나) — 강하게 잠금이 보는 단위만 combo_unit (0 팀 = 감독 모드·자가학습 · 1 선수 = 선수 모드). 옛 저장(이 칸 전 크기) = 모두 0
+	unsigned char combo_unit = 0;
+	unsigned char combo_t[2] = { 0, 0 };
+	unsigned char combo_p[PLAYERS] = {};
+	unsigned char spare3 = 0;     // 4 배수
 
 	int ball_team() const;
 	int goalie(int team) const;   // 그 팀 골대 칸에 선 선수 uid (−1 = 빔 — 닿는 슛 = 골)
@@ -93,10 +101,17 @@ struct Action {
 	int uid = -1;      // 배치는 드래프트 슬롯
 	V2 dest{ 0, 0 };
 	int strong = 0;    // 강하게 (12-15 대표님 「2체력 소모해서 강하게」) — 이동·드리블·패스·슛만 · 힘·범위 +1 · 체력 +1 (card.cpp strong_ok)
+	int card = 0;      // 카드 모드: 쓴 카드 숫자 1~3 (0 = 카드 없음 — 태세 끄기) · 포인트 = 숫자 · 세기·범위 −1·0·+1 (태세는 힘만)
 };
 constexpr int STRONG_STAM = 1;   // 강하게 = 그 행동 체력 +1 (보통 1 → 2 · 엔진 공짜 2 → 3 · 부스터 곁 −1 그대로 — 12-15)
 bool strong_kind(int t);   // 강하게를 고를 수 있는 수 종류 (이동·드리블·패스·슛 — 태세·배치 아님 [임시])
-bool strong_ok(const State &s, const Action &a);   // 강하게 수를 지금 둘 수 있나 (체력 = 그 수의 강하게 값 이상)
+bool strong_ok(const State &s, const Action &a);
+constexpr int COMBO_STRONG = 5;   // 콤보 이 값 이상 = 강하게 열림 (12-23)
+constexpr int COMBO_MAX = 99;     // 셈 상한 (화면 두 자리)
+int combo_of(const State &s, int uid);              // 강하게 잠금이 보는 그 선수의 콤보 (단위 = combo_unit)
+void combo_win(State &s, int win_team, int win_uid, int lose_uid);   // 경합 한 번: 이긴 팀·선수 +1 · 진 팀·선수 0 (uid −1 = 그 쪽 선수 없음 — 빈 골대)
+void combo_reset(State &s, int uid);                // 그 선수의 단위 콤보 0 (강하게 씀) — 팀 단위면 팀, 선수 단위면 선수
+void combo_mission(State &s, int uid, bool ok);     // 선수 모드 임무 판정 (팀 차례 끝 · pm_quest) — 해냄 +1 · 못 함 0 (선수 콤보만)   // 강하게 수를 지금 둘 수 있나 (체력 = 그 수의 강하게 값 이상)
 
 // 수비 태세 존 = 곁 네 칸 (판 안·자기 골대 아님 · 스크린이 선 칸 빠짐 · 곁에 상대 스크리너 = 없음) — 공 없는 팀의 태세 선수만 · 아니면 0
 int zone_tiles(const State &s, const Player &p, V2 out[4]);
@@ -144,6 +159,17 @@ void enumerate_actions(const State &s, std::vector<Action> &out);
 int shot_tiles(const State &s, const Player &p, V2 out[GOAL_N]);   // 슛이 이기는 길로 닿는 골대 칸 (화면 · 열거)
 bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p);   // 그리는 중인 길(화면): 이어진 칸 · 범위 안 · 가장 센 힘으로 이어 갈 수 있나
 bool apply_action(State &s, const Action &a);
+// AI 일 셈 (한 수 생각 한도를 벽시계 대신 이 횟수로 — 부하·컴퓨터 빠르기와 무관하게 같은 수 · 12-23 대표님 「횟수기준」)
+extern thread_local unsigned long long g_work;
+// 카드 모드 (실험실)
+int card_slot(int t);                         // 수 종류 → 손패 칸 (0 킥|디펜스 · 1 무브)
+bool card_has(const State &s, int team, int slot, int v);
+int card_count(const State &s, int team);
+struct CardMod {                              // 이 범위 안에서 그 선수의 그 쓰임 힘·범위에 카드 보정 (card 1~3 · t = 수 종류) — 화면 미리보기
+	int sv[3];
+	CardMod(int uid, int card, int t);
+	~CardMod();
+};
 void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>> &out);
 // 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」 — 셈은 열거·apply 와 같은 함수):
 //   ok = 그 수가 합법 수인가 (길 없음 = enumerate_actions 에 있음 · 길 있음 = 그 길로 apply 됨) · reason = 처음 걸리는 것 (ok 면 "")
