@@ -68,6 +68,8 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("crisis_guard", "uid"), &CardNative::crisis_guard);
 	ClassDB::bind_method(D_METHOD("role_info"), &CardNative::role_info);
 	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
+	ClassDB::bind_method(D_METHOD("slots_near", "team"), &CardNative::slots_near);
+	ClassDB::bind_method(D_METHOD("pick_lineup", "cands", "tac"), &CardNative::pick_lineup);
 	ClassDB::bind_method(D_METHOD("slot_info", "tac"), &CardNative::slot_info);
 	ClassDB::bind_method(D_METHOD("job_fit", "tac", "slot", "job"), &CardNative::job_fit);
 	ClassDB::bind_method(D_METHOD("set_pref", "uid", "group"), &CardNative::set_pref);
@@ -520,6 +522,71 @@ Array CardNative::formation(int team) {
 		ck::az::set_slot(uid, so[i]);
 		const ck::az::Slot &sl = f[so[i]];
 		out.append(Array::make(uid, team == cf::HOME ? sl.t.x : cf::W - 1 - sl.t.x, sl.t.y, sl.group, sl.name_role, so[i]));
+	}
+	return out;
+}
+
+int CardNative::pick_lineup(Array cands, int tac) const {
+	if (!g_card_net.loaded() || cands.size() < 2)
+		return 0;
+	auto put = [](ck::State &s, int team, const Array &c) {
+		const PackedInt32Array pos = c[0], bon = c[1];
+		int p[cf::PER_TEAM], b[cf::PER_TEAM][ck::GROW_W] = {};
+		for (int i = 0; i < cf::PER_TEAM; i++) {
+			p[i] = i < pos.size() ? int(pos[i]) : int(cf::PROSPECT);
+			for (int k = 0; k < ck::GROW_W; k++)
+				b[i][k] = i * ck::GROW_W + k < bon.size() ? int(bon[i * ck::GROW_W + k]) : 0;
+		}
+		ck::set_lineup(s, team, p, b);
+	};
+	const int keep[2] = { ck::az::g_team_tac[0], ck::az::g_team_tac[1] };
+	ck::az::g_team_tac[cf::HOME] = tac, ck::az::g_team_tac[cf::AWAY] = tac;
+	int best = 0;
+	float bv = -9.0f;
+	for (int k = 0; k < int(cands.size()); k++) {
+		ck::State s;
+		ck::new_match(s, cf::AWAY);
+		put(s, cf::HOME, cands[k]);
+		put(s, cf::AWAY, cands[0]);
+		ck::az::NetInput in;
+		ck::az::net_input(s, cf::HOME, in);
+		const float v = ck::az::net_eval(g_card_net, in, nullptr, 0, nullptr);
+		if (v > bv)
+			bv = v, best = k;
+	}
+	ck::az::g_team_tac[0] = keep[0], ck::az::g_team_tac[1] = keep[1];
+	return best;
+}
+
+Array CardNative::slots_near(int team) {
+	Array out;
+	if (team < 0 || team > 1)
+		return out;
+	ck::az::Slot f[cf::PER_TEAM];
+	ck::az::formation_of(tac_of[team], f);
+	int perm[cf::PER_TEAM], best[cf::PER_TEAM];
+	for (int i = 0; i < cf::PER_TEAM; i++)
+		perm[i] = best[i] = i;
+	int bd = 1 << 30;
+	do {   // 선수 i → 자리 perm[i] · 거리 합 최소 (같으면 앞 순열 = 결정론) · 골대 칸 선수는 키퍼 자리(0)만
+		int d = 0;
+		for (int i = 0; i < cf::PER_TEAM && d < bd; i++) {
+			const cf::V2 at = state.players[team * cf::PER_TEAM + i].pos;
+			const cf::V2 h{ team == cf::HOME ? at.x : cf::W - 1 - at.x, at.y };
+			const bool in_goal = cf::is_goal(at);
+			if (in_goal != (perm[i] == 0))
+				d += 1000;
+			d += std::abs(h.x - f[perm[i]].t.x) + std::abs(h.y - f[perm[i]].t.y);
+		}
+		if (d < bd)
+			bd = d, std::copy(perm, perm + cf::PER_TEAM, best);
+	} while (std::next_permutation(perm, perm + cf::PER_TEAM));
+	for (int i = 0; i < cf::PER_TEAM; i++) {
+		const int uid = team * cf::PER_TEAM + i;
+		ck::az::set_slot(uid, best[i]);
+		const ck::az::Slot &sl = f[best[i]];
+		const cf::V2 at = state.players[uid].pos;
+		out.append(Array::make(uid, at.x, at.y, sl.group, sl.name_role, best[i]));
 	}
 	return out;
 }

@@ -77,6 +77,11 @@ public:
 	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록(roles 가 자리 임무로) → [[uid, x, y, 묶음, 자리 이름 임무 번호, 자리 번호] × PER_TEAM] (판 좌표 · 원정 거울)
 	// set_lineup 뒤 배치 단계에서 · 선수 모드 정해 준 자리(fix_slot)·내 선수 선호(set_pref)를 먼저 · new_match 가 자리를 지운다
 	Array formation(int team);
+	// 망 배치 뒤 자리 매김 (12-23 「게임 = 학습」): team 선수가 이미 놓인 칸에서 자리 대형 칸까지 거리 합이 가장 작은 자리(골대 칸 선수 = 키퍼 자리 0)를 엔진에 기록 · formation 과 같은 꼴로 돌려줌
+	Array slots_near(int team);
+	// 상대 선수단 고르기 (12-23 「게임 = 학습」 — 자가학습 g_grow_pick 과 같은 원리): cands = [[positions(6), bonus(6×5)] …] 가운데
+	// 0번(기준)을 상대로 놓았을 때 망 가치가 가장 높은 번호 (전술 tac · 망 없으면 0 · 결정론)
+	int pick_lineup(Array cands, int tac) const;
 	// 전술 자리 표 [[자리 이름 임무, 기본 묶음, 공격 · 수비 · 공격 전환 · 수비 전환 국면 임무, x, y] × PER_TEAM] (홈 좌표 · tac −1 = 없음 · 국면 몫 = role_group(임무))
 	Array slot_info(int tac) const;
 	int job_fit(int tac, int slot, int job) const;   // 직업이 그 전술 자리에 0 안 맞음 · 1 보통 · 2 잘 맞음 (career.gd 전직 고르기)
