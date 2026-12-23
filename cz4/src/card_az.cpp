@@ -1353,6 +1353,24 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		steps[i] = i < prospects ? (level > 0 ? int(xs(r) % 2) : 0) : i == ace ? GROW_STEPS : 2 + int(xs(r) % (level + 1));
 	shuffle_steps(steps, r);
 	lineup_of(s, team, steps, r);
+	std::copy(steps, steps + PER_TEAM, g_last_steps[team]);
+}
+
+// 성장·전직 고르기도 배움 (12-23 「전부 마스터」): 성장 단계는 그대로 두고 어떤 직업·어떤 스탯으로 키울지 후보 GROW_CAND 벌을 만들어
+//   g_grow_pick(자가학습 도구가 망 가치로 고름)이 고른 것을 쓴다. 없으면(게임·시험) 지금까지와 같다
+int (*g_grow_pick)(const std::vector<State> &cand, int team) = nullptr;
+int g_last_steps[2][PER_TEAM] = {};
+static void grow_pick_teams(State &s, unsigned long long &r) {
+	if (!g_grow_pick)
+		return;
+	for (int t = 0; t < 2; t++) {
+		std::vector<State> cand(GROW_CAND, s);
+		for (int k = 1; k < GROW_CAND; k++)
+			lineup_of(cand[size_t(k)], t, g_last_steps[t], r);
+		const int k = g_grow_pick(cand, t);
+		if (k > 0 && k < GROW_CAND)
+			s = cand[size_t(k)];
+	}
 }
 
 // 팀 성장 합 g 를 6명에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
@@ -1380,6 +1398,7 @@ void random_lineups(State &s, unsigned long long r) {
 	if (kind >= 8) {   // 20 % 서로 다른 성장 (넓게 겪기)
 		for (int t = 0; t < 2; t++)
 			random_lineup(s, t, xs(r));
+		grow_pick_teams(s, r);
 		return;
 	}
 	int g[2] = { PER_TEAM * GROW_STEPS, PER_TEAM * GROW_STEPS };   // 20 % 만랩 대 만랩 (세계대회)
@@ -1391,7 +1410,9 @@ void random_lineups(State &s, unsigned long long r) {
 		int steps[PER_TEAM];
 		spread_steps(g[t], steps, r);
 		lineup_of(s, t, steps, r);
+		std::copy(steps, steps + PER_TEAM, g_last_steps[t]);
 	}
+	grow_pick_teams(s, r);
 }
 
 // 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 셋 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1) + y 1

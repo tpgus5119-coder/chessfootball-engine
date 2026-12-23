@@ -228,6 +228,10 @@ static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 2 * LEG_K +
 void random_lineup(State &s, int team, unsigned long long r);
 // 두 팀 함께 — 커리어에서 만나는 짝: 60 % 비슷한 성장 (합 0~21 · 차이 0~4) · 20 % 만랩 대 만랩 · 20 % 서로 다른 성장. 같은 직업 둘인 팀 없음
 void random_lineups(State &s, unsigned long long r);
+// 성장·전직 고르기 (12-23): 설정하면 random_lineups 가 팀마다 같은 성장 단계의 후보 GROW_CAND 벌(0 = 처음 뽑은 것) 가운데 이 함수가 고른 번호를 쓴다
+constexpr int GROW_CAND = 6;
+extern int (*g_grow_pick)(const std::vector<State> &cand, int team);
+extern int g_last_steps[2][PER_TEAM];
 // 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
 	V2 t[PER_TEAM];
