@@ -1,0 +1,38 @@
+name: big
+# 망 크기 비교 학습 — release exp 의 기보 덩이로 처음부터 학습, 결과 망을 exp 에 올린다 (뒤에 arena.yml 로 맞대결)
+on:
+  workflow_dispatch:
+    inputs:
+      data: {description: "기보 자산들 (빈칸 구분)", default: "rec_a.bin rec_b.bin"}
+      sample: {description: "학습 국면 수", default: "1200000"}
+      epochs: {description: "에폭", default: "3"}
+      tag: {description: "결과 이름 앞말", default: "c1223"}
+run-name: "big ${{ github.event.inputs.tag }}"
+permissions:
+  contents: write
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        size: ["6 64 256", "3 24 128"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: c++ -O3 -std=c++17 -march=native -ffp-contract=off cz4/tools/gen3.cpp cz4/src/card.cpp cz4/src/card_az.cpp cz4/src/card_tactic.cpp -o gen3 && ./gen3 --tables tables.bin
+      - run: pip install -q numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          D: ${{ github.event.inputs.data }}
+          S: ${{ github.event.inputs.sample }}
+          EP: ${{ github.event.inputs.epochs }}
+          T: ${{ github.event.inputs.tag }}
+          Z: ${{ matrix.size }}
+        run: |
+          for f in $D; do gh release download exp -p "$f" -D . --clobber; done
+          set -- $Z
+          O="${T}_${1}x${2}.bin"
+          python3 cz4/train/train.py "$O" $D --tables tables.bin --epochs "$EP" --lr 1e-3 --sample "$S" --blocks $1 --ch $2 --h2 $3 2>&1 | grep -E "에폭|Error|error" || true
+          ls -la "$O"
+          gh release upload exp "$O" --clobber
