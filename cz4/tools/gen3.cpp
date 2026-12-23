@@ -175,6 +175,8 @@ int main(int argc, char **argv) {
 	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {}, place_games = 0;
 	const double place_frac = envf("CF_PLACE_SEARCH", 1.0);   // 배치를 탐색해 배우는 판 몫 (12-13 대표님 「배치도 마스터」 — 모든 판)
 	const double gform_frac = envf("CF_GAME_FORM", 0.5);   // 배치 탐색이 아닌 판 가운데 게임 대형(전술 포메이션) 킥오프 몫 (12-14) — 나머지 = random_prematch
+	const double tac_pick = envf("CF_TAC_PICK", 0.0);   // 전술 켠 팀이 망 가치로 전술을 고르는 몫 (12-23)
+	long long tac_picked = 0;
 	const double draft_frac = envf("CF_DRAFT", 0.01);   // 배치 탐색 판 가운데 드래프트(선수 고르기 = 조합도 수로) 몫 (12-23)
 	long long gform_games = 0;
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
@@ -232,6 +234,23 @@ int main(int argc, char **argv) {
 		}
 		lg_games += vs_league;
 		rest_in_goal(s);
+		// 전술 고르기도 배움 (12-23 「전부 마스터」): 전술 켠 팀은 tac_pick 몫만큼 망 가치가 가장 높은 전술을 고른다
+		//   (전술은 망 입력 칸 — 고른 전술로 둔 판의 결과가 그 입력의 가치로 돌아와 고르기가 나아진다 · 나머지는 무작위 = 탐험)
+		for (int t = 0; t < 2; t++)
+			if (tac[t] >= 0 && bsrc < 0 && rt.unit() < tac_pick) {
+				const az::Net &tn = (vs_league && t != learner) ? fonet : fnet;
+				float best = -9.0f;
+				for (int k = 0; k < 3; k++) {
+					az::g_team_tac[t] = k;
+					az::NetInput in;
+					az::net_input(s, t, in);
+					const float v = az::net_eval(tn, in, nullptr, 0, nullptr);
+					if (v > best)
+						best = v, tac[t] = k;
+				}
+				az::g_team_tac[t] = tac[t];
+				tac_picked++;
+			}
 		az::clear_slots();   // 포메이션 자리 = 게임과 같음 (12-12 — 두 팀 모두 assign_slots · 자리 × 국면 임무 표 · 대본 role_term 이 씀)
 		for (int t = 0; t < 2; t++) {
 			int so[PER_TEAM];
@@ -374,8 +393,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2],
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games);
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked);
 	return 0;
 }

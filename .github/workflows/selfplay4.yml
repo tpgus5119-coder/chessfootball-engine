@@ -44,6 +44,7 @@ jobs:
           CF_TAC: "0.6"
           CF_PLACE_SEARCH: "0.7"
           CF_DRAFT: "0.3"
+          CF_TAC_PICK: "0.5"
         run: |
           N=$(nproc)
           NET=flat:champion4.bin
