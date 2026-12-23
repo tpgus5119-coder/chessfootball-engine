@@ -175,6 +175,7 @@ int main(int argc, char **argv) {
 	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {}, place_games = 0;
 	const double place_frac = envf("CF_PLACE_SEARCH", 1.0);   // 배치를 탐색해 배우는 판 몫 (12-13 대표님 「배치도 마스터」 — 모든 판)
 	const double gform_frac = envf("CF_GAME_FORM", 0.5);   // 배치 탐색이 아닌 판 가운데 게임 대형(전술 포메이션) 킥오프 몫 (12-14) — 나머지 = random_prematch
+	const double draft_frac = envf("CF_DRAFT", 0.01);   // 배치 탐색 판 가운데 드래프트(선수 고르기 = 조합도 수로) 몫 (12-23)
 	long long gform_games = 0;
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
@@ -205,7 +206,7 @@ int main(int argc, char **argv) {
 		//   선수단만 정하고(99 % 무작위 선수단 · 1 % 드래프트 = 직업도 배치 수로) 배치 단계를 경기 수처럼 탐색해 두고 기록한다 (정책 = 어느 선수를 어느 칸에)
 		const bool place_search = bsrc < 0 && rng.unit() < place_frac;
 		if (place_search) {
-			if (rng.next() % 100 != 0)
+			if (!(rng.unit() < draft_frac))
 				az::random_lineups(s, rng.next());
 			place_games++;
 		} else if (bsrc >= 0) {   // 판 중간 시작 = 바로 아래에서 통째로 덮는다 (배치를 짜지 않음)
