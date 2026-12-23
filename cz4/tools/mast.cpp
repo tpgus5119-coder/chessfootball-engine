@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
 				const Action A = top(s, J, acts), B = top(s, O, acts), R = acts[size_t(u() * acts.size())];
 				const unsigned long long sd = az::xs(r);
 				const double vd = val(s, D, sd);
-				printf("M %d %d %d %d %.4f %.4f %.4f %.4f %.4f %d %d %d", kind(s, D), D.strong, tac[s.turn_team], int(s.bonus1 != 0), vd, same(A, D) ? vd : val(s, A, sd), same(B, D) ? vd : val(s, B, sd),
+				printf("M %d %d %d %d %.4f %.4f %.4f %.4f %.4f %d %d %d", kind(s, D), D.strong, tac[s.turn_team], 0, vd, same(A, D) ? vd : val(s, A, sd), same(B, D) ? vd : val(s, B, sd),
 						same(q.action, D) ? vd : val(s, q.action, sd), same(R, D) ? vd : val(s, R, sd), same(A, D), same(B, D), same(q.action, D));
 				if (atk) {
 					az::NetInput in;
