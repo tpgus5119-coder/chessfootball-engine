@@ -7,6 +7,9 @@ on:
       sample: {description: "학습 국면 수", default: "1200000"}
       epochs: {description: "에폭", default: "3"}
       tag: {description: "결과 이름 앞말", default: "c1223"}
+      init: {description: "이어 배울 망 자산 (빈칸 = 처음부터 · 12-23 큰 망 이어 배움)", default: ""}
+      sizes: {description: "크기들 (JSON)", default: '["6 64 256", "3 24 128"]'}
+      lr: {description: "학습률", default: "1e-3"}
 run-name: "big ${{ github.event.inputs.tag }}"
 permissions:
   contents: write
@@ -17,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        size: ["6 64 256", "3 24 128"]
+        size: ${{ fromJSON(github.event.inputs.sizes) }}
     steps:
       - uses: actions/checkout@v4
       - run: c++ -O3 -std=c++17 -march=native -ffp-contract=off cz4/tools/gen3.cpp cz4/src/card.cpp cz4/src/card_az.cpp cz4/src/card_tactic.cpp -o gen3 && ./gen3 --tables tables.bin
@@ -29,11 +32,16 @@ jobs:
           EP: ${{ github.event.inputs.epochs }}
           T: ${{ github.event.inputs.tag }}
           Z: ${{ matrix.size }}
+          I: ${{ github.event.inputs.init }}
+          LR: ${{ github.event.inputs.lr }}
         run: |
           for f in $D; do gh release download exp -p "$f.gz.*" -D . --clobber; cat $f.gz.* | gunzip > $f.bin; rm $f.gz.*; done
           D=$(for f in $D; do printf "%s.bin " $f; done)
           set -- $Z
           O="${T}_${1}x${2}.bin"
-          python3 cz4/train/train.py "$O" $D --tables tables.bin --epochs "$EP" --lr 1e-3 --sample "$S" --blocks $1 --ch $2 --h2 $3 2>&1 | grep -E "에폭|Error|error" || true
+          INIT=""
+          if [ -n "$I" ]; then gh release download exp -p "$I" -p "$I.raw" -D . --clobber || gh release download exp -p "$I" -D . --clobber; INIT="--init $I"; fi
+          python3 cz4/train/train.py "$O" $D --tables tables.bin --epochs "$EP" --lr "$LR" $INIT --sample "$S" --blocks $1 --ch $2 --h2 $3 2>&1 | grep -E "에폭|Error|error" || true
           ls -la "$O"
           gh release upload exp "$O" --clobber
+          if [ -f "$O.raw" ]; then gh release upload exp "$O.raw" --clobber; fi
