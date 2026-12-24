@@ -35,13 +35,14 @@ jobs:
           I: ${{ github.event.inputs.init }}
           LR: ${{ github.event.inputs.lr }}
         run: |
-          for f in $D; do gh release download exp -p "$f.gz.*" -D . --clobber; cat $f.gz.* | gunzip > $f.bin; rm $f.gz.*; done
+          for f in $D; do gh release download exp -p "$f.gz.*" -D . --clobber || { echo "기보 자산 없음: $f"; exit 1; }; cat $f.gz.* | gunzip > $f.bin; rm $f.gz.*; done
           D=$(for f in $D; do printf "%s.bin " $f; done)
           set -- $Z
           O="${T}_${1}x${2}.bin"
           INIT=""
           if [ -n "$I" ]; then gh release download exp -p "$I" -p "$I.raw" -D . --clobber || gh release download exp -p "$I" -D . --clobber; INIT="--init $I"; fi
-          python3 cz4/train/train.py "$O" $D --tables tables.bin --epochs "$EP" --lr "$LR" $INIT --sample "$S" --blocks $1 --ch $2 --h2 $3 2>&1 | grep -E "에폭|Error|error" || true
+          set -o pipefail
+          python3 cz4/train/train.py "$O" $D --tables tables.bin --epochs "$EP" --lr "$LR" $INIT --sample "$S" --blocks $1 --ch $2 --h2 $3 2>&1 | tee train.log | grep -E "에폭|Error|error" || { tail -40 train.log; exit 1; }
           ls -la "$O"
           gh release upload exp "$O" --clobber
           if [ -f "$O.raw" ]; then gh release upload exp "$O.raw" --clobber; fi
