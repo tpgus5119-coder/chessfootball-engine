@@ -11,7 +11,7 @@ constexpr int PER_TEAM = 6, PLAYERS = 2 * PER_TEAM;   // 6대6 (12-15 대표님 
 constexpr int POINTS_PER_TURN = 3;   // 차례마다 포인트
 constexpr int ACT_MAX = 2;   // 한 선수가 한 차례에 행동하는 최대 수 (12-16 대표님 「한선수 최대2번」)
 constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
-constexpr int POOL_N = 13;                  // 드래프트 풀 직업 수 = 직업 13 (신입생 빼고 · card_az.h 슬롯)
+constexpr int POOL_N = 8;                   // 드래프트 풀 직업 수 = 직업 8 (12-25 대표님 재편 · card_az.h 슬롯 — 망 번호 칸은 12 그대로)
 constexpr int LONG_PASS_MIN = 6;                   // 이 거리부터 공중볼 (12-12 사용자 「롱킥은 6칸부터」 — 킥 6 이상만) — 패스·슛 모두 (ball_actions.gd)
 
 struct V2 {
@@ -28,10 +28,9 @@ constexpr V2 DIRS[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }; // board.gd
 
 enum Team { HOME = 0, AWAY = 1 };
 enum Phase { PLACEMENT = 0, PLAY = 1, GAME_OVER = 2 };
-// 직업 번호는 player_state.gd Pos 와 같다 — 빈 번호 11·12·13 (번호를 당기지 않는다). 이름: CANNON = 스나이퍼(킥 범위) · STRIKER = 캐논(킥 힘)
-enum Pos { PROSPECT = 0, CANNON = 1, TOWER = 2, TRICKSTER = 3, TITAN = 4, MARKER = 5,
-	HUNTER = 6, MULTI = 7, WALL = 8, STRIKER = 9, SPRINTER = 10, BOOSTER = 14, ENGINE = 15, SCREENER = 16 };
-constexpr int ENGINE_COST = 2;   // 2단계 엔진 공짜 행동 하나 = 체력 2 · 포인트 0 (드는 체력이 있으면 늘 · 횟수 제한 없음 · 모자라면 보통 값 — card.cpp engine_free · 12-15)
+// 직업 번호는 player_state.gd Pos 와 같다 — 번호를 당기지 않는다 (12-25 재편으로 1·3·7·8·14 와 11·12·13 은 빈 번호). 이름: STRIKER(9) = 캐논
+// PROSPECT 0 = 직업 없음 — 커리어 선수는 늘 직업이 있다 (시험판·빈 자리만)
+enum Pos { PROSPECT = 0, TOWER = 2, TITAN = 4, MARKER = 5, HUNTER = 6, STRIKER = 9, SPRINTER = 10, ENGINE = 15, SCREENER = 16 };
 
 inline bool in_bounds(V2 t) { return t.x >= 0 && t.x < W && t.y >= 0 && t.y < H; }
 inline int idx(V2 t) { return t.y * W + t.x; } // in_bounds 전제

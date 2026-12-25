@@ -131,6 +131,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 				addp(in, OFF_PSTAT + ((rel * GROW_K + k) * PST_N + t) * NF, q, team);
 		if (spec_lv(q) >= 2)   // 직업 능력 2단계
 			addp(in, OFF_PLV + rel * NF, q, team);
+		if (branch_of(q) == 2)   // 2단계 ②
+			addp(in, OFF_STEAL + rel * NF, q, team);
 		if (s.pass_from == q.uid)   // 공 임자가 되돌려 줄 수 없는 선수
 			addp(in, OFF_PBACK + rel * NF, q, team);
 		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득
@@ -143,7 +145,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_STAM3 + rel * NF, q, team);
 		if (q.tai)   // 태세(존) 중
 			addp(in, OFF_TAI + rel * NF, q, team);
-		if (q.aut)
+		if (q.bound)   // 묶임 (이번 차례 행동 없음)
 			addp(in, OFF_AUT + rel * NF, q, team);
 		if (CAGE_HINT && s.phase == PLAY)   // 포위 힌트: 막힌 면 수 0~4 (갇힘 = 4)
 			addp(in, OFF_BLOCK + (rel * 5 + cage_sides(s, q)) * NF, q, team);
@@ -419,11 +421,6 @@ bool mirror_exact(const State &s) {   // 골대 안 선수가 공을 다룸(쥠 
 	if (s.ball_owner < 0 ? s.goalie(opponent(s.first_team)) >= 0   // 킥오프 팀 골대 칸 선수가 공을 다룰 수 있음 — 지금 차례든 힌트로 본 그 팀 차례든
 						 : is_goal(s.players[s.ball_owner].pos))
 		return false;
-	for (const Player &b : s.players)   // 부스터와 동료 중 하나가 골대 칸 = 거리를 대표 칸에서 재서 한쪽만 곁 (강하게 체력 셈이 갈림 — 12-15 드러남)
-		if (b.position == BOOSTER && b.placed())
-			for (const Player &k : s.players)
-				if (k.team == b.team && k.placed() && k.uid != b.uid && (is_goal(k.pos) || is_goal(b.pos)) && manhattan(b.pos, k.pos) <= BOOSTER_RANGE + 1)
-					return false;
 	return true;
 }
 
@@ -788,6 +785,7 @@ static void forward_t(const Net &net, const NetInput &in, std::vector<float> &b,
 		b[k] = std::min(std::max(b[k], 0.0f), 1.0f);
 }
 static void forward(const Net &net, const NetInput &in, std::vector<float> &b, std::vector<float> *tf = nullptr) {   // tf = 칸마다 끝 특징 [NT·ch] (정책 짝)
+	g_work += NET_WORK;   // 한 수 한도(MoveClock)는 일 양으로 잰다 — 망 계산도 센다 (12-25: 수 놓기만 세면 망을 많이 쓰는 수가 한도의 2배까지 걸렸다)
 	net.ch == 24 ? forward_t<24>(net, in, b, tf) : forward_t<0>(net, in, b, tf);   // 24 = 지금 망 (train.py --ch)
 }
 
@@ -1297,25 +1295,22 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 단계 2 이상 = 서로 다른 직업 (커리어와 같음 — 게임엔 같은 직업 둘인 팀이 없다 · 12-15) · 아래 = 신입생
+// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 모두 서로 다른 직업 (커리어와 같음 · 12-25 직업 8 — 처음부터 직업) · ③ 갈래·자유 스탯 = 무작위
 static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned long long &r) {
 	auto next = [&]() { return xs(r); };
 	int pos[PER_TEAM], bonus[PER_TEAM][GROW_W] = {};
 	int used = 0;
 	for (int i = 0; i < PER_TEAM; i++) {
-		pos[i] = PROSPECT;
-		if (steps[i] >= 2) {
-			int k;
-			do
-				k = int(next() % POOL_N);
-			while ((used >> k) & 1);
-			used |= 1 << k;
-			pos[i] = DRAFT_POOL[k];
-		}
-		int free_k[2];   // ④⑤ 자유 +1 = 아무 스탯 (같은 것 두 번도)
-		for (int &k : free_k)
-			k = int(next() % STAT_N);
-		grow_steps(pos[i], int(next() % STAT_N), steps[i], free_k, bonus[i]);   // 신입생 ① = 아무 스탯
+		int k;
+		do
+			k = int(next() % POOL_N);
+		while ((used >> k) & 1);
+		used |= 1 << k;
+		pos[i] = DRAFT_POOL[k];
+		int free_k[4];   // ①②④⑤ 자유 +1 = 아무 스탯 (같은 것 여러 번도)
+		for (int &f : free_k)
+			f = int(next() % STAT_N);
+		grow_steps(steps[i], free_k, 1 + int(next() % 2), bonus[i]);
 	}
 	set_lineup(s, team, pos, bonus);
 	// 경기 시작 체력 = 지난 경기 끝 + 1 (두 팀 같은 규칙 — core/career.gd next_stam). 모자란 칸 = END_SHORT 표(엔진 AI 589경기)에서 1 을 뺀 것:

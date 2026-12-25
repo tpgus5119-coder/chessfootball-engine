@@ -22,7 +22,7 @@ inline unsigned long long xs(unsigned long long &r) {
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NET_JOBS = 12, NPOS = NET_JOBS + 1;      // 직업 12 + 신입생 칸 (망 번호 — 엔진 POOL_N 이 늘어도 그대로)
 constexpr int NET_SLOTS = NPOS + 1;                    // + 열셋째 직업 (비워 둔 자리 — 번호 13 · 직업이 생기면 POOL_N 만 13 으로)
-static_assert(POOL_N == NET_JOBS || POOL_N == NET_JOBS + 1, "직업이 13 을 넘으면 망 형식을 다시 늘린다");
+static_assert(POOL_N <= NET_JOBS, "직업이 12 를 넘으면 망 형식을 다시 늘린다");
 constexpr int net_slot(int slot) { return slot < 0 || slot == POOL_N ? NET_JOBS : slot < NET_JOBS ? slot : NPOS; }   // 드래프트 슬롯 → 망 번호 (신입생 12 · 열셋째 13)
 constexpr int NF = NT;                                  // 96
 constexpr int NPL = (W / 2) * H - (GOAL_N - 1);         // 47 — 자기 진영(x 0~W/2−1) · 골대 한 자리
@@ -39,7 +39,7 @@ constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌�
 constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 태세(존) 중인 선수: rel·NF + 칸
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
 constexpr int OFF_STAM = OFF_ZONE + 2 * NF;              // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
-constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존): rel·NF + 칸
+constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 묶인 선수 (spec 2.4 — Player.bound · 12-25 옛 월 상시 존 칸): rel·NF + 칸
 // 힌트 (자가학습 쉽게): 엔진이 열거로 이미 아는 「이기는 길로 닿는 칸」 — 팀마다 (두는 팀 = 지금 수 · 다른 팀 = 그 팀 차례였다면)
 constexpr int OFF_HREACH = OFF_AUT + 2 * NF;     // 이동·드리블로 닿는 칸: rel·NF + 칸 (팀 안 아무 선수나 — 골대로 들어감 = 골대 두 칸)
 constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
@@ -54,7 +54,7 @@ constexpr int OFF_ROLE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
 // 깎인 디펜스 (12-16): 성장 칸은 +로만 보여 기본 4 밑으로 깎인 선수가 망에 안 보였다 — 기본보다 1·2·3·4 이상 낮음 (rel·5 + 0~3) · 깎인 양이 있음 = 그 팀이 먹히면 돌아옴 (rel·5 + 4)
 //   같이 넣은 것: 뺏기 덤 선수(지금 공짜 한 번 · 다음 차례에 받을 선수 — rel) · 체력 3 이상인데 가득은 아님 (rel — 강하게 두 번째까지 되는지)
 constexpr int OFF_DCUT = OFF_ROLE + 2 * ROLE_IN * NF;
-constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;
+constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;               // 직업 능력 2단계 ② 선수 (12-25 — 옛 뺏기 덤 칸): rel·NF + 칸 (2단계 둘 다 = OFF_PLV)
 constexpr int OFF_STAM3 = OFF_STEAL + 2 * NF;
 // 12-16 둘째 (CFZF): 망에 안 보이던 상태 + 열셋째 직업 자리 — 모두 맨 뒤 (옛 번호 그대로 → 망·기보를 0 으로 늘려 잇는다)
 constexpr int MORE_N = 3;
@@ -191,9 +191,10 @@ struct MoveClock {
 	static bool on();
 	static bool late(double keep_ms = 0.0);   // 끝까지 keep_ms 도 안 남았는가 (안 켜져 있으면 늘 거짓)
 };
-constexpr double WORK_PER_MS = 395.0;   // 이 맥(M 시리즈) 한 코어가 1 ms 에 하는 수 놓기 횟수 (12-23 실측: 경기 123수 CPU 시간 회귀 0.00253 ms/번) — 한도는 ms 로 적고 횟수(g_work)로 잰다: 부하·컴퓨터 빠르기와 무관하게 같은 판이면 같은 수
-constexpr double MOVE_MS = 240.0;        // 대표님 「1초까지」 — 이 맥보다 4배 느린 PC 에서도 약 960 ms (이 맥 실측 한 수 평균 31 · 최대 207 ms)
-constexpr double SEARCH_MS = 160.0;      // 첫 탐색
+constexpr unsigned long long NET_WORK = 59;   // 망 계산 한 번 = 수 놓기 59번 (12-25 실측 회귀 610수: 망 0.0871 · 수 놓기 0.00149 ms)
+constexpr double WORK_PER_MS = 673.0;   // 이 맥 한 코어가 1 ms 에 하는 일 (수 놓기 + 망 계산 × NET_WORK · 12-25 회귀 — 전 395 는 수 놓기만) — 한도는 ms 로 적고 일 양(g_work)으로 잰다: 부하·컴퓨터 빠르기와 무관하게 같은 판이면 같은 수
+constexpr double MOVE_MS = 500.0;        // 12-24 대표님 확정 (전 240): 이 맥 0.5초 · 4배 느린 PC 약 2초 — 주된 길 평균 12.3 행동(240 은 7.1 · data/보관/depth)
+constexpr double SEARCH_MS = 333.0;      // 첫 탐색 (MOVE_MS 의 2/3 — 전 160/240)
 constexpr double AFTER_MS = 60.0;        // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
 
 struct Result {

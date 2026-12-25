@@ -50,6 +50,7 @@ public:
 	void dev_set(int uid, int x, int y, int stance);
 	void dev_ball(int owner, int x, int y, int turn_team);
 	void dev_pos(int uid, int position);
+	void dev_lv(int uid, int lv);
 	void dev_ghp(int team, int hp);
 	int act_range(int uid, int want, int sk = 0) const;
 	int act_power(int uid, int use, int dist = 0, int sk = 0) const;
@@ -59,6 +60,8 @@ public:
 	int feed = FEED;   // 선수 모드 동료: 유저에게 가는 패스가 동료 수 가운데 이 등수 안이면 그 패스를 준다 (2 = 차선이어도 · 0 = 끔 · 측정 도구가 고친다)
 	static constexpr int FEED = 2;
 	void ai_feed(int rank) { feed = rank; }
+	bool feed_shot = false;   // 선수 모드 동료: 동료가 슛을 골랐으면 유저 패스로 안 바꿈 (12-24 · 감독 모드·자가학습은 feed_user 를 안 거침)
+	void ai_feed_shot(bool on) { feed_shot = on; }
 	void ai_tactic(int team, int tac);                     // 전술 대본 — 막대 11개 = card_tactic.cpp
 	float tac_slider(int tac, int i) const;
 	// 임무 둘 (uid 순 [[첫째, 둘째], …] · 없으면 0 · 다른 팀 [0, 0]) — 같은 az::roles_of (내 선수 포함 한 계산 · 12-12) · roles() = 첫째만 (옛 꼴)
@@ -70,7 +73,7 @@ public:
 	bool role_able(int uid, int role) const;
 	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)   // 그 선수가 능력상 해낼 수 있는 임무 (능력값만 · 12-12)
 	int keeper_meaning(int uid, int t, int x, int y) const;
-	PackedInt32Array wall_back(int uid, int x, int y) const;   // 월 곁 주의 — uid 가 (x,y)에 멈추면 다음 상대 차례 시작에 다시 서는 꺼진 2단계 월 uid (빈 배열 = 안전)   // 키퍼 자리 선수 수의 뜻 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기 · 3 패스 배급 · 4 골대 복귀
+	// 키퍼 자리 선수 수의 뜻 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기 · 3 패스 배급 · 4 골대 복귀
 	bool crisis_guard(int uid) const;   // 지금 판에서 그 선수가 실점 위기를 막으러 가는 1~2명인가 (그 차례 임무 셈에서 뺌 · 12-12)   // 자리 임무를 지금 칸에서 해내나 (차례 끝 퀘스트 셈 · 12-12)
 	// 임무 표 [[짧은 이름, 쉬운 설명], …] (번호 = 임무 번호 · 0 = 없음 "") — 엔진 한 곳 (az::role_name·role_desc)
 	Array role_info() const;

@@ -140,7 +140,6 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask 
 void set_meaning_rule(int mask);   // 측정 도구만 (기본 7 = A·B·C 모두 · 0 끔)
 // 월 곁 주의 (12-12 사용자 확정 — 꺼진 상시 존 월 곁에 멈추는 수는 둘 수 있음 · 화면은 주의 표시만): uid 의 상대 팀 월 가운데 능력 2단계 · 상시 존이 지금 꺼짐 ·
 //   다음 상대 차례 시작에 다시 서는 월(엔진 turn_start 를 판 사본에 그대로 돌려 봄 — 골대 칸·체력 0·회복 포함) 중 t 가 곁(1칸)인 월 uid
-void wall_back(const State &s, int uid, V2 t, std::vector<int> &out);
 constexpr float ROLE_W = 1.0f;   // 대본 점수의 임무 맞춤 무게 — 맞으면 +ROLE_W · 깨면 −ROLE_W (허용 폭 TAC_EPS 안에서만 고르는 것은 그대로)
 void set_role_weight(float w);   // 대본의 임무 맞춤 무게 (측정 도구 — 기본 ROLE_W)
 // 탐색 임무 덤 (12-13 대표님 「망이 임무도 직접 배우게」 · card_az g_tac_role): 전술 팀 수마다 대본 임무 맞춤(임무 하나 ±ROLE_W) × 이 값을 가지 보상으로.
