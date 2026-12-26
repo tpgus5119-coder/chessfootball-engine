@@ -191,6 +191,7 @@ struct Params {
 };
 
 // 한 수 전체의 시간 한도 (게임 ai_pick 만 켠다 · 자가학습·측정은 끔 = 탐색 횟수 그대로): 탐색 · 키퍼 빼고 다시 찾기 · 의미 있는 수 고르기가 모두 이 안에서 끝난다
+extern bool g_wall_on;   // 벽시계 상한 WALL_MS 켬 (게임 · 기본) — 측정 도구(puzzle·mastery)는 꺼서 일 양만으로 잰다
 struct MoveClock {
 	explicit MoveClock(double ms);
 	~MoveClock();
@@ -199,9 +200,10 @@ struct MoveClock {
 };
 constexpr unsigned long long NET_WORK = 59;   // 망 계산 한 번 = 수 놓기 59번 (12-25 실측 회귀 610수: 망 0.0871 · 수 놓기 0.00149 ms)
 constexpr double WORK_PER_MS = 673.0;   // 이 맥 한 코어가 1 ms 에 하는 일 (수 놓기 + 망 계산 × NET_WORK · 12-25 회귀 — 전 395 는 수 놓기만) — 한도는 ms 로 적고 일 양(g_work)으로 잰다: 부하·컴퓨터 빠르기와 무관하게 같은 판이면 같은 수
-constexpr double MOVE_MS = 500.0;        // 12-24 대표님 확정 (전 240): 이 맥 0.5초 · 4배 느린 PC 약 2초 — 주된 길 평균 12.3 행동(240 은 7.1 · data/보관/depth)
-constexpr double SEARCH_MS = 333.0;      // 첫 탐색 (MOVE_MS 의 2/3 — 전 160/240)
-constexpr double AFTER_MS = 60.0;        // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
+constexpr double MOVE_MS = 1000.0;       // 12-26 대표님 승인 (전 500): 이 맥 한 코어 1초 일 양 — 문제집 294 국면 0.5·1·2·3초 풀이 183·179·186·189 (차이는 우연 폭 안) → 권장 사양 예산 1초 · 느린 PC 는 아래 벽시계 2초에서 끊음
+constexpr double SEARCH_MS = 667.0;      // 첫 탐색 (MOVE_MS 의 2/3)
+constexpr double AFTER_MS = 120.0;       // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
+constexpr double WALL_MS = 2000.0;       // 벽시계 상한 (12-26 대표님 「최소 사양 2초」) — 일 양이 다 안 찼어도 이 시간이면 그만 봄 (빠른 컴퓨터는 일 양에서 먼저 끝나 결정론 그대로 · 느린 컴퓨터만 덜 봄)
 
 struct Result {
 	bool found = false;

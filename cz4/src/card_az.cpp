@@ -6,6 +6,7 @@
 #include "card_tactic.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1106,14 +1107,24 @@ struct Tree {
 
 static thread_local bool g_clock_on = false;
 static thread_local unsigned long long g_clock_end = 0;   // 이 수의 일 한도 (g_work = 수 놓기 횟수)
+static thread_local std::chrono::steady_clock::time_point g_clock_t0;   // 벽시계 상한 WALL_MS (느린 컴퓨터)
+static thread_local double g_clock_wall = 0.0;
+bool g_wall_on = true;
 MoveClock::MoveClock(double ms) {
 	g_clock_on = true;
 	g_clock_end = g_work + (unsigned long long)(ms * WORK_PER_MS);
+	g_clock_t0 = std::chrono::steady_clock::now();
+	g_clock_wall = g_wall_on ? WALL_MS * ms / MOVE_MS : 1e18;   // 한도를 줄인 수(시험 등)도 같은 비율 · 측정 도구는 끔(일 양만 = 부하와 무관)
 }
 MoveClock::~MoveClock() { g_clock_on = false; }
 bool MoveClock::on() { return g_clock_on; }
 bool MoveClock::late(double keep_ms) {
-	return g_clock_on && double(g_clock_end) - double(g_work) <= keep_ms * WORK_PER_MS;
+	if (!g_clock_on)
+		return false;
+	if (double(g_clock_end) - double(g_work) <= keep_ms * WORK_PER_MS)
+		return true;
+	const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_clock_t0).count();
+	return wall + keep_ms * (g_clock_wall / MOVE_MS) >= g_clock_wall;   // 남길 몫도 벽시계 비율로
 }
 
 Result search(const State &s0, const Net &net, const Params &p) {
