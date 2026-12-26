@@ -29,49 +29,40 @@ static void emit(const Event &e) {
 		g_events->push_back(e);
 }
 
-// ---------- 직업 능력 (단계 1 = 전직 · 2 = 사다리 ③ — spec_lv · 12-11 사용자 확정 표) ----------
-// 스나이퍼(CANNON) 킥 범위 +1/+2 · 캐논(STRIKER) 킥 힘 +1/+2 (패스·슛 둘 다) · 스프린터 무브 범위 +1/+2 · 트릭스터 무브 힘 +1/+2 (뺏은 버팀도 = 무브)
-// 헌터 디펜스 +1/+2 · 타워 = 공을 쥐면 버팀 +1/+2 · 마커 = 곁 적 범위 −1/−2 (겨루기 없이)
-// 월 = 1단계 켠 태세 중에도 차례 시작 회복 · 2단계 = 그대로 + 상시 존 (12-12 사용자 확정 — 옛 2단계 디펜스 +1 없앰) · 타이탄 = 도착 때 곁 적 1칸 밀기 (2단계 = 그대로 + 무브 +1)
-// 멀티 = 체력 가득일 때 행동 힘·범위 +1/+2 (태세는 힘만) · 부스터 = 곁 아군 행동 체력 −1 (2단계 = 그대로 + 곁 아군 차례 회복 +1)
-// 엔진 = 체력 최대 +1 (stam_max) · 2단계 = 그대로 + 공짜 행동(포인트 0 · 체력 ENGINE_COST) — 드는 체력이 있으면 늘 · 횟수 제한 없음 · 모자라면 보통 값 (engine_free)
+// ---------- 직업 능력 (12-25 대표님 재편 — 직업 8 · 1단계 = 처음부터 · 2단계 = 사다리 ③ 에서 ①·② 하나 · spec 2.3 표) ----------
+// 캐논(STRIKER) 킥 힘·범위 +1 → ① 힘 +1 · ② 범위 +1 | 스프린터 무브 힘·범위 +1 → ① 힘 +1 · ② 범위 +1
+// 헌터 디펜스 +1 → ① 디펜스 +1 · ② 태세 중에도 차례 시작 회복 | 엔진 체력 최대 +1 → ① 체력 최대 +1 · ② 체력 가득이면 모든 행동 힘·범위 +1 (태세는 힘만)
+// 타이탄 밀기 → ① 지나가는 길에서도 밂 · ② 연쇄 밀기 + 2칸 | 마커 곁 적 범위 −1 → ① −2 · ② 곁 적 이동·드리블 못 함
+// 타워 공을 쥐면 버팀 +1 → ① +2 · ② 타워에게 주는 패스 범위 +1 | 스크리너 곁 상대 존 끔 → ① 와서 서면 태세 풀림 · ② 픽 앤 롤(곁을 지나는 우리 선수 힘 +1)
 // 밀기·잡기는 그 선수가 공을 쥐거나 태세 중이면 꺼지고, 태세 수치는 안 건드린다
 int family_of(int pos) {
 	switch (pos) {
-		case CANNON: case STRIKER: case TOWER: return ST_KICK;
-		case SPRINTER: case TRICKSTER: case TITAN: case SCREENER: return ST_DRIBBLE;
-		case HUNTER: case WALL: case MARKER: return ST_DEF;
-		case MULTI: case BOOSTER: case ENGINE: return ST_STAM;
+		case STRIKER: case TOWER: return ST_KICK;
+		case SPRINTER: case TITAN: case SCREENER: return ST_DRIBBLE;
+		case HUNTER: case MARKER: return ST_DEF;
+		case ENGINE: return ST_STAM;
 		default: return -1;
 	}
 }
 int spec_lv(const Player &p) { return family_of(p.position) < 0 ? 0 : p.lv >= 2 ? 2 : 1; }
-static int lv_if(const Player &p, int job) { return p.position == job ? spec_lv(p) : 0; }   // 그 직업이면 능력 단계 1·2 · 아니면 0
-static int lv2_if(const Player &p, int job) { return lv_if(p, job) >= 2 ? 1 : 0; }      // 2단계에 스탯 +1 이 붙는 직업 (타이탄 무브)
+int branch_of(const Player &p) { return spec_lv(p) < 2 ? 0 : p.lv >= 3 ? 2 : 1; }
+static int has_job(const Player &p, int job) { return p.position == job && spec_lv(p) ? 1 : 0; }   // 그 직업 (1단계부터)
+static int br_if(const Player &p, int job, int br) { return p.position == job && branch_of(p) == br ? 1 : 0; }   // 그 직업 2단계 갈래 br
 
-// 성장 사다리 5단계 (card.h): ① 계열 +1 ② 전직 ③ 능력 2단계 ④⑤ 자유 +1 (free_k[0]·[1]) — 성장하는 선수는 ② 에서 늘 전직한다 (신입생 사다리 없음)
-// detail = 신입생 ① 스탯 (직업이면 그 계열로 고정) · 자유 +1 은 같은 스탯 두 번도 된다 · 범위 밖 칸은 건너뜀 · 직업 없는데 단계 ≥ 2 = 1 로 자름
-void grow_steps(int pos, int detail, int steps, const int free_k[2], int out[GROW_W]) {
+// 성장 사다리 5단계 (card.h): ①② 자유 +1 ③ 능력 2단계 (갈래 br) ④⑤ 자유 +1 — free_k = ①②④⑤ 의 스탯 (범위 밖 칸은 건너뜀)
+void grow_steps(int steps, const int free_k[4], int br, int out[GROW_W]) {
 	for (int k = 0; k < GROW_W; k++)
 		out[k] = 0;
-	const bool job = family_of(pos) >= 0;
-	steps = std::min(steps, job ? GROW_STEPS : 1);
-	if (job)
-		detail = family_of(pos), out[GW_LV] = steps >= 3 ? 2 : steps >= 2 ? 1 : 0;
-	if (detail < 0 || detail >= STAT_N || steps < 1)
-		return;
-	out[detail] += 1;   // ①
-	for (int i = 0; i < steps - 3; i++)   // ④⑤
+	steps = std::max(0, std::min(steps, GROW_STEPS));
+	out[GW_LV] = steps >= LV2_STEP ? (br == 2 ? 3 : 2) : 1;
+	for (int i = 0; i < steps - (steps >= LV2_STEP ? 1 : 0); i++)
 		if (free_k[i] >= 0 && free_k[i] < STAT_N)
 			out[free_k[i]] += 1;
 }
 
-static void rep_add(State &s, int uid, int job) {
-	if (uid < 0 || uid >= PLAYERS)
-		return;
-	const int j = pool_slot(job);
-	if (j >= 0 && s.rep[uid][j] < 255)
-		s.rep[uid][j] += 1;
+static void rep_add(State &s, int uid, int k) {
+	if (uid >= 0 && uid < PLAYERS && k >= 0 && k < REP_N && s.rep[uid][k] < 255)
+		s.rep[uid][k] += 1;
 }
 
 // ---------- 상태 도우미 ----------
@@ -216,11 +207,11 @@ bool ball_pocketed(const State &s) {
 // 망 힌트 (card_az CAGE_HINT): 막힌 면 수 0~4 — 판 밖·선수로 막힌 면 (골대 칸 선수는 둘레 네 칸) · caged 면 4
 int cage_sides(const State &s, const Player &p) { return !p.placed() || !in_bounds(p.pos) ? 0 : caged(s, p) ? 4 : 4 - std::min(4, open_sides(s, p, p.pos)); }
 
-static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] + lv_if(p, TRICKSTER) + lv2_if(p, TITAN); }
+static int move_base(const Player &p) { return BASE_MOVE + p.bonus[ST_DRIBBLE] + has_job(p, SPRINTER) + br_if(p, SPRINTER, 1); }
 int move_stat(const Player &p) { return std::max(1, move_base(p)); }
 
 // ---------- 체력 ----------
-int stam_max(const Player &p) { return BASE_STAM + p.bonus[ST_STAM] + (p.position == ENGINE ? 1 : 0); }   // 엔진 = +1 (1단계부터 · 12-15)
+int stam_max(const Player &p) { return BASE_STAM + p.bonus[ST_STAM] + has_job(p, ENGINE) + br_if(p, ENGINE, 1); }   // 엔진 = +1 · 2단계 ① +1 더
 int stam(const Player &p) { return std::max(0, stam_max(p) - p.fat); }
 int rest_gain(int position) { (void)position; return 1; }
 
@@ -232,58 +223,29 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 	}
 }
 
-// 체력 쓰기 — 행동·태세마다 1 (부스터 곁 −1)
+// 체력 쓰기 — 행동·태세마다 1
 static bool spent_out(const Player &p) { return stam(p) < 1; }
 int hold_now(const State &s) { return s.ball_owner < 0 || spent_out(s.players[s.ball_owner]) ? 0 : s.hold; }
-// 체력 0 = 행동 불가 (엔진도 같음 — 엔진 공짜 행동이 안 되면 보통 선수처럼 둔다)
-static bool cant_act(const Player &p) { return stam(p) < 1 || p.acted >= ACT_MAX; }   // 체력 0 · 이번 차례 두 번 다 씀
-// 부스터: 행동을 시작할 때 곁(4방향)에 우리 부스터가 있으면 그 행동 체력 −1 — 공·태세와 상관없이 늘 켜짐
-// 곁 우리 부스터 가운데 가장 높은 단계 (0 = 없음 · 2 = 차례 회복 +1 더)
-static int boost_lv(const State &s, const Player &p) {
-	int lv = 0;
-	for (const Player &b : s.players)
-		if (b.position == BOOSTER && b.team == p.team && b.uid != p.uid && b.placed() && p.placed() &&
-				manhattan(b.pos, p.pos) <= BOOSTER_RANGE)
-			lv = std::max(lv, spec_lv(b));
-	return lv;
-}
-static bool boosted(const State &s, const Player &p) { return boost_lv(s, p) > 0; }
+// 체력 0 = 행동 불가 · 묶임 = 그 차례 행동 불가 (spec 2.4)
+static bool cant_act(const Player &p) { return stam(p) < 1 || p.acted >= ACT_MAX || p.bound; }   // 체력 0 · 이번 차례 두 번 다 씀 · 묶임
 
-// 멀티: 행동을 시작하는 순간(그 행동 체력을 쓰기 전) 체력이 가득이면 그 행동 힘 +1 · 범위 +1 (태세 = 힘만 — 존·태클).
-// pay_point 가 체력을 쓰기 전에 g_multi 에 적어 두어, 체력을 쓴 뒤 같은 행동 안의 힘(이동 끝 태클·태세 존)도 +1
-static thread_local int g_multi = -1;
-static thread_local int g_strong = -1;
-// 카드 모드 보정 — g_cu = 그 선수 uid (−2 = 두는 팀 모두 · 열거) · g_cm = −1·0·+1 · g_cc = 쓰임 (0 킥 · 1 무브 · 2 태세 · −1 모두) · g_card·g_cslot = pay_point 가 쓸 카드
-static thread_local int g_cu = -1, g_cm = 0, g_cc = -1, g_card = 0, g_cslot = 0;
-static bool card_hit(const State &s, const Player &p, int cls) { return (p.uid == g_cu || (g_cu == -2 && p.team == s.turn_team)) && (g_cc < 0 || g_cc == cls); }
-static int card_cls(int t) { return t == A_PASS || t == A_SHOT ? 0 : t == A_STANCE ? 2 : 1; }
-CardMod::CardMod(int uid, int card, int t) : sv{ g_cu, g_cm, g_cc } { g_cu = card > 0 ? uid : -1, g_cm = card - 2, g_cc = card_cls(t); }
-CardMod::~CardMod() { g_cu = sv[0], g_cm = sv[1], g_cc = sv[2]; }   // 지금 강하게 두는 선수 uid (apply_action·열거 안에서만 — 힘·범위 +1)
+// 엔진 2단계 ②: 행동을 시작하는 순간(그 행동 체력을 쓰기 전) 체력이 가득이면 그 행동 힘 +1 · 범위 +1 (태세 = 힘만 — 존·태클).
+// pay_point 가 체력을 쓰기 전에 g_full 에 적어 두어, 체력을 쓴 뒤 같은 행동 안의 힘(이동 끝 태클·태세 존)도 +1
+static thread_local int g_full = -1;
+static thread_local int g_strong = -1;   // 지금 강하게 두는 선수 uid (apply_action·열거 안에서만 — 힘·범위 +1)
 struct StrongGuard {   // 그 범위 안에서만 강하게 셈 (-1 = 보통)
 	int sv;
 	explicit StrongGuard(int u) : sv(g_strong) { g_strong = u; }
 	~StrongGuard() { g_strong = sv; }
 };
-int multi_bonus(const Player &p) { return p.position == MULTI && (p.fat <= 0 || (g_multi >= 0 && g_multi == p.uid)) ? spec_lv(p) : 0; }
+int full_bonus(const Player &p) { return br_if(p, ENGINE, 2) && (p.fat <= 0 || (g_full >= 0 && g_full == p.uid)) ? 1 : 0; }
 
-static int stam_cost(const State &s, const Player &p, int base) { return std::max(0, base - (boosted(s, p) ? 1 : 0)); }
-
-// 엔진 공짜 행동 (대표님 확정 12-15 「1차 = 체력 +1 · 2차 = 0액포 소모 + 2체력 소모 · 횟수제한 없음」) — 규칙 하나: 공짜 값(포인트 0)에 드는 체력이 있으면 공짜, 없으면 보통 선수 값.
-// 드는 체력 = ENGINE_COST + 강하게 STRONG_STAM − 부스터 곁 1 · 유저가 고르지 않는다. 지금 강하게 두는 중(g_strong)이면 강하게 값으로
-bool engine_free(const State &s, const Player &p) {
-	return p.position == ENGINE && spec_lv(p) >= 2 && stam(p) >= stam_cost(s, p, ENGINE_COST + (g_strong == p.uid ? STRONG_STAM : 0));
+static void tire(State &s, int uid, int c = 1) {
+	if (uid >= 0 && uid < PLAYERS && c > 0)
+		s.players[uid].fat += c;
 }
 
-static void tire(State &s, int uid, int base = 1) {
-	if (uid < 0 || uid >= PLAYERS)
-		return;
-	const int c = stam_cost(s, s.players[uid], base);
-	if (c <= 0)
-		return;
-	s.players[uid].fat += c;
-}
-
-// 스크리너 (대표님 확정 12-16): 공 없이 상대 곁에 서 있으면 그 상대의 존이 네 칸 모두 꺼지고 태클도 못 한다 · 2단계 = 와서 서면 태세도 풀림(월 상시 존은 떠날 때까지 안 섬).
+// 스크리너 (대표님 확정 12-16): 공 없이 상대 곁에 서 있으면 그 상대의 존이 네 칸 모두 꺼지고 태클도 못 한다 · 2단계 ① = 와서 서면 태세도 풀림 · ② = 픽 앤 롤 (pick_tiles).
 // 골대 칸도 보통 칸 — 골대 칸 선수 곁·골대 칸에 선 스크리너 모두 같다 (두 칸 = 한 자리)
 int scr_lv(const Player &p) { return p.position == SCREENER ? spec_lv(p) : 0; }
 static bool next_to(const Player &a, const Player &b);
@@ -293,23 +255,20 @@ static const Player *scr_by(const State &s, const Player &p) {   // 곁에 선 �
 			return &q;
 	return nullptr;
 }
-static void release(Player &p) { p.tai = 0, p.stance = 0, p.aut = 0; }
+static void release(Player &p) { p.tai = 0, p.stance = 0; }
 
 static int power(const State &s, const Player &p, int use, int dist);
 
-static void wall_stand(State &s, int team);
-
-// 태세 수치: 존·태클 = 디펜스(헌터 +1 · 멀티 +1) — 태세는 공 없는 팀만
+// 태세 수치: 존·태클 = 디펜스(헌터 +1 · 엔진 ② +1) — 태세는 공 없는 팀만
 static int zone_stat(const State &s, const Player &p);
 
-// 공이 상대 팀으로 넘어감 = 양 팀 모든 태세 풀림 → 새로 공 없는 팀의 월이 저절로 존
-static void flip(State &s, int new_team) {
+// 공이 상대 팀으로 넘어감 = 양 팀 모든 태세 풀림
+static void flip(State &s) {
 	for (Player &q : s.players)
 		release(q);
-	wall_stand(s, opponent(new_team));
 }
 
-static int tower_hold(const Player &p) { return lv_if(p, TOWER); }   // 타워 = 공을 쥐면 버티는 힘 +1 (쥐는 순간마다 — 태클·경합으로 깎일 때는 다시 안 붙음 · 12-11 기본 모드에도)
+static int tower_hold(const Player &p) { return has_job(p, TOWER) + br_if(p, TOWER, 1); }   // 타워 = 공을 쥐면 버티는 힘 +1 · 2단계 ① +2 (쥐는 순간마다 — 태클·경합으로 깎일 때는 다시 안 붙음)
 
 static void set_owner(State &s, int uid) {
 	s.keeper = -1;   // 공이 다른 선수에게 갔다 = 키퍼가 쥔 공 끝 (막은 순간은 do_shot 이 이 뒤에 다시 켠다)
@@ -320,7 +279,7 @@ static void set_owner(State &s, int uid) {
 	if (uid != -1) {
 		Player &p = s.players[uid];
 		if (p.team != old_team)
-			flip(s, p.team);
+			flip(s);
 		release(p);   // 공 임자는 태세가 없다 — 받든·뺏든·줍든 공 임자가 되는 순간 풀림
 		s.hold = power(s, p, U_DRIBBLE, 0) + tower_hold(p);   // 안전한 기본값 (부르는 쪽이 그 행동의 남은 힘으로 고쳐 쓴다 — get_hold)
 		if (s.touch_team != p.team) {
@@ -346,7 +305,7 @@ static void take_ball(State &s, int uid, bool steal = true, int margin = 0) {
 		get_hold(s, uid, move_stat(s.players[uid]));
 		return;
 	}
-	rep_add(s, uid, HUNTER);
+	rep_add(s, uid, REP_DEF_WIN);
 	get_hold(s, uid, margin);
 }
 
@@ -371,18 +330,25 @@ static bool next_to(const Player &a, const Player &b) {
 }
 
 static bool grabs(const State &s, const Player &m, const Player &p) {   // 마커 m 이 곁 적 p 를 잡는다 — 겨루기 없이 무조건 · 공을 쥐거나 태세 중인 마커는 안 잡음
-	return m.team != p.team && m.position == MARKER && m.placed() && p.placed() && s.ball_owner != m.uid && !m.tai && next_to(m, p);
+	return m.team != p.team && has_job(m, MARKER) && m.placed() && p.placed() && s.ball_owner != m.uid && !m.tai && next_to(m, p);
 }
 
-int mark_lv(const State &s, const Player &p) {   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 범위 −단계 (여러 마커여도 가장 큰 것 하나)
+int mark_lv(const State &s, const Player &p) {   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 범위 −1 · 2단계 ① −2 (여러 마커여도 가장 큰 것 하나)
 	int lv = 0;
 	if (p.placed())
 		for (const Player &m : s.players)
 			if (grabs(s, m, p))
-				lv = std::max(lv, spec_lv(m));
+				lv = std::max(lv, 1 + br_if(m, MARKER, 1));
 	return lv;
 }
 bool marked(const State &s, const Player &p) { return mark_lv(s, p) > 0; }
+bool pinned(const State &s, const Player &p) {   // 2단계 ② 마커: 곁 적은 이동·드리블 못 함 (패스·슛은 됨)
+	if (p.placed())
+		for (const Player &m : s.players)
+			if (br_if(m, MARKER, 2) && grabs(s, m, p))
+				return true;
+	return false;
+}
 
 // ---------- 선수 수치 ----------
 
@@ -391,16 +357,14 @@ static int power(const State &s, const Player &p, int use, int dist) {
 	const bool kick = use == U_PASS || use == U_SHOT;
 	int v;
 	if (kick)
-		v = BASE_KICK + p.bonus[ST_KICK] + lv_if(p, STRIKER);   // 패스·슛 같은 힘
+		v = BASE_KICK + p.bonus[ST_KICK] + has_job(p, STRIKER) + br_if(p, STRIKER, 1);   // 패스·슛 같은 힘
 	else if (use == U_STANCE)
-		v = BASE_DEF + p.bonus[ST_DEF] + lv_if(p, HUNTER) - p.dmg;
+		v = BASE_DEF + p.bonus[ST_DEF] + has_job(p, HUNTER) + br_if(p, HUNTER, 1) - p.dmg;
 	else
 		v = move_base(p);
-	v += multi_bonus(p);   // 멀티 (태세 힘 포함)
+	v += full_bonus(p);   // 엔진 ② (태세 힘 포함)
 	if (use != U_STANCE && p.uid == g_strong)
 		v += 1;   // 강하게 = 힘 +1 (태세 힘은 아님)
-	if (g_cu != -1 && card_hit(s, p, kick ? 0 : use == U_STANCE ? 2 : 1))
-		v += g_cm;   // 카드 모드: 1 = −1 · 2 = 그대로 · 3 = +1
 	if (kick || use == U_DRIBBLE || use == U_MOVE)
 		v += 1 - std::max(1, dist);   // 공 없는 이동도 같은 감쇠 — 몸 통과 경합 힘
 	return std::max(use == U_STANCE ? 0 : 1, v);
@@ -410,22 +374,19 @@ int act_power(const State &s, const Player &p, int use, int dist, bool strong) {
 	return power(s, p, use, dist);
 }
 
-// 범위 = 기본 + 직업 범위(스나이퍼 킥 — 패스·슛 · 스프린터 무브 — +단계 1·2) + 1차 성장 · 멀티 가득 +단계 · 마커 곁 −단계 (마커 2단계 −2 · 늘 1 이상)
-// 1차 성장(킥·무브) = 범위 +1 — 그 계열 직업(전직 = 1차를 지남) · 1차로 그 계열을 고른 신입생 (디펜스·체력은 스탯 +1 만) — st = ST_KICK·ST_DRIBBLE
-static int grown(const Player &p, int st) { return family_of(p.position) == st || (p.position == PROSPECT && p.bonus[st] >= 1) ? 1 : 0; }
+// 범위 = 기본 + 직업 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — +1 · 2단계 ② +1 더) + 엔진 ② 가득 +1 − 마커 곁 (−1 · 2단계 ① −2 · 늘 1 이상)
+// 타워 ② 에게 주는 패스 +1 은 받을 사람이 정해진 셈이라 pass_range 가 더한다
 
 int act_range(const State &s, const Player &p, int want, bool strong) {
 	if (strong && g_strong != p.uid) {
 		const StrongGuard sg(p.uid);
 		return act_range(s, p, want, false);
 	}
-	int r = want == C_MOVE ? BASE_MOVE + lv_if(p, SPRINTER) + grown(p, ST_DRIBBLE) : BASE_KICK + lv_if(p, CANNON) + grown(p, ST_KICK);
-	r += multi_bonus(p);   // 멀티
+	int r = want == C_MOVE ? BASE_MOVE + has_job(p, SPRINTER) + br_if(p, SPRINTER, 2) : BASE_KICK + has_job(p, STRIKER) + br_if(p, STRIKER, 2);
+	r += full_bonus(p);   // 엔진 ②
 	r -= mark_lv(s, p);   // 마커 −1·−2 (12×8 기본 범위 4·5 라 늘 2 이상 남는다)
 	if (p.uid == g_strong)
 		r += 1;   // 강하게 = 범위 +1
-	if (g_cu != -1 && card_hit(s, p, want == C_MOVE ? 1 : 0))
-		r += g_cm;   // 카드 모드 범위 ±1
 	return std::max(1, r);
 }
 
@@ -505,50 +466,72 @@ int goal_ring(const State &s, int team) {
 	return n;
 }
 
-// 배치 = 자기 진영 어디든 (자기 골대 칸 포함) · 골대 곁 4칸을 다 채우는 칸은 안 됨 (배치는 늘 다른 칸이 있다)
+// 박스 (spec 2.6 · 12-25 대표님) = 골대 두 칸에서 좌우·앞으로 1칸 넓힌 4×2칸 (core/board.gd box_rect · 골대 칸 포함):
+// 박스 주인 팀 선수는 한 명만 설 수 있고 · 상대 팀 선수는 들어가지도 지나가지도 못한다 (이동·드리블·밀려남) · 공은 어디든 지나간다
+static bool in_box(int team, V2 t) {
+	const int x0 = team == HOME ? 0 : W - 1, xf = team == HOME ? 1 : W - 2;
+	return (t.x == x0 || t.x == xf) && t.y >= GOAL_Y0 - 1 && t.y <= GOAL_Y0 + GOAL_N;
+}
+static const struct BoxBits {
+	Bits b[2] = {};
+	BoxBits() {
+		for (int i = 0; i < NT; i++)
+			for (int t = 0; t < 2; t++)
+				if (in_box(t, V2{ i % W, i / W }))
+					b[t] |= bit(i);
+	}
+} g_box;
+// team 선수(uid except 빼고)가 t 에 서도 되나 — 상대 박스 × · 자기 박스는 다른 우리 선수가 박스 안에 없을 때만
+static bool box_free(const State &s, int team, V2 t, int except) {
+	if (!in_bounds(t) || in_box(opponent(team), t))
+		return in_bounds(t) ? false : true;
+	if (!in_box(team, t))
+		return true;
+	for (const Player &q : s.players)
+		if (q.team == team && q.uid != except && q.placed() && in_bounds(q.pos) && in_box(team, q.pos))
+			return false;
+	return true;
+}
+static bool box_ok(const State &s, const Player &p, V2 t) { return box_free(s, p.team, t, p.uid); }
+
+// 배치 = 자기 진영 어디든 (자기 골대 칸 포함) · 골대 곁 4칸을 다 채우는 칸 · 박스 둘째 칸은 안 됨 (배치는 늘 다른 칸이 있다)
 static bool place_tile_ok(const State &s, int team, V2 t) {
-	return is_own_half(team, t) && spot_free(s, t) && (!is_goal(t) || is_goal_of(team, t)) && !(ring_tile(team, t) && goal_ring(s, team) >= 3);
+	return is_own_half(team, t) && spot_free(s, t) && (!is_goal(t) || is_goal_of(team, t)) && !(ring_tile(team, t) && goal_ring(s, team) >= 3) && box_free(s, team, t, -1);
 }
 
 static int zone_stat(const State &s, const Player &p) { return power(s, p, U_STANCE, 0); }
 
-// 지금 디펜스 (화면 D) — 태세 중 = 태세 힘(선 순간의 디펜스) · 아니면 디펜스(헌터·멀티 포함). 존·태클·몸 통과가 모두 이 값으로 겨룬다 (12-15)
+// 지금 디펜스 (화면 D) — 태세 중 = 태세 힘(선 순간의 디펜스) · 아니면 디펜스(헌터·엔진 ② 포함). 존·태클·몸 통과가 모두 이 값으로 겨룬다 (12-15)
 int def_now(const State &s, const Player &p) { return p.tai ? p.stance : zone_stat(s, p); }
-
-// 상시 존 (월 2단계 — 12-12 사용자 확정): 공 없는 팀의 월 — 체력 있음 (골대 칸에서도 같음). 서 있으면 다시 채움(큰 쪽).
-// 태세와 같은 꼴 (「상시 존도 태클할 수 있어야지 당연히」): 곁 공 임자 = 존 칸이라 그 수 끝·차례 시작 경합(zone_ball)에서 바로 태클 · 지면 꺼짐 · 다른 점 = 공짜로 저절로 섬 · 끌 수 없음
-static void wall_stand(State &s, int team) {
-	if (s.phase != PLAY || team == s.ball_team())
-		return;
-	for (Player &p : s.players) {
-		if (p.team != team || p.position != WALL || (scr_by(s, p) && scr_lv(*scr_by(s, p)) == 2) || spec_lv(p) < 2 || !p.placed() || stam(p) < 1)
-			continue;
-		const int v = zone_stat(s, p);
-		if (!p.tai)
-			p.tai = 1, p.aut = 1, p.stance = v, p.st_ord = 0;
-		else
-			p.stance = std::max(p.stance, v);
-	}
-}
 
 static void zone_ball(State &s);
 
-static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 3 · 체력 +1(켠 태세는 부스터 곁·월일 때만) · 태세는 안 풀린다 · 월 상시 존 다시 섬
+// 묶임 (spec 2.4 · 12-25 대표님): 차례를 시작하는 팀의 선수 가운데 네 면이 막힌 선수(caged — 판 밖·사람·주머니 · cage_sides 4) = 이 차례 동안 행동 없음.
+// 다른 팀 선수의 묶임은 풀린다 (그 팀 차례가 지났다). 공을 쥔 채 묶이면 공을 들고 쉰다 — 상대는 보통대로 뺏는다
+static void bind_team(State &s, int team) {
+	for (Player &p : s.players) {
+		p.bound = p.team == team && p.placed() && in_bounds(p.pos) && caged(s, p) ? 1 : 0;
+		if (p.bound)
+			emit({ 13, p.uid, -1, p.pos, 0, 0, 0, {} });
+	}
+}
+
+static void turn_start(State &s, int team) {   // 우리 차례 시작: 포인트 3 · 체력 +1(켠 태세는 2단계 ② 헌터만) · 태세는 안 풀린다 · 묶임
 	for (Player &p : s.players) {
 		if (p.team == team && p.position >= 0 && s.tturn[team] > 0   // 경기 첫 차례는 회복 없음 — 홈에서 보던 체력 그대로 시작
-				&& (!(p.tai && !p.aut) || boosted(s, p) || p.position == WALL))   // 켠 태세는 회복 없음 — 부스터 곁 · 월(1단계부터 · 12-12)이면 회복 · 상시 존(aut)은 켠 태세가 아니라 회복
-			p.fat = std::max(0, p.fat - REST_TURN - (boost_lv(s, p) >= 2 ? 1 : 0));   // 2단계 부스터 곁 = 회복 +1 더
+				&& (!p.tai || br_if(p, HUNTER, 2)))   // 켠 태세는 회복 없음 — 2단계 ② 헌터는 태세 중에도 회복
+			p.fat = std::max(0, p.fat - REST_TURN);
 	}
 	s.pts = POINTS_PER_TURN;
 	for (Player &p : s.players)
 		p.acted = 0;
 	s.tturn[team] += 1;
-	wall_stand(s, team);   // 다시 선 상시 존 곁(존 칸)에 상대 공 임자 = 바로 태클 (태세를 켤 때와 같음 · 새 차례 = 새 경합 — 지난 수에서 진 월도 다시 겨룸)
 	g_met = 0;
 	if (s.ball_owner >= 0 && s.players[s.ball_owner].team != team) {
 		zone_ball(s);
 		sync_roles(s);
 	}
+	bind_team(s, team);
 }
 
 static void commit_place(State &s, int uid, int position, V2 t) {
@@ -564,7 +547,6 @@ static void commit_place(State &s, int uid, int position, V2 t) {
 			s.half_pos[q.uid] = q.pos;
 			s.half_order[q.uid] = q.placed_order;
 		}
-		wall_stand(s, s.first_team);   // 공 없는 팀 월 = 상시 존
 		turn_start(s, s.turn_team);
 	} else {
 		s.turn_team = placement_team(s);
@@ -591,7 +573,7 @@ static void restart_half(State &s, int scorer) {
 	for (Player &p : s.players) {
 		p.pos = s.half_pos[p.uid];
 		p.placed_order = s.half_order[p.uid];
-		p.stance = p.tai = p.aut = 0;
+		p.stance = p.tai = p.bound = 0;
 		if (p.team != scorer)
 			p.dmg = 0;   // 골을 먹힌 팀만 깎인 디펜스가 돌아온다 (넣은 팀은 그대로)
 	}
@@ -601,12 +583,10 @@ static void restart_half(State &s, int scorer) {
 	s.hold = 0;
 	s.touch_team = -1;
 	s.touch_mask = 0;
-	s.hand[0] = s.hand[1] = 0x3F;   // 카드 모드: 골 뒤 두 팀 새로 받음
 	s.first_team = scorer;   // first_team = 공 없는 쪽 (kickoff_turn 은 그 상대 차례)
 	s.role[scorer] = R_DEF;
 	s.role[opponent(scorer)] = R_ATK;
 	s.turn_team = scorer;
-	wall_stand(s, scorer);   // 공 없는 팀 월 = 상시 존
 	turn_start(s, s.turn_team);
 	refresh_if_stuck(s);
 }
@@ -630,7 +610,7 @@ void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonu
 		p.position = i < s.team_n ? position[i] : -1;   // 시험판 인원 밖은 판에 안 선다
 		for (int k = 0; k < GROW_K; k++)
 			p.bonus[k] = bonus[i][k];
-		p.lv = family_of(p.position) >= 0 ? std::max(1, std::min(2, bonus[i][GW_LV])) : 0;   // 직업 단계 (0 으로 주면 1단계)
+		p.lv = family_of(p.position) >= 0 ? std::max(1, std::min(3, bonus[i][GW_LV])) : 0;   // 직업 단계 (0 으로 주면 1단계 · 2 = 2단계 ① · 3 = ②)
 		p.fat = 0;   // 체력 가득 (경기 시작 체력은 set_stamina)
 		p.pos = UNPLACED;
 		p.placed_order = -1;
@@ -665,10 +645,10 @@ static bool clock(State &s) {
 void end_turn(State &s) {
 	if (s.phase != PLAY)
 		return;
-	for (const Player &p : s.players)   // 월 대표 행동 — 우리 차례 둘을 이어 태세로 끝냄 (기록)
+	for (const Player &p : s.players)   // 대표 행동 기록 — 우리 차례 둘을 이어 태세로 끝냄 (REP_DEF2)
 		if (p.team == s.turn_team && p.tai) {
 			if (s.st_turn[p.uid] > 0 && s.st_turn[p.uid] == s.tturn[p.team] - 1)
-				rep_add(s, p.uid, WALL);
+				rep_add(s, p.uid, REP_DEF2);
 			s.st_turn[p.uid] = s.tturn[p.team];
 		}
 	s.turn_count += 1;
@@ -710,7 +690,7 @@ static bool may_break(const State &s, const Action &a, const Bodies &bd, int rin
 	const Player &m = s.players[a.uid];
 	if (ring >= 4 || (ring == 3 && (a.t == A_MOVE || a.t == A_DRIBBLE) && ring_tile(team, a.dest)))
 		return true;
-	if (m.position == TITAN && a.t != A_STANCE)
+	if (has_job(m, TITAN) && a.t != A_STANCE)
 		return true;
 	const int ow = s.ball_owner;
 	const bool ours = ow >= 0 && s.players[ow].team == team;
@@ -733,18 +713,17 @@ static bool may_break(const State &s, const Action &a, const Bodies &bd, int rin
 static bool may_break(const State &s, const Action &a) { return s.phase == PLAY && may_break(s, a, Bodies(s), goal_ring(s, s.turn_team)); }
 static void enumerate_raw(const State &s, std::vector<Action> &out, bool any = false, int only = -1);
 
-// 행동 포인트 = 몇 번째든 1 (대표님 확정 12-15 「두번째 행동 1포인트」 · 엔진 공짜 행동 0)
-static int act_cost(const State &s, const Player &p) { return engine_free(s, p) ? 0 : 1; }
+// 행동 포인트 = 몇 번째든 1 (대표님 확정 12-15 「두번째 행동 1포인트」)
 
 // 둘 수가 하나라도 있나 — 거의 늘 있다(빈 곁 칸으로 한 걸음). 빠른 길 먼저 보고, 애매하면 수 목록을 다 만든다
 static bool any_action(const State &s) {
 	const bool ko = kickoff_turn(s);
 	for (const Player &p : s.players) {
-		if (p.team != s.turn_team || !p.placed() || ko || cant_act(p) || s.pts < act_cost(s, p))
+		if (p.team != s.turn_team || !p.placed() || ko || cant_act(p) || s.pts < 1 || pinned(s, p))
 			continue;
 		for (const V2 &d : DIRS) {
 			const V2 t = p.pos + d;
-			if (in_bounds(t) && !player_at(s, t) && !is_goal(t))
+			if (in_bounds(t) && !player_at(s, t) && !is_goal(t) && box_ok(s, p, t))
 				return true;   // 한 걸음
 		}
 	}
@@ -753,56 +732,10 @@ static bool any_action(const State &s) {
 	return !v.empty();
 }
 
-static void card_enum(const State &s, std::vector<Action> &out);
-static void card_discards(const State &s, std::vector<Action> &out);
 // 둘 수가 없으면 그 차례는 저절로 끝 (차례 끝 수는 없다)
 static void refresh_if_stuck(State &s) {
 	if (s.phase != PLAY || s.pts < 1)
 		return;
-	if (s.cards) {   // 카드 모드: 버리기도 없으면(지쳐서만 못 둠) 차례 넘김 — 수를 두는 중(카드 보정 켜짐)에 불려도 새 차례는 보정 없이 셈
-		for (const Player &p : s.players)   // 빠른 길: 한 걸음 이동이 되는 선수 + 낼 무브 카드 (거의 늘)
-			if (p.team == s.turn_team && p.placed() && !cant_act(p) && !kickoff_turn(s) && !(s.keeper == p.team && s.ball_owner >= 0))
-				for (int v = 1; v <= std::min(3, s.pts); v++) {
-					if (card_has(s, s.turn_team, 0, v) && s.ball_team() != p.team && !p.tai && s.ball_owner >= 0)
-						return;   // 디펜스 카드 + 태세 켤 선수
-					if (card_has(s, s.turn_team, 1, v))
-						for (const V2 &d : DIRS) {
-							const V2 t = p.pos + d;
-							if (in_bounds(t) && !player_at(s, t) && !is_goal(t))
-								return;
-						}
-				}
-		if (kickoff_turn(s) && s.pts >= 1 && (s.hand[s.turn_team] & 0x9))   // 킥오프: 킥 1·무브 1 이 있으면 (2·3 은 아래 셈)
-			for (const Player &p : s.players)
-				if (p.team == s.turn_team && p.placed() && !cant_act(p))
-					return;
-		if (s.ball_owner >= 0 && s.players[s.ball_owner].team == s.turn_team && !cant_act(s.players[s.ball_owner]))
-			for (int v = 1; v <= std::min(3, s.pts); v++)
-				if (card_has(s, s.turn_team, 0, v)) {   // 킥 카드 + 공 임자의 패스·슛 (그 선수만 열거)
-					const int sv0[3] = { g_cu, g_cm, g_cc };
-					g_cu = s.ball_owner, g_cm = v - 2, g_cc = 0;
-					std::vector<Action> k;
-					enumerate_raw(s, k, false, s.ball_owner);
-					g_cu = sv0[0], g_cm = sv0[1], g_cc = sv0[2];
-					for (const Action &x : k)
-						if (x.t == A_PASS || x.t == A_SHOT)
-							return;
-				}
-		const int sv[5] = { g_cu, g_cm, g_cc, g_card, g_cslot };
-		g_cu = -1, g_cm = 0, g_cc = -1, g_card = 0, g_cslot = 0;
-		std::vector<Action> v;
-		card_enum(s, v);   // 규칙 거름(성·골대 곁)은 다 막히면 안 막으니 빈지 아닌지는 같다
-		if (v.empty())
-			card_discards(s, v);
-		g_cu = sv[0], g_cm = sv[1], g_cc = sv[2], g_card = sv[3], g_cslot = sv[4];
-		static thread_local int pass_depth = 0;   // 두 팀 다 지쳐서만 못 두는 판(회복 없는 시험판) — 넘김이 끝없이 돌지 않게 한 바퀴만
-		if (v.empty() && pass_depth < 2) {
-			++pass_depth;
-			end_turn(s);
-			--pass_depth;
-		}
-		return;
-	}
 	if (any_action(s))
 		return;
 	end_turn(s);
@@ -812,8 +745,8 @@ static void zone_ball(State &s);
 
 
 static void after_action(State &s, int actor) {
-	for (Player &q : s.players)   // 켠 태세는 체력 0 이면 풀린다 (월 상시 존은 그대로)
-		if (q.tai && q.placed() && !q.aut && stam(q) <= 0)
+	for (Player &q : s.players)   // 켠 태세는 체력 0 이면 풀린다
+		if (q.tai && q.placed() && stam(q) <= 0)
 			release(q);
 	zone_ball(s);   // 공 임자가 상대 존 칸에 있으면 그 수비수와 경합 (어떻게 곁이 됐든)
 	const int r0 = s.role[actor];
@@ -867,11 +800,10 @@ static bool in_zone(const State &s, const Player &p, V2 t, bool scr = true) {
 	return false;
 }
 
-// 존 겹침: 한 칸에 존이 여럿이면 수비수마다 차례로 겨룬다. 순서 = 월 상시 존 먼저 → 먼저 건 태세 → 같은 때 선 것은 센 존부터 → 먼저 놓인 선수.
+// 존 겹침: 한 칸에 존이 여럿이면 수비수마다 차례로 겨룬다. 순서 = 먼저 건 태세 → 같은 때 선 것은 센 존부터 → 먼저 놓인 선수.
 // 공은 처음 진 수비수가 갖는다
 static bool zone_before(const State &s, const Player &a, const Player &b) {
-	if (a.aut != b.aut)
-		return a.aut > b.aut;
+	(void)s;
 	if (a.st_ord != b.st_ord)
 		return a.st_ord < b.st_ord;
 	if (a.stance != b.stance)
@@ -895,6 +827,7 @@ static inline bool ball_wins(int ball, int def) { return ball >= def; }
 static bool zone_contest(State &s, const Player &atk, int atk_val, int du, V2 tile, int dv) {
 	const bool win = ball_wins(atk_val, dv);
 	emit({ 0, atk.uid, du, tile, atk_val, dv, win ? 1 : 0, {} });
+	combo_win(s, win ? atk.team : s.players[du].team, win ? atk.uid : du, win ? du : atk.uid);
 	if (win)
 		release(s.players[du]);
 	return win;
@@ -909,7 +842,7 @@ static void arrive_screen(State &s, int uid) {
 	for (Player &q : s.players)
 		if (q.team != p.team && q.tai && q.placed() && next_to(q, p)) {
 			emit({ 5, uid, q.uid, p.pos, 0, 0, 1, {} });
-			if (scr_lv(s.players[uid]) == 2)
+			if (br_if(s.players[uid], SCREENER, 1))   // 2단계 ① = 와서 서면 태세 풀림
 				release(q);
 		}
 }
@@ -981,6 +914,7 @@ static int fval(const Foe &f, int len) {
 struct Run {
 	int need = 0, spent = 0;
 	unsigned met = 0;   // 이미 겨룬 수비수 (존은 수비수마다 한 번 · 몸을 지나간 적은 풀려 존도 없다)
+	int pk = 0;         // 1 = 픽 앤 롤 칸을 지남 (그 행동 힘 +1 · Tiles.pr)
 };
 
 static bool body_wins(const State &s, int team, int val, int ph) { return val > ph || (val == ph && s.ball_team() == team); }
@@ -991,13 +925,51 @@ struct Tiles {
 	signed char nzf[NT], zlf[NT][PER_TEAM];   // 받는 칸(길 끝)용 — 스크린 칸도 존
 	int dn[PLAYERS];   // 지금 디펜스 (def_now) — 존·몸 같은 값
 	int strict;   // 1 = 공 없는 팀이 지나감 (몸 동점 = 짐)
+	bool pr[NT];  // 픽 앤 롤 칸 (2단계 ② 스크리너 곁 — 이동·드리블만 · pick_tiles)
+	int anypr;    // pr 칸이 하나라도 있나 (가지치기: 앞으로 +1 이 붙을 수 있음)
 };
+
+// 박스 (spec 2.6): 이동·드리블·밀려남은 상대 박스 칸을 못 지나간다 — 공 길(패스·슛)은 어디든
+static bool walks(int use) { return use == U_MOVE || use == U_DRIBBLE; }
+static Bits nogo_bits(const State &s, int uid, int use) { return walks(use) ? g_box.b[opponent(s.players[uid].team)] : Bits(0); }
+static inline bool nogo_at(Bits ng, V2 t) { return in_bounds(t) && (ng >> idx(t) & 1); }
+
+// 픽 앤 롤 (스크리너 2단계 ② [임시]): 이동·드리블 길이 우리 스크리너(움직이는 선수 아님) 곁(상하좌우) 칸을 하나라도 지나면(도착 칸 포함 · 출발 칸 빼고) 그 행동 힘 +1
+static int pick_tiles(const State &s, int uid, int use, bool out[NT]) {
+	std::memset(out, 0, NT);
+	int n = 0;
+	if (!walks(use))
+		return 0;
+	const Player &me = s.players[uid];
+	for (const Player &q : s.players) {
+		if (q.uid == uid || q.team != me.team || !q.placed() || !in_bounds(q.pos) || !br_if(q, SCREENER, 2))
+			continue;
+		const bool g = is_goal_of(q.team, q.pos);
+		for (int j = 0; j < (g ? GOAL_N : 1); j++)
+			for (const V2 &d : DIRS) {
+				const V2 t = (g ? goal_tile(q.team, j) : q.pos) + d;
+				if (in_bounds(t) && !(g && is_goal(t)) && !out[idx(t)])
+					out[idx(t)] = true, n++;
+			}
+	}
+	return n;
+}
+static int pick_bonus(const State &s, int uid, int use, const std::vector<V2> &path) {
+	bool pr[NT];
+	if (!pick_tiles(s, uid, use, pr))
+		return 0;
+	for (const V2 &t : path)
+		if (in_bounds(t) && pr[idx(t)])
+			return 1;
+	return 0;
+}
 
 // 골대 칸 = 공·사람이 지나가는 보통 칸 · 하나뿐인 예외 = 슛의 길 (상대 골대는 슛의 끝으로만 · 대표님 확정 12-16)
 static bool thru_of(const Foe &f) { return f.use >= 0 && f.use != U_SHOT; }
 // 슛은 골대 선수와 골대에서 한 번만 겨룬다 — 그 선수의 존에서 막든 골대에서 막든 같은 결과 (디펜스가 슛 힘만큼 깎임 · 막은 선수만 움직임)
 static bool own_goal_save(const Foe &f) { return f.use == U_SHOT; }
-static void make_tiles(const State &s, const Player &me, bool zone, Tiles &T, bool thru = false, bool save = false) {
+static void make_tiles(const State &s, const Player &me, bool zone, Tiles &T, bool thru = false, bool save = false, int use = -1) {
+	T.anypr = pick_tiles(s, me.uid, use, T.pr) > 0;
 	std::memset(T.body, -1, sizeof(T.body));
 	std::memset(T.nz, 0, sizeof(T.nz));
 	std::memset(T.nzf, 0, sizeof(T.nzf));
@@ -1042,6 +1014,7 @@ static void make_tiles(const State &s, const Player &me, bool zone, Tiles &T, bo
 
 static void run_tile(const Tiles &T, V2 t, bool last, Run &r) {
 	const int i = idx(t);
+	r.pk |= T.pr[i] ? 1 : 0;
 	const int nzi = last ? T.nzf[i] : T.nz[i];   // 길 끝 = 공을 받는 칸 — 그 선수 스크린은 받는 순간 끝
 	if (nzi) {
 		for (int k = 0; k < nzi; k++) {
@@ -1085,10 +1058,13 @@ static PathKey path_key(const Foe *f, const std::vector<V2> &p, const Tiles *T =
 		return k;
 	Tiles own;
 	if (!T)
-		make_tiles(*f->s, f->s->players[f->uid], f->zone, own, thru_of(*f), own_goal_save(*f)), T = &own;
+		make_tiles(*f->s, f->s->players[f->uid], f->zone, own, thru_of(*f), own_goal_save(*f), f->use), T = &own;
 	const Run r = run_path(*T, p);
-	const int v = fval(*f, int(p.size()));
+	const int v = fval(*f, int(p.size())) + r.pk;
 	k.lose = r.need > v;
+	if (const Bits ng = nogo_bits(*f->s, f->uid, f->use))
+		for (const V2 &t : p)
+			k.lose |= nogo_at(ng, t);   // 상대 박스를 지나는 길 = 못 쓰는 길
 	k.left = k.lose ? 0 : -(v - r.spent);
 	return k;
 }
@@ -1167,7 +1143,8 @@ static std::vector<V2> best_path(V2 from, V2 dest, int max_steps, const Foe *f, 
 		return {};
 	Tiles T;   // 칸 표는 한 번 — 길마다 같다
 	if (f)
-		make_tiles(*f->s, f->s->players[f->uid], f->zone, T, thru_of(*f), own_goal_save(*f));
+		make_tiles(*f->s, f->s->players[f->uid], f->zone, T, thru_of(*f), own_goal_save(*f), f->use);
+	const Bits ng = f ? nogo_bits(*f->s, f->uid, f->use) : Bits(0);
 	int fv[W + H + NT];   // 길이마다 처음 힘
 	const int nfv = std::min(max_steps, NT - 1) + 1;
 	for (int k = 0; k <= nfv && f; k++)
@@ -1180,8 +1157,8 @@ static std::vector<V2> best_path(V2 from, V2 dest, int max_steps, const Foe *f, 
 	// 앞부분 경합 셈(r)을 들고 가며 자른다: 남은 길 길이 하한 lb 로도 이미 지거나, 지금 최선보다 나을 수 없으면 그만 (모든 길을 도는 것과 고르는 길이 같다)
 	auto go = [&](auto &&self, V2 at, int n, int mid, const Run &r) -> void {
 		if (at == dest && n) {
-			const int left = f ? -(fv[n] - r.spent) : 0;
-			if (f && r.need > fv[n])
+			const int left = f ? -(fv[n] + r.pk - r.spent) : 0;
+			if (f && r.need > fv[n] + r.pk)
 				return;
 			bool less = !nb;
 			if (nb) {
@@ -1207,10 +1184,11 @@ static std::vector<V2> best_path(V2 from, V2 dest, int max_steps, const Foe *f, 
 		const int rest = manhattan(at, dest), lb = n + rest;
 		if (lb > max_steps)
 			return;
-		if (f && r.need > fv[lb])
+		const int pkx = f ? (r.pk | T.anypr) : 0;   // 앞으로 픽 앤 롤 +1 이 붙을 수 있음
+		if (f && r.need > fv[lb] + pkx)
 			return;
 		if (nb) {
-			const int left = f ? -(fv[lb] - r.spent) : 0;
+			const int left = f ? -(fv[lb] + pkx - r.spent) : 0;
 			if (left > bleft || (left == bleft && (lb > nb || (lb == nb && rest <= MID_N && mid + g_mid_low.at[rest][std::abs(at.x - dest.x)][at.y][dest.y] > bmid))))
 				return;
 		}
@@ -1218,7 +1196,7 @@ static std::vector<V2> best_path(V2 from, V2 dest, int max_steps, const Foe *f, 
 		int key[4], m = 0;
 		for (const V2 &d : DIRS) {
 			const V2 t = at + d;
-			if (!in_bounds(t) || used[idx(t)] || (t == goal_dest ? t != dest : is_goal(t) && !thru))
+			if (!in_bounds(t) || used[idx(t)] || (t == goal_dest ? t != dest : is_goal(t) && !thru) || nogo_at(ng, t))
 				continue;
 			const int k = (manhattan(t, dest) < rest ? 0 : 100) + mid_of(t.y);
 			int j = m++;
@@ -1242,7 +1220,7 @@ static std::vector<V2> best_path(V2 from, V2 dest, int max_steps, const Foe *f, 
 }
 
 // 그린 길이 쓸 만한가: 출발 칸에 붙어 한 칸씩, 같은 칸 두 번 ×, 범위 안, 골대 ×, 끝 = dest (골대는 끝으로만)
-static bool path_ok(V2 from, const std::vector<V2> &p, V2 dest, int max_steps, V2 goal_dest, bool thru = false) {
+static bool path_ok(V2 from, const std::vector<V2> &p, V2 dest, int max_steps, V2 goal_dest, bool thru = false, Bits ng = 0) {
 	if (p.empty() || int(p.size()) > max_steps || p.back() != dest)
 		return false;
 	V2 prev = from;
@@ -1253,7 +1231,7 @@ static bool path_ok(V2 from, const std::vector<V2> &p, V2 dest, int max_steps, V
 		for (size_t j = 0; j < i; j++)
 			if (p[j] == t)
 				return false;
-		if (t == goal_dest ? i + 1 != p.size() : is_goal(t) && !thru)
+		if ((t == goal_dest ? i + 1 != p.size() : is_goal(t) && !thru) || nogo_at(ng, t))
 			return false;
 		prev = t;
 	}
@@ -1263,7 +1241,7 @@ static bool path_ok(V2 from, const std::vector<V2> &p, V2 dest, int max_steps, V
 // 그린 길이 있으면 그것(쓸 수 없거나 지는 길이면 빈 길 = 실행 안 함), 없으면 엔진이 고른 길
 static std::vector<V2> route(V2 from, V2 dest, int max_steps, const Foe *f, V2 goal_dest) {
 	if (g_path)
-		return path_ok(from, *g_path, dest, max_steps, goal_dest, f && thru_of(*f)) && !path_key(f, *g_path).lose ? *g_path : std::vector<V2>();
+		return path_ok(from, *g_path, dest, max_steps, goal_dest, f && thru_of(*f), f ? nogo_bits(*f->s, f->uid, f->use) : Bits(0)) && !path_key(f, *g_path).lose ? *g_path : std::vector<V2>();
 	return best_path(from, dest, max_steps, f, goal_dest);
 }
 
@@ -1319,10 +1297,11 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 	int fv[W + H + 2];   // 길이마다 처음 힘 — 길마다 다시 세지 않는다
 	for (int k = 0; k < W + H + 2; k++)
 		fv[k] = fval(f, k);
+	const Bits ng = nogo_bits(s, f.uid, f.use);   // 상대 박스 (이동·드리블)
 	auto go = [&](auto &&self, V2 at, int steps, const Run &r) -> void {
 		for (const V2 &d : DIRS) {
 			const V2 t = at + d;
-			if (!in_bounds(t) || used[idx(t)])
+			if (!in_bounds(t) || used[idx(t)] || nogo_at(ng, t))
 				continue;
 			const int i = idx(t);
 			const bool ge = is_goal(t) && (end_goal < 0 || !is_goal_of(end_goal, t)), goal = is_goal(t) && !thru_of(f);
@@ -1334,8 +1313,8 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 				if (f.use < 0) {
 					if (e.need <= cap)
 						need[i] = std::min(need[i], e.need);
-				} else {   // 이 길의 힘 = 지나간 칸 수(steps+1)로 — 부르는 쪽은 직선 거리 힘과 견주므로 그 기준으로 옮겨 적는다
-					const int pv = fv[steps + 1];
+				} else {   // 이 길의 힘 = 지나간 칸 수(steps+1)로 (+ 픽 앤 롤) — 부르는 쪽은 직선 거리 힘과 견주므로 그 기준으로 옮겨 적는다
+					const int pv = fv[steps + 1] + e.pk;
 					if (e.need <= pv)
 						need[i] = std::min(need[i], e.need - pv + fv[manhattan(from, t)]);
 				}
@@ -1351,7 +1330,7 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 			}
 			Run c = r;
 			run_tile(T, t, false, c);
-			if (c.need > (f.use < 0 ? cap : fv[steps + 1]))   // 더 가면 힘은 줄기만 한다
+			if (c.need > (f.use < 0 ? cap : fv[steps + 1] + (c.pk | T.anypr)))   // 더 가면 힘은 줄기만 한다 (픽 앤 롤 +1 은 아직 붙을 수 있음)
 				continue;
 			used[i] = true;
 			self(self, t, steps + 1, c);
@@ -1363,7 +1342,7 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 	if (rng < 1)
 		return;
 	if (pre && !pre->empty()) {
-		make_tiles(s, me, f.zone, T, thru_of(f), own_goal_save(f));
+		make_tiles(s, me, f.zone, T, thru_of(f), own_goal_save(f), f.use);
 		for (const V2 &x : *pre)
 			used[idx(x)] = true;
 		go(go, pre->back(), int(pre->size()), *r0);
@@ -1373,7 +1352,7 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 	for (const Player &q : s.players)   // 골대 칸 선수 = 두 칸 (한 칸만 재면 먼 골대 칸의 존을 놓쳐 못 두는 수가 목록에 남는다 · 12-16: 한 판이 같은 수 8000번)
 		foe = foe || (q.placed() && q.team != me.team && (in_goal(q) ? goal_dist(q.team, from) : manhattan(from, q.pos)) <= rng + (f.zone ? 1 : 0));
 	if (foe) {
-		make_tiles(s, me, f.zone, T, thru_of(f), own_goal_save(f));
+		make_tiles(s, me, f.zone, T, thru_of(f), own_goal_save(f), f.use);
 		// 걸음 층마다 넓이 우선: 같은 칸 · 같은 겨룬 상대(met)면 덜 깎인 것만 남긴다 — 빙 돌아 같은 칸에 온 길은 짧은 길보다 나을 수 없다 (모든 안 겹치는 길 훑기와 결과 같음)
 		struct Q { int at; Run r; };
 		static thread_local std::vector<Q> cur, nxt;
@@ -1392,8 +1371,8 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 			const V2 t{ i % W, i / W };
 			const bool g = g_grid.goal[i], ge = g && (end_goal < 0 || !is_goal_of(end_goal, t));
 			int k = 0;
-			if (!(ge && !thru))
-				k = (g && !thru ? 0 : 1) | (!ge && (!na || want[i]) ? 2 : 0) | (T.nz[i] || T.nzf[i] || T.body[i] >= 0 ? 4 : 0);
+			if (!(ge && !thru) && !nogo_at(ng, t))
+				k = (g && !thru ? 0 : 1) | (!ge && (!na || want[i]) ? 2 : 0) | (T.nz[i] || T.nzf[i] || T.body[i] >= 0 || T.pr[i] ? 4 : 0);
 			if (na) {
 				alb[i] = NO_WAY;
 				for (int j = 0; j < na; j++)
@@ -1404,19 +1383,20 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 		cur.push_back({ from_i, Run() });
 		for (int steps = 0; steps < rng && !cur.empty(); steps++) {
 			nxt.clear();
-			const int pv = f.use < 0 ? cap : fv[steps + 1];
+			const int pv0 = f.use < 0 ? cap : fv[steps + 1];
 			for (const Q &c0 : cur)
 				for (const int i : g_grid.nb[c0.at]) {
 					if (i < 0 || i == from_i)
 						continue;
 					const int k = kind[i] >= 0 ? kind[i] : look(i);
 					if (k & 2) {
-						int nd = c0.r.need;
+						int nd = c0.r.need, pk = c0.r.pk;
 						if (k & 4) {
 							Run e = c0.r;
 							run_tile(T, V2{ i % W, i / W }, true, e);
-							nd = e.need;
+							nd = e.need, pk = e.pk;
 						}
+						const int pv = pv0 + (f.use < 0 ? 0 : pk);
 						if (nd <= pv)
 							need[i] = std::min(need[i], f.use < 0 ? nd : nd - pv + fv[manhattan(from, V2{ i % W, i / W })]);
 					}
@@ -1425,11 +1405,11 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 					Run c = c0.r;
 					if (k & 4)
 						run_tile(T, V2{ i % W, i / W }, false, c);
-					if (c.need > pv)
+					if (c.need > pv0 + (f.use < 0 ? 0 : c.pk | T.anypr))
 						continue;
 					bool dom = false;
 					for (const Run &o : seen[i])
-						if (o.met == c.met && o.spent <= c.spent && o.need <= c.need) {
+						if (o.met == c.met && o.spent <= c.spent && o.need <= c.need && o.pk >= c.pk) {
 							dom = true;
 							break;
 						}
@@ -1445,7 +1425,10 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 		return;
 	}
 	Reach r;
-	reach(from, rng, thru_of(f) ? no_wall : goal_wall, UNSET, r);
+	bool blk[NT];
+	for (int i = 0; i < NT; i++)
+		blk[i] = (thru_of(f) ? no_wall : goal_wall)[i] || (ng >> i & 1);
+	reach(from, rng, blk, UNSET, r);
 	if (thru_of(f))
 		for (int t = 0; t < 2; t++)
 			for (int k = 0; k < GOAL_N; k++)
@@ -1468,10 +1451,12 @@ static void need_map(const Foe &f, V2 from, int rng, int cap, int end_goal, cons
 // 설 수 있는 칸 (판 위 빈 칸 · 골대 칸 × — 골대로 들어가기는 goal_ok)
 static bool stand_ok(const State &s, V2 t) { return in_bounds(t) && !player_at(s, t) && !is_goal(t); }
 
-// 골대로 들어감: 자기 골대만 · 비었을 때 (두 칸 = 한 자리) · 이미 골대 안이면 ×
-static bool goal_ok(const State &s, const Player &p, V2 t) { return is_goal_of(p.team, t) && !in_goal(p) && spot_free(s, t); }
+// 골대로 들어감: 자기 골대만 · 비었을 때 (두 칸 = 한 자리) · 이미 골대 안이면 × · 박스 둘째 선수 ×
+static bool goal_ok(const State &s, const Player &p, V2 t) { return is_goal_of(p.team, t) && !in_goal(p) && spot_free(s, t) && box_ok(s, p, t); }
 
-static bool move_dest_ok(const State &s, const Player &p, V2 t) { return stand_ok(s, t) || goal_ok(s, p, t); }
+// 이동·드리블이 멈출 칸: 빈 칸(골대 칸 ×) · 박스 (상대 박스 × · 자기 박스는 한 명만)
+static bool walk_dest_ok(const State &s, const Player &p, V2 t) { return stand_ok(s, t) && box_ok(s, p, t); }
+static bool move_dest_ok(const State &s, const Player &p, V2 t) { return walk_dest_ok(s, p, t) || goal_ok(s, p, t); }
 
 // 길이 떠나는 칸: 골대 안 선수는 골대 두 칸 어느 쪽에서든 (두 칸을 한 칸처럼 — 위아래 똑같이 나간다)
 static int origins(const Player &p, V2 o[2]) {
@@ -1512,24 +1497,62 @@ static int pass_dist(const Player &p, V2 t, V2 *at = nullptr) {
 	return d;
 }
 
-// 타이탄 밀기 (능력 — 태세와 따로): 도착 칸 at 상하좌우의 적을 1칸 바깥으로.
-// 공을 쥐거나 태세 중인 타이탄은 안 밂 · 겨루기 없이 무조건 · 밀 칸이 막히면(판 밖·사람·골대) 그 적만 그대로.
-// 태세 수치는 안 건드린다. 사건 6 = 밀기 (a = 타이탄 · b = 밀린 선수 · va·vb 0 · win 늘 1)
-static void titan_push(State &s, const Player &p, V2 at) {
-	if (p.position != TITAN || !p.placed() || s.ball_owner == p.uid || p.tai)
+// 타이탄 밀기 (능력 — 태세와 따로): 타이탄이 선 칸 at 상하좌우의 적을 1칸 바깥으로.
+// 공을 쥐거나 태세 중인 타이탄은 안 밂 · 겨루기 없이 무조건 · 밀 칸이 막히면(판 밖·사람·골대·박스 — 그 적이 설 수 없는 칸 · keep 칸) 그 적만 그대로.
+// 2단계 ② [임시] = 연쇄 + 2칸: 그 방향으로 줄지어 붙은 적들을 한 칸씩 두 번 함께 민다 (맨 뒤 적 다음 칸이 막히면 거기서 멈춤 · 아군이 뒤에 있으면 막힘)
+// 태세 수치는 안 건드린다. 사건 6 = 밀기 (a = 타이탄 · b = 밀린 선수 · va·vb 0 · win 늘 1) · 사건 1 = 밀린 칸
+static bool push_ok(const State &s, const Player &q, V2 to, V2 keep) { return to != keep && walk_dest_ok(s, q, to); }
+static void titan_push(State &s, const Player &p, V2 at, V2 keep = UNSET) {
+	if (!has_job(p, TITAN) || !p.placed() || s.ball_owner == p.uid || p.tai)
 		return;
+	const bool chain = br_if(p, TITAN, 2);
 	for (const V2 &d : DIRS) {
 		const Player *q = player_at(s, at + d);
 		if (!q || q->team == p.team)
 			continue;
-		const V2 to = q->pos + d;
-		if (!stand_ok(s, to))
-			continue;
-		Player &qm = s.players[q->uid];
-		emit({ 6, p.uid, qm.uid, qm.pos, 0, 0, 1, {} });
-		qm.pos = to;
-		emit({ 1, qm.uid, -1, qm.pos, 0, 0, 0, {} });
+		int line[PER_TEAM], n = 0;   // 밀릴 적들 (앞 → 뒤)
+		line[n++] = q->uid;
+		for (V2 t = at + d + d; chain && in_bounds(t) && n < PER_TEAM; t = t + d) {
+			const Player *b = player_at(s, t);
+			if (!b || b->team == p.team)
+				break;
+			line[n++] = b->uid;
+		}
+		bool moved = false;
+		for (int step = 0; step < (chain ? 2 : 1); step++) {
+			bool ok = true;
+			for (int k = n - 1; k >= 0 && ok; k--) {   // 맨 뒤부터 — 앞 적은 뒤 적이 비울 칸으로
+				const Player &m = s.players[line[k]];
+				const V2 to = m.pos + d;
+				ok = to != keep && in_bounds(to) && !is_goal(to) && box_ok(s, m, to) && (k == n - 1 ? !player_at(s, to) : true);
+			}
+			if (!ok)
+				break;
+			if (!moved)
+				for (int k = 0; k < n; k++)
+					emit({ 6, p.uid, line[k], s.players[line[k]].pos, 0, 0, 1, {} });
+			for (int k = n - 1; k >= 0; k--)
+				s.players[line[k]].pos = s.players[line[k]].pos + d;
+			moved = true;
+		}
+		if (moved)
+			for (int k = 0; k < n; k++)
+				emit({ 1, line[k], -1, s.players[line[k]].pos, 0, 0, 0, {} });
 	}
+}
+// 2단계 ① [임시]: 길의 칸마다(도착 칸 포함 · 걸어간 차례대로) 그 칸에 선 것처럼 곁 적을 민다 — 도착 칸으로는 밀지 않는다. 그 밖엔 도착 칸에서만
+static void titan_walk(State &s, int uid, const std::vector<V2> &path, V2 end) {
+	if (!br_if(s.players[uid], TITAN, 1)) {
+		titan_push(s, s.players[uid], end);
+		return;
+	}
+	for (const V2 &t : path) {
+		s.players[uid].pos = t;
+		titan_push(s, s.players[uid], t, end);
+		if (t == end)
+			break;
+	}
+	s.players[uid].pos = end;
 }
 
 // 길의 경합 (run_tile 과 같은 판정): 칸마다 ① 존(공 길만 · 그 칸 존 수비수와 차례로(zone_list) · 수비수마다 한 번)
@@ -1565,6 +1588,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 			met[qu] = true;
 			const bool win = body_wins(s, team, val, ph);
 			emit({ 7, uid, qu, t, val, ph, win ? 1 : 0, {} });
+			combo_win(s, win ? team : q->team, win ? uid : qu, win ? qu : uid);
 			if (!win) {
 				if (zone) {
 					take_ball(s, qu, true, ph - val);   // 남은 힘 = 디펜스 − 공 힘
@@ -1585,6 +1609,7 @@ static void tackle_do(State &s, int tuid, int tv) {
 	const int hv = hold_now(s);
 	const bool win = !ball_wins(hv, tv) || spent_out(h);
 	emit({ 0, tuid, h.uid, h.pos, tv, hv, win ? 1 : 0, {} });
+	combo_win(s, win ? s.players[tuid].team : h.team, win ? tuid : h.uid, win ? h.uid : tuid);
 	if (win) {
 		take_ball(s, tuid, true, tv - hv);   // 남은 힘 = 태클 힘 − 버티는 힘
 	} else {
@@ -1593,11 +1618,11 @@ static void tackle_do(State &s, int tuid, int tv) {
 	}
 }
 
-static bool tackle_if_adjacent(State &s, int uid) {   // 곁에 상대 공 임자가 있으면 태클 (켠 태세 · 월 상시 존 같음 — 12-12)
+static bool tackle_if_adjacent(State &s, int uid) {   // 곁에 상대 공 임자가 있으면 태클 (켠 태세)
 	Player &p = s.players[uid];
 	if (!p.tai || s.ball_owner < 0 || s.players[s.ball_owner].team == p.team || !next_to(p, s.players[s.ball_owner]) || scr_by(s, p))
 		return false;
-	tackle_do(s, uid, p.stance);   // 상시 존도 태클 (12-12 「상시 존도 태클할 수 있어야지 당연히」)
+	tackle_do(s, uid, p.stance);
 	return true;
 }
 
@@ -1608,37 +1633,20 @@ static bool keeper_locked(const State &s, const Player &p) { return s.keeper == 
 
 // 한 선수가 여러 번 행동해도 된다 · 체력이 모자라면 행동 불가
 static bool can_act(const State &s, const Player &p) {
-	return s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= std::max(1, act_cost(s, p)) && !cant_act(p) && !(keeper_locked(s, p) && p.uid != s.ball_owner);
+	return s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= 1 && !cant_act(p) && !(keeper_locked(s, p) && p.uid != s.ball_owner);
 }
 
 static bool may_carry(const State &s, const Player &p) {   // 공 임자 · 킥오프 차례면 킥오프 팀 누구나 (골대 안 선수도)
 	return s.ball_owner == p.uid || (kickoff_turn(s) && p.team == s.turn_team);
 }
 
-// 행동 값 = 포인트 1 · 체력 1 (부스터 곁 −1 — 출발 칸에서 잰다) · 엔진 공짜 행동 = 포인트 0 · 체력 ENGINE_COST (engine_free).
-// 드리블·패스·슛은 태세가 풀린다 (keep = 이동·태세)
-int card_slot(int t) { return t == A_MOVE || t == A_DRIBBLE ? 1 : 0; }
-bool card_has(const State &s, int team, int slot, int v) { return (s.hand[team] >> (slot * 3 + v - 1)) & 1; }
-int card_count(const State &s, int team) { return __builtin_popcount(unsigned(s.hand[team])); }
-static void card_take(State &s, int team, int slot, int v) {   // 한 장 내기 · 0장 = 바로 6장 (차례 중간이라도 — 남은 포인트는 그대로)
-	s.hand[team] = (unsigned char)(s.hand[team] & ~(1u << (slot * 3 + v - 1)));
-	if (!s.hand[team])
-		s.hand[team] = 0x3F;
-}
+// 행동 값 = 포인트 1 · 체력 1 (강하게 +1). 드리블·패스·슛은 태세가 풀린다 (keep = 이동·태세)
 static void pay_point(State &s, int uid, bool keep = false) {
 	Player &p = s.players[uid];
-	g_multi = p.position == MULTI && p.fat <= 0 ? uid : -1;   // 멀티 판정 = 체력 쓰기 전
+	g_full = br_if(p, ENGINE, 2) && p.fat <= 0 ? uid : -1;   // 엔진 ② 가득 판정 = 체력 쓰기 전
 	if (s.keeper == p.team)
 		s.keeper = -1;   // 공을 쥔 골대 칸 선수(그 팀에서 혼자 행동할 수 있음)가 행동 = 공을 손에서 뗌 (킥·드리블)
-	const int xs = g_strong == uid ? STRONG_STAM : 0;   // 강하게 = 체력 +1
-	const int cv = g_card;
-	g_card = 0;
-	if (cv > 0)   // 카드 모드: 카드 한 장 · 포인트 = 숫자 (엔진 공짜 = 포인트 0 [임시])
-		card_take(s, p.team, g_cslot, cv);
-	if (engine_free(s, p))
-		tire(s, uid, ENGINE_COST + xs), p.acted += 1;   // 엔진 공짜 행동 = 한 번으로 셈
-	else
-		s.pts -= cv > 0 ? cv : act_cost(s, p), tire(s, uid, 1 + xs), p.acted += 1;
+	s.pts -= 1, tire(s, uid, 1 + (g_strong == uid ? STRONG_STAM : 0)), p.acted += 1;
 	if (!keep)
 		release(p);
 }
@@ -1658,7 +1666,7 @@ static std::vector<V2> route_from(const Player &p, V2 dest, int rng, const Foe &
 
 static bool do_move(State &s, int uid, V2 dest) {
 	const Player &p = s.players[uid];
-	if (!can_act(s, p) || kickoff_turn(s) || s.ball_owner == uid || !move_dest_ok(s, p, dest))
+	if (!can_act(s, p) || kickoff_turn(s) || s.ball_owner == uid || pinned(s, p) || !move_dest_ok(s, p, dest))
 		return false;
 	const int rng = act_range(s, p, C_MOVE);
 	const bool home = is_goal_of(p.team, dest);   // 골대로 들어감 — 두 칸 어느 쪽에 닿아도 된다 (골대 안 선수는 못 들어가니 출발 칸은 하나)
@@ -1672,7 +1680,7 @@ static bool do_move(State &s, int uid, V2 dest) {
 	}
 	if (path.empty())
 		return false;
-	int pow = fval(f, int(path.size()));
+	int pow = fval(f, int(path.size())) + pick_bonus(s, uid, U_MOVE, path);   // 픽 앤 롤 +1
 	if (home)
 		dest = goal_tile(p.team, 0);   // 골대 안 = 대표 칸
 	const int team = p.team;
@@ -1682,25 +1690,25 @@ static bool do_move(State &s, int uid, V2 dest) {
 	pay_point(s, uid, true);
 	run_zones(s, uid, pow, path, false);   // 공 없는 이동 = 존 무시 · 적의 몸만
 	s.players[uid].pos = dest;
-	titan_push(s, s.players[uid], dest);   // 태세 중·공 쥔 타이탄은 안 밂
+	titan_walk(s, uid, path, dest);   // 태세 중·공 쥔 타이탄은 안 밂
 	if (s.players[uid].tai)
 		tackle_if_adjacent(s, uid);   // 태세는 공 없는 팀만 — 공 임자 곁이면 태클
 	arrive_screen(s, uid);
 	if (path.size() >= 3 && (dest.x - start.x) * forward_dir(team) > 0)
-		rep_add(s, uid, SPRINTER);
+		rep_add(s, uid, REP_MOVE3);
 	after_action(s, team);
 	return true;
 }
 
 static bool do_dribble(State &s, int uid, V2 dest) {
 	const Player &p = s.players[uid];
-	if (!can_act(s, p) || !may_carry(s, p) || !stand_ok(s, dest))
+	if (!can_act(s, p) || !may_carry(s, p) || pinned(s, p) || !walk_dest_ok(s, p, dest))
 		return false;   // 골대 안 선수는 드리블해 나와도 된다 (드리블로 골대에 들어가지는 않는다)
 	const Foe f{ &s, true, uid, 0, U_DRIBBLE };   // 드리블 힘 = 무브 + 1 − 지나간 칸 수
 	const std::vector<V2> path = route_from(p, dest, act_range(s, p, C_MOVE), f, UNSET);
 	if (path.empty())
 		return false;
-	int pow = fval(f, int(path.size()));
+	int pow = fval(f, int(path.size())) + pick_bonus(s, uid, U_DRIBBLE, path);   // 픽 앤 롤 +1
 	const int team = p.team;
 	const V2 from = p.pos;
 	emit({ 4, uid, -1, dest, pow, 0, 0, path });
@@ -1710,11 +1718,19 @@ static bool do_dribble(State &s, int uid, V2 dest) {
 	const V2 cut = run_zones(s, uid, pow, path);
 	const V2 end = cut == UNSET ? path.back() : cut;
 	s.players[uid].pos = end;
-	titan_push(s, s.players[uid], end);   // 드리블 끝 — 공을 쥔 타이탄은 안 밂 (뺏겼으면 도착 칸 곁만)
+	if (s.ball_owner != uid) {   // 드리블 끝 — 공을 쥔 타이탄은 안 밂 (뺏겼으면 멈춘 칸까지의 길)
+		std::vector<V2> walked;
+		for (const V2 &t : path) {
+			walked.push_back(t);
+			if (t == end)
+				break;
+		}
+		titan_walk(s, uid, walked, end);
+	}
 	if (s.ball_owner == uid) {
 		s.hold = pow + tower_hold(s.players[uid]);   // 드리블 뒤 버티는 힘 = 그 드리블의 남은 힘 (타워 +1)
 		if ((end.x - from.x) * forward_dir(team) > 0)
-			rep_add(s, uid, TRICKSTER);
+			rep_add(s, uid, REP_FWD_DRIBBLE);
 	}
 	after_action(s, team);
 	return true;
@@ -1751,9 +1767,16 @@ static std::vector<V2> goal_route(const State &s, const Player &p, int gteam, V2
 	return best;
 }
 
+// 패스 범위 = 킥 범위 + 받는 동료가 2단계 ② 타워면 +1 (12-25)
+static int tower_to(const State &s, const Player &p, V2 t) {
+	const Player *r = in_bounds(t) ? player_at(s, spot(t)) : nullptr;
+	return r && r->team == p.team && r->uid != p.uid && br_if(*r, TOWER, 2) ? 1 : 0;
+}
+static int pass_range(const State &s, const Player &p, V2 t) { return act_range(s, p, C_KICK) + tower_to(s, p, t); }
+
 // 패스의 공 길: 5칸 이상 = 공중볼(떨어지는 칸만 경합 · 힘 = 직선 거리), 아니면 땅볼 길(힘 = 지나간 칸 수). 못 차면 빈 길 · pow = 그 길의 처음 힘
 static std::vector<V2> kick_path(const State &s, const Player &p, V2 dest, int &pow) {
-	const int rng = act_range(s, p, C_KICK);
+	const int rng = pass_range(s, p, dest);
 	V2 at;
 	const int dist = pass_dist(p, dest, &at);   // 골대 = 가까운 골대 칸에서 · 가까운 골대 칸으로
 	if (dist > rng)
@@ -1801,7 +1824,7 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	return true;
 }
 
-// 슛을 막는 골대 체력 판정값 = 지금 골대 칸 선수의 디펜스(헌터·멀티 보탬 포함 · 깎인 양 dmg 뺌 — 태세·몸과 같은 셈) · 비면 0
+// 슛을 막는 골대 체력 판정값 = 지금 골대 칸 선수의 디펜스(헌터·엔진 ② 보탬 포함 · 깎인 양 dmg 뺌 — 태세·몸과 같은 셈) · 비면 0
 int goal_hp(const State &s, int team) {
 	const int g = s.goalie(team);
 	return g < 0 ? 0 : zone_stat(s, s.players[g]);
@@ -1828,18 +1851,20 @@ static bool do_shot(State &s, int uid) {
 	// 슛 길의 경합을 뚫고 골대에 닿았다 — 남은 힘 ≥ 골대 체력이면 골 (골대가 비면 체력 0 = 늘 골) · 아니면 슛 힘만큼 그 선수 디펜스를 깎고 막힘
 	const int keeper = opponent(team);
 	const int gu = s.goalie(keeper);
-	const int ghp = goal_hp(s, keeper);   // 멀티 골대 칸 선수 가득 = 판정 +1
+	const int ghp = goal_hp(s, keeper);   // 엔진 ② 골대 칸 선수 가득 = 판정 +1
 	const bool scored = ball_wins(pow, ghp) || (gu >= 0 && (g_met >> gu & 1u));   // 이 슛이 이미 존에서 이긴 키퍼와는 다시 안 겨룸
 	if (!scored) {   // 막힘 = 골대 칸 선수가 공을 쥔다 → 손에서 뗄 때까지 그 팀은 그 선수만 (킥·드리블)
-		s.players[gu].dmg += std::max(0, pow - multi_bonus(s.players[gu]));   // 남은 체력 = 판정 체력 − 슛 힘 (멀티 보탬도 막는 데 쓰임 · 원래 체력보다 늘지는 않음)
+		s.players[gu].dmg += std::max(0, pow - full_bonus(s.players[gu]));   // 남은 체력 = 판정 체력 − 슛 힘 (엔진 ② 보탬도 막는 데 쓰임 · 원래 체력보다 늘지는 않음)
 		take_ball(s, gu, false);
 		s.keeper = keeper;
-		emit({ 9, keeper, gu, goal, goal_hp(s, keeper), pow, 0, {} });   // 사건 9 = 골대 칸 선수가 막음 (a = 그 팀 · b = 막은 선수 uid · at = 골대 칸 · va = 막은 뒤 남은 골대 체력 · vb = 슛 남은 힘)
+		emit({ 9, keeper, gu, goal, goal_hp(s, keeper), pow, 0, {} });
+		combo_win(s, keeper, gu, uid);   // 골대 경합 — 막은 쪽 승   // 사건 9 = 골대 칸 선수가 막음 (a = 그 팀 · b = 막은 선수 uid · at = 골대 칸 · va = 막은 뒤 남은 골대 체력 · vb = 슛 남은 힘)
 		after_action(s, team);   // 공을 잃었다 — 남은 포인트는 사라지고 상대 차례
 		return true;
 	}
 	s.goals[team] += 1;
 	emit({ 2, team, pow, goal, pow, 0, 1, {} });
+	combo_win(s, team, uid, gu);   // 골대 경합 — 넣은 쪽 승 · 실점 팀 0 (빈 골대 = 팀만)
 	s.turn_count += 1;   // 넣은 팀의 차례는 여기서 끝
 	if (!clock(s))
 		restart_half(s, team);
@@ -1851,9 +1876,9 @@ static bool can_stance(const State &s, const Player &p) {
 	return can_act(s, p) && s.ball_team() != p.team && !kickoff_turn(s);
 }
 
-// 켠 태세 끄기 = 같은 입력 한 번 더 · 포인트·체력 안 씀 (월 상시 존은 끌 수 없음)
+// 켠 태세 끄기 = 같은 입력 한 번 더 · 포인트·체력 안 씀
 static bool can_unstance(const State &s, const Player &p) {
-	return s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= 1 && p.tai && !p.aut;
+	return s.phase == PLAY && p.placed() && p.team == s.turn_team && s.pts >= 1 && p.tai && !p.bound;   // 묶이면 끄기도 없음
 }
 
 static bool do_stance(State &s, int uid, V2 dest) {
@@ -1868,7 +1893,7 @@ static bool do_stance(State &s, int uid, V2 dest) {
 	if (!can_stance(s, p))
 		return false;
 	pay_point(s, uid, true);
-	p.tai = 1, p.aut = 0;
+	p.tai = 1;
 	p.st_ord = ++s.st_seq;
 	p.stance = zone_stat(s, p);   // 존 = 디펜스 · 곁에 상대 공 임자 = 바로 태클
 	tackle_if_adjacent(s, uid);
@@ -1914,55 +1939,54 @@ static bool apply_one(State &s, const Action &a) {
 static bool apply_core(State &s, const Action &a);
 static bool apply_plain(State &s, const Action &a);
 bool strong_kind(int t) { return t >= A_MOVE && t <= A_SHOT; }
-// 강하게: 이동·드리블·패스·슛 · 체력 = 보통 값(1 · 부스터 곁 −1) + STRONG_STAM 이상 (12-15 대표님) — 엔진도 같음 (공짜 값이 모자라면 보통 값)
+// 콤보 (12-23 · spec 5.11) — 늘 팀·선수 둘 다 센다, 강하게 잠금이 보는 단위만 combo_unit
+static inline unsigned char combo_up(unsigned char c) { return (unsigned char)std::min(COMBO_MAX, c + 1); }
+int combo_of(const State &s, int uid) {
+	if (uid < 0 || uid >= PLAYERS)
+		return 0;
+	return s.combo_unit ? s.combo_p[uid] : s.combo_t[s.players[uid].team];
+}
+void combo_win(State &s, int win_team, int win_uid, int lose_uid) {
+	if (win_team < 0 || win_team > 1)
+		return;
+	s.combo_t[win_team] = combo_up(s.combo_t[win_team]);
+	s.combo_t[opponent(win_team)] = 0;
+	if (win_uid >= 0)
+		s.combo_p[win_uid] = combo_up(s.combo_p[win_uid]);
+	if (lose_uid >= 0)
+		s.combo_p[lose_uid] = 0;
+}
+void combo_reset(State &s, int uid) {
+	if (uid < 0 || uid >= PLAYERS)
+		return;
+	s.combo_p[uid] = 0;
+	s.combo_t[s.players[uid].team] = 0;
+}
+void combo_mission(State &s, int uid, bool ok) {
+	if (uid >= 0 && uid < PLAYERS)
+		s.combo_p[uid] = ok ? combo_up(s.combo_p[uid]) : 0;
+}
+// 강하게: 이동·드리블·패스·슛 · 체력 = 보통 값 1 + STRONG_STAM 이상 (12-15 대표님)
 bool strong_ok(const State &s, const Action &a) {
 	if (!a.strong)
 		return true;
 	if (s.phase != PLAY || !strong_kind(a.t) || a.uid < 0 || a.uid >= PLAYERS)
 		return false;
 	const Player &p = s.players[a.uid];
-	return stam(p) >= std::max(1, stam_cost(s, p, 1 + STRONG_STAM));
-}
-struct CardGuard {
-	int sv[5];
-	CardGuard(int u, int m, int cc, int card, int slot) : sv{ g_cu, g_cm, g_cc, g_card, g_cslot } { g_cu = u, g_cm = m, g_cc = cc, g_card = card, g_cslot = slot; }
-	~CardGuard() { g_cu = sv[0], g_cm = sv[1], g_cc = sv[2], g_card = sv[3], g_cslot = sv[4]; }
-};
-// 카드 모드 (12-22 대표님 카드 안): 수마다 손패 카드 한 장 — 포인트 = 숫자 · 1 = 세기·범위 −1 · 2 = 그대로 · 3 = +1 (태세 = 힘만) · 태세 끄기는 카드 없음
-// 버리기 = 쓸 카드가 없을 때만 — 포인트가 숫자만큼 줄고(0 아래 없음) 0 이면 차례 끝 · 0장 = 바로 6장
-static bool apply_card(State &s, const Action &a) {
-	if (a.t == A_DISCARD) {
-		if (a.uid < 0 || a.uid > 1 || a.card < 1 || a.card > 3 || !card_has(s, s.turn_team, a.uid, a.card) || s.pts < 1)
-			return false;
-		std::vector<Action> v;
-		enumerate_actions(s, v);
-		if (v.empty() || v[0].t != A_DISCARD)
-			return false;   // 쓸 카드가 있으면 못 버림
-		card_take(s, s.turn_team, a.uid, a.card);
-		s.pts = std::max(0, s.pts - a.card);
-		if (s.pts <= 0)
-			end_turn(s);
-		return true;
-	}
-	const bool off = a.t == A_STANCE && a.uid >= 0 && a.uid < PLAYERS && s.players[a.uid].tai && !s.players[a.uid].aut;
-	if (off || a.t < A_MOVE || a.t > A_STANCE)
-		return apply_plain(s, a);
-	if (a.card < 1 || a.card > 3 || s.pts < a.card || !card_has(s, s.turn_team, card_slot(a.t), a.card))
-		return false;
-	const CardGuard cg(a.uid, a.card - 2, card_cls(a.t), a.card, card_slot(a.t));
-	return apply_plain(s, a);
+	return combo_of(s, a.uid) >= COMBO_STRONG && stam(p) >= 1 + STRONG_STAM;
 }
 thread_local unsigned long long g_work = 0;
 bool apply_action(State &s, const Action &a) {
 	g_work++;
-	if (s.cards && s.phase == PLAY && !a.strong)
-		return apply_card(s, a);
 	if (!a.strong)
 		return apply_plain(s, a);
 	if (!strong_ok(s, a))
 		return false;
 	const StrongGuard sg(a.uid);
-	return apply_plain(s, a);
+	if (!apply_plain(s, a))
+		return false;
+	combo_reset(s, a.uid);   // 강하게를 쓰면 콤보 0 (그 수의 경합 셈 뒤 — 12-23)
+	return true;
 }
 static bool apply_plain(State &s, const Action &a) {
 	if (g_trial || s.phase != PLAY)
@@ -1998,11 +2022,11 @@ static bool apply_plain(State &s, const Action &a) {
 static bool apply_core(State &s, const Action &a) {
 	const bool u = a.uid >= 0 && a.uid < PLAYERS;
 	g_met = 0;
-	g_multi = -1;
+	g_full = -1;
 	const int pf = s.pass_from, ow = s.ball_owner;   // 주고받기 셈: 준 선수·받은 선수가 이 수에서 칸을 옮기면 끝 (이동·드리블·밀림 모두)
 	const V2 pa = pf >= 0 ? s.players[pf].pos : V2{}, pb = ow >= 0 ? s.players[ow].pos : V2{};
 	const bool ok = apply_one(s, a);
-	g_multi = -1;
+	g_full = -1;
 	if (!ok)
 		return false;
 	if (pf >= 0 && s.pass_from == pf && (s.players[pf].pos != pa || s.players[ow].pos != pb))
@@ -2138,10 +2162,17 @@ bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p)
 	if (uid < 0 || uid >= PLAYERS || t < A_MOVE || t > A_SHOT || p.empty())
 		return false;
 	const Player &me = s.players[uid];
+	if ((t == A_MOVE || t == A_DRIBBLE) && pinned(s, me))
+		return false;
 	const int use = t == A_MOVE ? U_MOVE : t == A_DRIBBLE ? U_DRIBBLE : t == A_PASS ? U_PASS : U_SHOT;
-	const int rng = act_range(s, me, t == A_SHOT ? C_SHOT : t == A_PASS ? C_KICK : C_MOVE);
+	const int tw = t == A_PASS ? 1 : 0;   // 2단계 ② 타워에게 주는 패스 = 범위 +1 (아래 끝 칸에서 다시 가른다)
+	const int rng = act_range(s, me, t == A_SHOT ? C_SHOT : t == A_PASS ? C_KICK : C_MOVE) + tw;
 	if (int(p.size()) >= rng)
 		return false;
+	const Bits ng = nogo_bits(s, uid, use);
+	for (const V2 &x : p)
+		if (nogo_at(ng, x))
+			return false;   // 상대 박스 (이동·드리블)
 	V2 o[2];
 	const int no = origins(me, o);
 	for (int i = 0; i < no; i++) {
@@ -2155,12 +2186,12 @@ bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p)
 			continue;
 		const Foe f{ &s, t != A_MOVE, uid, 0, use };
 		Tiles T;
-		make_tiles(s, me, f.zone, T, thru_of(f), own_goal_save(f));
+		make_tiles(s, me, f.zone, T, thru_of(f), own_goal_save(f), use);
 		Run r;
 		for (const V2 &x : p)
 			run_tile(T, x, false, r);
-		const int cap = act_power(s, me, use, 1);
-		if (r.need > fval(f, int(p.size())))   // 그린 길만큼 이미 힘이 줄었다 (지나간 칸 수)
+		const int cap = act_power(s, me, use, 1) + T.anypr;
+		if (r.need > fval(f, int(p.size())) + (r.pk | T.anypr))   // 그린 길만큼 이미 힘이 줄었다 (지나간 칸 수)
 			continue;
 		const bool home = t == A_MOVE && !in_goal(me) && s.ball_owner != uid && goal_ok(s, me, goal_tile(me.team, 0));
 		int need[NT];
@@ -2171,8 +2202,8 @@ bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p)
 			if (need[k] >= NO_WAY || need[k] > act_power(s, me, use, dist))
 				continue;
 			const bool dest = t == A_SHOT ? (is_goal_of(opponent(me.team), d) && dist < LONG_PASS_MIN)
-					: t == A_PASS ? (pass_dist(me, d) < LONG_PASS_MIN && pass_dest_ok(s, me, d))
-					: t == A_DRIBBLE ? stand_ok(s, d)
+					: t == A_PASS ? (pass_dist(me, d) < LONG_PASS_MIN && pass_dest_ok(s, me, d) && (tower_to(s, me, d) || int(p.size()) < rng - 1))
+					: t == A_DRIBBLE ? walk_dest_ok(s, me, d)
 					: (move_dest_ok(s, me, d) && s.ball_owner != uid);
 			if (dest)
 				return true;
@@ -2200,67 +2231,7 @@ static void add_strong(const State &s, std::vector<Action> &out) {
 	}
 }
 
-// 카드 모드 열거: 손에 있는 숫자마다 그 보정으로 다시 열거 (같은 수라도 카드가 다르면 다른 수) · 쓸 카드가 없으면 버리기만
-static void card_enum(const State &s, std::vector<Action> &out) {
-	enumerate_raw(s, out);
-	std::vector<Action> all, v;
-	const int tm = s.turn_team;
-	for (const Action &a : out)   // 태세 끄기 = 카드 없음
-		if (a.t == A_STANCE && s.players[a.uid].tai && !s.players[a.uid].aut)
-			all.push_back(a);
-	for (int c = 1; c <= 3 && c <= s.pts; c++) {
-		if (!card_has(s, tm, 0, c) && !card_has(s, tm, 1, c))
-			continue;
-		{
-			const CardGuard cg(-2, c - 2, -1, 0, 0);
-			enumerate_raw(s, v);
-		}
-		for (Action a : v) {
-			if (a.t < A_MOVE || a.t > A_STANCE || !card_has(s, tm, card_slot(a.t), c) || (a.t == A_STANCE && s.players[a.uid].tai && !s.players[a.uid].aut))
-				continue;
-			a.card = c;
-			all.push_back(a);
-		}
-	}
-	out.swap(all);
-}
-static void card_discards(const State &s, std::vector<Action> &out) {
-	if (!s.cards || s.phase != PLAY || s.pts < 1 || !out.empty())
-		return;
-	{   // 못 두는 까닭이 체력뿐이면(체력이 있다면 쓸 카드가 있음) 버리지 않고 차례만 넘김 (12-22 대표님 확정)
-		State u = s;
-		for (Player &p : u.players)
-			if (p.team == u.turn_team)
-				p.fat = 0;
-		std::vector<Action> v;
-		card_enum(u, v);
-		if (!v.empty())
-			return;
-	}
-	for (int k = 0; k < 2; k++)
-		for (int c = 1; c <= 3; c++)
-			if (card_has(s, s.turn_team, k, c)) {
-				Action a;
-				a.t = A_DISCARD, a.uid = k, a.card = c;
-				out.push_back(a);
-			}
-}
 void enumerate_actions(const State &s, std::vector<Action> &out) {
-	struct Tail { const State &s; std::vector<Action> &o; ~Tail() { card_discards(s, o); } } tail{ s, out };
-	if (s.cards && s.phase == PLAY && g_cu == -1) {
-		card_enum(s, out);
-		if (g_trial || out.empty())
-			return;
-		std::vector<Action> keep;
-		const Bodies bd(s);
-		const int ring = goal_ring(s, s.turn_team);
-		for (const Action &a : out)
-			if (!may_break(s, a, bd, ring) || !trial_breaks(s, a))
-				keep.push_back(a);
-		if (!keep.empty())
-			out.swap(keep);
-		return;
-	}
 	enumerate_raw(s, out);
 	add_strong(s, out);
 	if (s.phase != PLAY || g_trial || out.empty())
@@ -2314,7 +2285,7 @@ static void enumerate_raw(const State &s, std::vector<Action> &out, bool any, in
 		}
 		const int u = q.uid;
 		const bool carry = may_carry(s, q);
-		{   // 이동·드리블 — 이기는 길이 있는 칸만
+		if (!pinned(s, q)) {   // 이동·드리블 — 이기는 길이 있는 칸만 (2단계 ② 마커 곁 = 없음)
 			const int mr = act_range(s, q, C_MOVE);
 			const int use = carry ? U_DRIBBLE : U_MOVE;
 			const bool home = !carry && goal_ok(s, q, goal_tile(team, 0));   // 골대로 들어감 (두 칸 중 한 칸에 닿으면 — dest = 대표 칸 · 킥오프 차례면 carry)
@@ -2342,7 +2313,7 @@ static void enumerate_raw(const State &s, std::vector<Action> &out, bool any, in
 			}
 			for (int i = 0; i < no; i++) {
 				const V2 t = order[i];
-				if (!ok[idx(t)] || occ[idx(t)] || is_goal(t))   // 공 없는 이동이면 킥오프 차례 아님·공 임자 아님 (carry 가 거짓)
+				if (!ok[idx(t)] || occ[idx(t)] || is_goal(t) || !box_ok(s, q, t))   // 공 없는 이동이면 킥오프 차례 아님·공 임자 아님 (carry 가 거짓) · 박스
 					continue;
 				out.push_back({ carry ? A_DRIBBLE : A_MOVE, u, t });
 			}
@@ -2355,30 +2326,33 @@ static void enumerate_raw(const State &s, std::vector<Action> &out, bool any, in
 			int na = 0;
 			V2 qo[2];
 			const int nq = origins(q, qo);   // 골대 안 선수 = 두 칸 어느 쪽에서든
-			for (const Player &m : s.players)
-				if (m.placed() && m.team == team && pass_dist(q, m.pos) < LONG_PASS_MIN && pass_dest_ok(s, q, m.pos))
-					na += ends_of(q, m.pos, aim + na);   // 골대 칸 동료 = 두 칸 어느 쪽이든 (수는 대표 칸 하나)
 			bool pk[NT] = {};
-			for (int oi = 0; oi < nq && na; oi++) {
-				int need[NT];
-				need_map(Foe{ &s, true, u, 0, U_PASS }, qo[oi], kr, power(s, q, U_PASS, 1), team, aim, na, need);
-				for (int a = 0; a < na; a++) {
-					const V2 t = aim[a];
-					const int d = manhattan(qo[oi], t);
-					const V2 to = spot(t);
-					if (!pk[idx(to)] && need[idx(t)] <= power(s, q, U_PASS, d))
-						pk[idx(to)] = true, out.push_back({ A_PASS, u, to });
+			for (int tw = 0; tw < 2; tw++) {   // 범위 무리 둘 — 보통 동료 · 2단계 ② 타워(범위 +1)
+				na = 0;
+				for (const Player &m : s.players)
+					if (m.placed() && m.team == team && tower_to(s, q, m.pos) == tw && pass_dist(q, m.pos) < LONG_PASS_MIN && pass_dest_ok(s, q, m.pos))
+						na += ends_of(q, m.pos, aim + na);   // 골대 칸 동료 = 두 칸 어느 쪽이든 (수는 대표 칸 하나)
+				for (int oi = 0; oi < nq && na; oi++) {
+					int need[NT];
+					need_map(Foe{ &s, true, u, 0, U_PASS }, qo[oi], kr + tw, power(s, q, U_PASS, 1), team, aim, na, need);
+					for (int a = 0; a < na; a++) {
+						const V2 t = aim[a];
+						const int d = manhattan(qo[oi], t);
+						const V2 to = spot(t);
+						if (!pk[idx(to)] && need[idx(t)] <= power(s, q, U_PASS, d))
+							pk[idx(to)] = true, out.push_back({ A_PASS, u, to });
+					}
 				}
 			}
 			Reach air;
-			if (kr >= LONG_PASS_MIN) {
+			if (kr + 1 >= LONG_PASS_MIN) {
 				bool open[NT] = {};
-				reach(q.pos, kr + 1, open, UNSET, air);   // +1 = 골대 두 칸 가운데 먼 칸에서 잰 몫
+				reach(q.pos, kr + 2, open, UNSET, air);   // +1 = 골대 두 칸 가운데 먼 칸에서 잰 몫 · +1 = 타워 ②
 				for (int i = 0; i < air.n; i++) {
 					const V2 t = air.order[i];
 					V2 at;
 					const int d = pass_dist(q, t, &at);
-					if (d < LONG_PASS_MIN || d > kr || spot(t) != t || !pass_dest_ok(s, q, t))
+					if (d < LONG_PASS_MIN || d > kr + tower_to(s, q, t) || spot(t) != t || !pass_dest_ok(s, q, t))
 						continue;
 					const Foe f{ &s, true, u, power(s, q, U_PASS, d) };
 					if (!path_key(&f, { at }).lose)   // 떨어지는 칸 존에 지는 공중볼 = 수 아님
@@ -2402,7 +2376,7 @@ static bool in_enum(const State &s, const Action &a) {
 	if (!have || std::memcmp(&last, &s, sizeof(State)) != 0)
 		last = s, have = true, enumerate_actions(s, v);
 	for (const Action &b : v)
-		if (b.t == a.t && b.uid == a.uid && b.strong == a.strong && b.card == a.card && (a.t == A_SHOT || b.dest == a.dest))
+		if (b.t == a.t && b.uid == a.uid && b.strong == a.strong && (a.t == A_SHOT || b.dest == a.dest))
 			return true;
 	return false;
 }
@@ -2442,16 +2416,12 @@ static WhyRun why_run(const Foe &f, const Tiles &T, const std::vector<V2> &p) {
 
 WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *given, int strong) {
 	WhyNot w;
-	const int cardv = s.cards ? strong : 0;   // 카드 모드: strong 칸 = 카드 숫자 1~3
-	if (s.cards)
-		strong = 0;
 	if (uid < 0 || uid >= PLAYERS || t < A_MOVE || t > A_STANCE || (strong && !strong_kind(t))) {
 		w.reason = "차례";
 		return w;
 	}
 	const Player &p = s.players[uid];
 	Action a{ t, uid, dest, strong ? 1 : 0 };
-	a.card = cardv;
 	if (t == A_STANCE)
 		a.dest = p.pos;
 	if (t == A_SHOT)
@@ -2472,14 +2442,14 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 	} else
 		w.ok = in_enum(s, a);
 	const StrongGuard sg(a.strong ? uid : -1);   // 강하게 = 아래 힘·범위 셈도 +1 (열거·apply 는 위에서 끝)
-	const CardMod cm(uid, cardv, t);
 	// 기준 길 (힘 셈) — 열거와 같은 Foe · 출발 칸(골대 안 = 두 칸) · 범위
 	auto pick = [&]() -> bool {   // 길 셈을 했으면 true (w.need·have·path·at·block·by 채움)
 		if (t == A_STANCE)
 			return false;
 		const bool carry = t != A_MOVE;
 		const int use = t == A_MOVE ? U_MOVE : t == A_DRIBBLE ? U_DRIBBLE : t == A_PASS ? U_PASS : U_SHOT;
-		const int rng = act_range(s, p, t == A_MOVE || t == A_DRIBBLE ? C_MOVE : C_KICK);
+		const int rng = t == A_PASS ? pass_range(s, p, dest) : act_range(s, p, t == A_MOVE || t == A_DRIBBLE ? C_MOVE : C_KICK);
+		const Bits ng = nogo_bits(s, uid, use);
 		std::vector<std::pair<std::vector<V2>, Foe>> cand;
 		V2 o[2];
 		const int no = origins(p, o);
@@ -2505,20 +2475,25 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 			const Foe f{ &s, carry, uid, 0, use };
 			if (drawn) {
 				for (int i = 0; i < no; i++)
-					if (path_ok(o[i], *given, e, rng, gdest))
+					if (path_ok(o[i], *given, e, rng, gdest, false, ng))
 						cand.push_back({ *given, f });
 				continue;
 			}
 			for (int i = 0; i < (t == A_SHOT ? 1 : no); i++) {
 				const V2 from = t == A_SHOT ? p.pos : o[i];
-				walk_paths(from, e, rng, gdest, [&](const std::vector<V2> &cur) { cand.push_back({ cur, f }); }, [](int) { return false; });
+				walk_paths(from, e, rng, gdest, [&](const std::vector<V2> &cur) {
+					for (const V2 &x : cur)
+						if (nogo_at(ng, x))
+							return;   // 상대 박스를 지나는 길은 길이 아니다
+					cand.push_back({ cur, f });
+				}, [](int) { return false; });
 			}
 		}
 		if (cand.empty())
 			return false;
 		Tiles T[2];
-		make_tiles(s, p, false, T[0], t != A_SHOT, t == A_SHOT);
-		make_tiles(s, p, true, T[1], t != A_SHOT, t == A_SHOT);
+		make_tiles(s, p, false, T[0], t != A_SHOT, t == A_SHOT, use);
+		make_tiles(s, p, true, T[1], t != A_SHOT, t == A_SHOT, use);
 		int best = -1, bm = 0;
 		WhyRun br;
 		for (size_t i = 0; i < cand.size(); i++) {
@@ -2542,11 +2517,13 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 		return why("기타");   // 끄기는 늘 됨 (여기 안 옴)
 	if (keeper_locked(s, p) && uid != s.ball_owner)
 		return why("키퍼");
+	if (p.bound)
+		return why("묶임");
 	if (p.acted >= ACT_MAX)
 		return why("두 번 움직임");
 	if (cant_act(p) || !strong_ok(s, a))
 		return why("체력");   // 강하게 = 체력 1 더 (12-15)
-	if (s.pts < std::max(1, act_cost(s, p)))
+	if (s.pts < 1)
 		return why("포인트");
 	switch (t) {
 		case A_MOVE:
@@ -2554,6 +2531,10 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 				return why("공 임자");
 			if (kickoff_turn(s))
 				return why("킥오프");
+			if (pinned(s, p))
+				return why("마커");
+			if ((is_goal_of(p.team, a.dest) ? !in_goal(p) && spot_free(s, a.dest) : stand_ok(s, a.dest)) && !box_ok(s, p, a.dest))
+				return why("박스");
 			if (!move_dest_ok(s, p, a.dest))
 				return why(is_goal(dest) ? "골대 칸" : "자리");
 			break;
@@ -2561,6 +2542,10 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 		case A_SHOT:
 			if (!may_carry(s, p))
 				return why("공 없음");
+			if (t == A_DRIBBLE && pinned(s, p))
+				return why("마커");
+			if (t == A_DRIBBLE && stand_ok(s, dest) && !box_ok(s, p, dest))
+				return why("박스");
 			if (t == A_DRIBBLE && !stand_ok(s, dest))
 				return why(is_goal(dest) ? "골대 칸" : "자리");
 			break;

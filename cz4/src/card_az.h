@@ -22,7 +22,7 @@ inline unsigned long long xs(unsigned long long &r) {
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NET_JOBS = 12, NPOS = NET_JOBS + 1;      // 직업 12 + 신입생 칸 (망 번호 — 엔진 POOL_N 이 늘어도 그대로)
 constexpr int NET_SLOTS = NPOS + 1;                    // + 열셋째 직업 (비워 둔 자리 — 번호 13 · 직업이 생기면 POOL_N 만 13 으로)
-static_assert(POOL_N == NET_JOBS || POOL_N == NET_JOBS + 1, "직업이 13 을 넘으면 망 형식을 다시 늘린다");
+static_assert(POOL_N <= NET_JOBS, "직업이 12 를 넘으면 망 형식을 다시 늘린다");
 constexpr int net_slot(int slot) { return slot < 0 || slot == POOL_N ? NET_JOBS : slot < NET_JOBS ? slot : NPOS; }   // 드래프트 슬롯 → 망 번호 (신입생 12 · 열셋째 13)
 constexpr int NF = NT;                                  // 96
 constexpr int NPL = (W / 2) * H - (GOAL_N - 1);         // 47 — 자기 진영(x 0~W/2−1) · 골대 한 자리
@@ -39,7 +39,7 @@ constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌�
 constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 태세(존) 중인 선수: rel·NF + 칸
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
 constexpr int OFF_STAM = OFF_ZONE + 2 * NF;              // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
-constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 상시 태세(월 존): rel·NF + 칸
+constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 묶인 선수 (spec 2.4 — Player.bound · 12-25 옛 월 상시 존 칸): rel·NF + 칸
 // 힌트 (자가학습 쉽게): 엔진이 열거로 이미 아는 「이기는 길로 닿는 칸」 — 팀마다 (두는 팀 = 지금 수 · 다른 팀 = 그 팀 차례였다면)
 constexpr int OFF_HREACH = OFF_AUT + 2 * NF;     // 이동·드리블로 닿는 칸: rel·NF + 칸 (팀 안 아무 선수나 — 골대로 들어감 = 골대 두 칸)
 constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
@@ -54,7 +54,7 @@ constexpr int OFF_ROLE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
 // 깎인 디펜스 (12-16): 성장 칸은 +로만 보여 기본 4 밑으로 깎인 선수가 망에 안 보였다 — 기본보다 1·2·3·4 이상 낮음 (rel·5 + 0~3) · 깎인 양이 있음 = 그 팀이 먹히면 돌아옴 (rel·5 + 4)
 //   같이 넣은 것: 뺏기 덤 선수(지금 공짜 한 번 · 다음 차례에 받을 선수 — rel) · 체력 3 이상인데 가득은 아님 (rel — 강하게 두 번째까지 되는지)
 constexpr int OFF_DCUT = OFF_ROLE + 2 * ROLE_IN * NF;
-constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;
+constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;               // 직업 능력 2단계 ② 선수 (12-25 — 옛 뺏기 덤 칸): rel·NF + 칸 (2단계 둘 다 = OFF_PLV)
 constexpr int OFF_STAM3 = OFF_STEAL + 2 * NF;
 // 12-16 둘째 (CFZF): 망에 안 보이던 상태 + 열셋째 직업 자리 — 모두 맨 뒤 (옛 번호 그대로 → 망·기보를 0 으로 늘려 잇는다)
 constexpr int MORE_N = 3;
@@ -64,7 +64,16 @@ constexpr int OFF_HALF = OFF_STAM4 + 2 * MORE_N * NF;           // 골 뒤 돌�
 constexpr int OFF_JOB13 = OFF_HALF + 2 * NET_SLOTS * NF;        // 열셋째 직업 선수: rel·NF + 칸
 constexpr int OFF_GLOB2 = OFF_JOB13 + 2 * NF;                   // 칸 없는 입력 여섯: 안 놓인 열셋째(rel) · 드래프트에 남은 열셋째(rel) · 그 팀 첫 차례 전 = 다음 차례에 회복 없음(rel)
 constexpr int PREV_SPARSE = OFF_STANCE5;                        // 앞 형식 CFZD 의 입력 수
-constexpr int SPARSE = OFF_GLOB2 + 6;
+constexpr int MID_SPARSE = OFF_GLOB2 + 6;                       // 앞 형식 CFZF 의 입력 수
+constexpr int OFF_ACTED = MID_SPARSE;                           // 이번 차례 행동 수 1 이상 · 2 (한 선수 한 차례 최대 2번 · CFZG): (rel·2 + 눈금)·NF + 칸
+constexpr int COMBO_N = 5;                                      // 콤보 눈금 1·2·3·4·5 이상 (5 = 강하게 열림 COMBO_STRONG)
+constexpr int OFF_COMBO = OFF_ACTED + 4 * NF;                   // 팀 콤보 (칸 없는 입력): rel·COMBO_N + 눈금
+constexpr int G_SPARSE = OFF_COMBO + 2 * COMBO_N;                // 앞 형식 CFZG 의 입력 수
+// 12-26 (CFZH): 안 놓인 선수의 성장 — 칸 없는 입력 (rel·NPOS + 망 번호)·UPL_F + 눈금: 스탯 눈금 GROW_K×PST_N · 능력 2단계 · 2단계 ② (배치·성장·갈래 고르기 때 망에 안 보이던 것)
+constexpr int UPL_F = GROW_K * PST_N + 2;
+constexpr int OFF_UPL = G_SPARSE;
+constexpr int UPL_N = 2 * NPOS * UPL_F;                          // 364
+constexpr int SPARSE = OFF_UPL + UPL_N;
 static_assert(NF == NT && NPL == 47 && PREV_SPARSE == (CAGE_HINT ? 13298 : 12338), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 14) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6)
@@ -120,7 +129,9 @@ bool mirror_exact(const State &s);
 // KataGo 꼴 작은 판: 칸 입력 판 P장(W×H) 3×3 줄기 + 칸 없는 입력 → 채널 덤 · 잔차 블록 B개(3×3 두 번 · 가운데 전역 평균 덤)
 //   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치 머리 · 정책 = 줄(종류·상대 칸) 무게 × (h2, 선 칸 특징) + 선 칸 특징 × 도착 칸 특징 (파일의 보조 머리는 학습 목표용 — 건너뜀)
 constexpr int PREV_MAGIC = 0x445A4643;   // "CFZD" — 읽을 때 0 으로 늘린다 (두는 수 그대로)
-constexpr int MAGIC = 0x465A4643;   // "CFZF" = CFZD + 안 보이던 상태 · 열셋째 직업 자리 · 개성 값 머리 (12-16 둘째)
+constexpr int MID_MAGIC = 0x465A4643;   // "CFZF" = CFZD + 안 보이던 상태 · 열셋째 직업 자리 · 개성 값 머리 (12-16 둘째) — 읽을 때 새 판 무게 0
+constexpr int G_MAGIC = 0x475A4643;   // "CFZG" = CFZF + 이번 차례 행동 수 판 4장 (한 선수 한 차례 최대 2번) + 팀 콤보 칸 10 (12-23)
+constexpr int MAGIC = 0x485A4643;   // "CFZH" = CFZG + 안 놓인 선수 성장 칸 364 (12-26) — CFZG·CFZF 망은 새 칸 무게 0 으로 읽음 (두는 수 그대로)
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 // 개성 값 (확률의 logit) — 앞으로 STYLE_TURNS 차례 안에 그 일이 일어나나: 0 앞에서 뺏음 · 1 잃고 4차례 안 되찾음 · 2 끌어들인 뒤 역습 골 | 우리 셋 · 상대 셋.
 //   학습만 한다. 탐색은 안 쓴다 (전술 색을 값으로 고를지는 옆 시험 뒤에)
@@ -180,16 +191,19 @@ struct Params {
 };
 
 // 한 수 전체의 시간 한도 (게임 ai_pick 만 켠다 · 자가학습·측정은 끔 = 탐색 횟수 그대로): 탐색 · 키퍼 빼고 다시 찾기 · 의미 있는 수 고르기가 모두 이 안에서 끝난다
+extern bool g_wall_on;   // 벽시계 상한 WALL_MS 켬 (게임 · 기본) — 측정 도구(puzzle·mastery)는 꺼서 일 양만으로 잰다
 struct MoveClock {
 	explicit MoveClock(double ms);
 	~MoveClock();
 	static bool on();
 	static bool late(double keep_ms = 0.0);   // 끝까지 keep_ms 도 안 남았는가 (안 켜져 있으면 늘 거짓)
 };
-constexpr double WORK_PER_MS = 395.0;   // 이 맥(M 시리즈) 한 코어가 1 ms 에 하는 수 놓기 횟수 (12-23 실측: 경기 123수 CPU 시간 회귀 0.00253 ms/번) — 한도는 ms 로 적고 횟수(g_work)로 잰다: 부하·컴퓨터 빠르기와 무관하게 같은 판이면 같은 수
-constexpr double MOVE_MS = 240.0;        // 대표님 「1초까지」 — 이 맥보다 4배 느린 PC 에서도 약 960 ms (이 맥 실측 한 수 평균 31 · 최대 207 ms)
-constexpr double SEARCH_MS = 160.0;      // 첫 탐색
-constexpr double AFTER_MS = 60.0;        // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
+constexpr unsigned long long NET_WORK = 59;   // 망 계산 한 번 = 수 놓기 59번 (12-25 실측 회귀 610수: 망 0.0871 · 수 놓기 0.00149 ms)
+constexpr double WORK_PER_MS = 673.0;   // 이 맥 한 코어가 1 ms 에 하는 일 (수 놓기 + 망 계산 × NET_WORK · 12-25 회귀 — 전 395 는 수 놓기만) — 한도는 ms 로 적고 일 양(g_work)으로 잰다: 부하·컴퓨터 빠르기와 무관하게 같은 판이면 같은 수
+constexpr double MOVE_MS = 1000.0;       // 12-26 대표님 승인 (전 500): 이 맥 한 코어 1초 일 양 — 문제집 294 국면 0.5·1·2·3초 풀이 183·179·186·189 (차이는 우연 폭 안) → 권장 사양 예산 1초 · 느린 PC 는 아래 벽시계 2초에서 끊음
+constexpr double SEARCH_MS = 667.0;      // 첫 탐색 (MOVE_MS 의 2/3)
+constexpr double AFTER_MS = 120.0;       // 탐색 뒤 고르기(의미 있는 수) 몫 — 다시 찾기는 MOVE_MS − 이것까지
+constexpr double WALL_MS = 2000.0;       // 벽시계 상한 (12-26 대표님 「최소 사양 2초」) — 일 양이 다 안 찼어도 이 시간이면 그만 봄 (빠른 컴퓨터는 일 양에서 먼저 끝나 결정론 그대로 · 느린 컴퓨터만 덜 봄)
 
 struct Result {
 	bool found = false;
@@ -223,6 +237,15 @@ static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 2 * LEG_K +
 void random_lineup(State &s, int team, unsigned long long r);
 // 두 팀 함께 — 커리어에서 만나는 짝: 60 % 비슷한 성장 (합 0~21 · 차이 0~4) · 20 % 만랩 대 만랩 · 20 % 서로 다른 성장. 같은 직업 둘인 팀 없음
 void random_lineups(State &s, unsigned long long r);
+// 성장·전직 고르기 (12-23): 설정하면 random_lineups 가 팀마다 같은 성장 단계의 후보 GROW_CAND 벌(0 = 처음 뽑은 것) 가운데 이 함수가 고른 번호를 쓴다
+constexpr int GROW_CAND = 6;
+extern int (*g_grow_pick)(const std::vector<State> &cand, int team);
+extern int g_last_steps[2][PER_TEAM];
+// 2단계 갈래 고르기 (12-26 「완전 마스터」): 설정하면 random_lineups 가 팀마다 2단계 선수 한 명씩 차례로 [지금 갈래, 다른 갈래] 두 벌 가운데 이 함수가 고른 번호를 쓴다 (0 = 처음 뽑은 무작위 갈래 그대로)
+extern int (*g_branch_pick)(const std::vector<State> &cand, int team);
+// 고르기 도우미: 후보 판마다 team 쪽 망 가치 → 가장 높은 번호 (같으면 앞 · 결정론 — 게임 pick_lineup · 자가학습 고르기 · 익힘 표가 같이 쓴다)
+int value_best(const Net &net, const std::vector<State> &cand, int team);
+float lineup_value(const Net &net, const State &s, int team);   // 선수단 판 → 포메이션으로 놓은 킥오프 판의 가치 (스탯·단계·갈래가 보이게)
 // 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
 	V2 t[PER_TEAM];

@@ -130,7 +130,7 @@ int rest_n(const Sit &x, const float *S) {
 }
 // 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 2단계 엔진은 공짜로 옮기고도 체력이 남으면(3 이상) 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-15)
 int deliver_range(const State &s, const Player &hp) {
-	return act_range(s, hp, C_KICK) + (engine_free(s, hp) && stam(hp) > ENGINE_COST ? move_stat(hp) : 0);
+	return act_range(s, hp, C_KICK);
 }
 
 // 공 가진 선수 (막대 1~3 · 10 이면 앞 선수에게 곧장)
@@ -208,8 +208,11 @@ float defend(const State &s, const Sit &x, const float *S, const Player &p, cons
 		constexpr int top = W / 2 - 1;
 		return 0.5f * float(std::max(0, top - d0) - std::max(0, top - dd));
 	}
-	if (rank_of(x.near, x.nn, p.uid) < 2 && manhattan(p.pos, x.ball) <= int(S[PRESS]))   // 6 공 임자에게 가장 가까운 둘이 이 칸 안이면 덤빔
-		return lunge();
+	{   // 6 공 임자에게 가장 가까운 둘이 이 칸 안이면 덤빔 · 12-24 대표님 「게겐 = 전방 압박」: 압박 끝값(6)·최고 라인(10) 팀은 공이 상대 진영이면 셋이 두 배로 덤빔
+		const bool front = S[PRESS] >= SL_HI[PRESS] && S[LINE] >= SL_HI[LINE] && depth(x.team, x.ball) >= W / 2;
+		if (rank_of(x.near, x.nn, p.uid) < (front ? 3 : 2) && manhattan(p.pos, x.ball) <= int(S[PRESS]))
+			return (front ? 2.0f : 1.0f) * lunge();
+	}
 	const int c = line_c(S), lo = c - 1, hi = c + 1;
 	const float g = 1.0f + S[GAP] * 0.3f * BS;   // 9 가장 가까운 동료까지 1칸(좁게) ~ 1 + 3·BS 칸(넓게 — 12×8 이면 4.6)
 	return 0.25f * float(zone_gap(d0, lo, hi) - zone_gap(dd, lo, hi))                                   // 8 라인
@@ -773,35 +776,6 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 		return false;
 	a = v[size_t(pick)];
 	return true;
-}
-void wall_back(const State &s, int uid, V2 t, std::vector<int> &out) {
-	out.clear();
-	if (s.phase != PLAY || uid < 0 || uid >= PLAYERS)
-		return;
-	const int team = opponent(s.players[uid].team);
-	std::vector<int> off;
-	for (const Player &q : s.players)
-		if (q.team == team && q.position == WALL && spec_lv(q) >= 2 && q.placed() && !q.tai && manhattan(q.pos, t) == 1)
-			off.push_back(q.uid);
-	if (off.empty())
-		return;
-	std::vector<Event> evs;
-	std::vector<Event> *ev = g_events;
-	const std::vector<V2> *gp = g_path;
-	g_events = &evs, g_path = nullptr;
-	State u = s;
-	while (u.phase == PLAY && u.turn_team != team)   // 그 월 팀의 다음 차례 시작까지 (엔진 end_turn → turn_start 그대로)
-		end_turn(u);
-	g_events = ev, g_path = gp;
-	if (u.turn_team != team)
-		return;
-	for (const int w : off) {
-		bool stood = (u.players[w].tai && u.players[w].aut) || u.ball_owner == w;   // 다시 섬 (곁 공 임자를 바로 뺏었으면 공 임자)
-		for (const Event &e : evs)
-			stood = stood || (e.kind == 0 && (e.a == w || e.b == w));   // 다시 서며 겨룸 (지면 꺼짐)
-		if (stood)
-			out.push_back(w);
-	}
 }
 bool crisis_guard(const State &s, int uid) {
 	if (uid < 0 || uid >= PLAYERS)
@@ -1445,20 +1419,15 @@ struct FitInit {
 		JOB_FIT[2][3][15] = 0;   // 티키 자리 3 엔진
 		JOB_FIT[2][5][15] = 0;   // 티키 자리 5(공격) 엔진
 		JOB_FIT[3][0][2] = 2;   // 카테 자리 0 타워
-		JOB_FIT[3][0][3] = 0;   // 카테 자리 0 트릭스터
 		JOB_FIT[3][0][6] = 2;   // 카테 자리 0 헌터
 		JOB_FIT[3][0][10] = 0;   // 카테 자리 0 스프린터
-		JOB_FIT[3][1][8] = 2;   // 카테 자리 1 월
 		JOB_FIT[3][1][15] = 0;   // 카테 자리 1 엔진
-		JOB_FIT[3][2][14] = 2;   // 카테 자리 2 부스터
 		JOB_FIT[3][2][15] = 0;   // 카테 자리 2 엔진
-		JOB_FIT[3][3][14] = 2;   // 카테 자리 3 부스터
 		JOB_FIT[3][3][15] = 0;   // 카테 자리 3 엔진
 		JOB_FIT[3][5][10] = 2;   // 카테 자리 5(공격) 스프린터
 		JOB_FIT[3][5][15] = 0;   // 카테 자리 5(공격) 엔진
 		JOB_FIT[1][4][15] = 0;   // 게겐 자리 4 엔진 (셋째 미드 = 자리 3 복사 [임시] 12-15)
 		JOB_FIT[2][4][15] = 0;   // 티키 자리 4 엔진 (셋째 미드 = 자리 3 복사 [임시] 12-15)
-		JOB_FIT[3][4][14] = 2;   // 카테 자리 4 부스터 (셋째 미드 = 자리 3 복사 [임시] 12-15)
 		JOB_FIT[3][4][15] = 0;   // 카테 자리 4 엔진 (셋째 미드 = 자리 3 복사 [임시] 12-15)
 	}
 } fit_init;

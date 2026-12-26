@@ -3,8 +3,10 @@
 #include <Accelerate/Accelerate.h>
 #endif
 #include "card_az.h"
+#include "card_tactic.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -104,6 +106,16 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		const int rel = q.team == team ? 0 : 1;
 		if (!q.placed()) {
 			add(in, sl < NPOS ? OFF_UNPLACED + rel * NPOS : OFF_GLOB2 + rel, sl < NPOS ? sl : 0);
+			if (sl < NPOS) {   // 성장 (CFZH) — 놓인 선수 칸(OFF_PSTAT · OFF_PLV · OFF_STEAL)과 같은 뜻
+				const int b = OFF_UPL + (rel * NPOS + sl) * UPL_F;
+				for (int k = 0; k < GROW_K; k++)
+					for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)
+						add(in, b, k * PST_N + t);
+				if (spec_lv(q) >= 2)
+					add(in, b, GROW_K * PST_N);
+				if (branch_of(q) == 2)
+					add(in, b, GROW_K * PST_N + 1);
+			}
 			continue;
 		}
 		addp(in, sl < NPOS ? OFF_PIECE + (rel * NPOS + sl) * NF : OFF_JOB13 + rel * NF, q, team);
@@ -124,11 +136,15 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
 			addp(in, OFF_MARKED + rel * NF, q, team);
+		for (int t = 0; t < std::min(2, q.team == s.turn_team ? q.acted : 0); t++)   // 이번 차례 행동 수 1·2 (최대 2번)
+			addp(in, OFF_ACTED + (rel * 2 + t) * NF, q, team);
 		for (int k = 0; k < GROW_K; k++)   // 스탯 성장 눈금 +1·+2·+3 이상
 			for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)   // 디펜스 = 깎인 양 뺀 값
 				addp(in, OFF_PSTAT + ((rel * GROW_K + k) * PST_N + t) * NF, q, team);
 		if (spec_lv(q) >= 2)   // 직업 능력 2단계
 			addp(in, OFF_PLV + rel * NF, q, team);
+		if (branch_of(q) == 2)   // 2단계 ②
+			addp(in, OFF_STEAL + rel * NF, q, team);
 		if (s.pass_from == q.uid)   // 공 임자가 되돌려 줄 수 없는 선수
 			addp(in, OFF_PBACK + rel * NF, q, team);
 		addp(in, OFF_STAM + (rel * 4 + (stam(q) >= stam_max(q) ? 3 : std::min(2, stam(q)))) * NF, q, team);   // 남은 체력 0·1·2+·가득
@@ -141,7 +157,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_STAM3 + rel * NF, q, team);
 		if (q.tai)   // 태세(존) 중
 			addp(in, OFF_TAI + rel * NF, q, team);
-		if (q.aut)
+		if (q.bound)   // 묶임 (이번 차례 행동 없음)
 			addp(in, OFF_AUT + rel * NF, q, team);
 		if (CAGE_HINT && s.phase == PLAY)   // 포위 힌트: 막힌 면 수 0~4 (갇힘 = 4)
 			addp(in, OFF_BLOCK + (rel * 5 + cage_sides(s, q)) * NF, q, team);
@@ -176,6 +192,10 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			for (int k = 0; k < POOL_N; k++)
 				if (!drafted[r][k])
 					add(in, k < NET_JOBS ? OFF_BENCH + r * NET_JOBS : OFF_GLOB2 + 2 + r, k < NET_JOBS ? k : 0);
+	if (s.phase == PLAY)   // 팀 콤보 눈금 (강하게 = COMBO_STRONG 이상)
+		for (int t = 0; t < 2; t++)
+			for (int k = 0; k < std::min<int>(COMBO_N, s.combo_t[t]); k++)
+				add(in, OFF_COMBO + (t == team ? 0 : 1) * COMBO_N, k);
 	if (s.phase == PLAY)
 		for (int t = 0; t < 2; t++)
 			if (s.tturn[t] == 0)
@@ -358,7 +378,7 @@ static const Mirror g_mirror = [] {
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
 		{ OFF_ZONE, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 }, { OFF_ROLE, 2 * ROLE_IN },
 		{ OFF_DCUT, 10 }, { OFF_STEAL, 2 }, { OFF_STAM3, 2 },
-		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
+		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 }, { OFF_ACTED, 4 } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -372,7 +392,11 @@ static const Mirror g_mirror = [] {
 	int g = 0;
 	for (int i = OFF_UNPLACED; i < OFF_MARKED; i++)   // 안 놓인 선수 · 드래프트 남은 직업 = 칸 없음
 		m.glob[i] = int16_t(g++);
-	for (int i = OFF_GLOB2; i < SPARSE; i++)
+	for (int i = OFF_GLOB2; i < MID_SPARSE; i++)
+		m.glob[i] = int16_t(g++);
+	for (int i = OFF_COMBO; i < G_SPARSE; i++)
+		m.glob[i] = int16_t(g++);
+	for (int i = OFF_UPL; i < SPARSE; i++)   // CFZH 안 놓인 선수 성장 — 맨 뒤
 		m.glob[i] = int16_t(g++);
 	m.globs = g;
 	for (int i = 0; i < SPARSE; i++)
@@ -411,11 +435,6 @@ bool mirror_exact(const State &s) {   // 골대 안 선수가 공을 다룸(쥠 
 	if (s.ball_owner < 0 ? s.goalie(opponent(s.first_team)) >= 0   // 킥오프 팀 골대 칸 선수가 공을 다룰 수 있음 — 지금 차례든 힌트로 본 그 팀 차례든
 						 : is_goal(s.players[s.ball_owner].pos))
 		return false;
-	for (const Player &b : s.players)   // 부스터와 동료 중 하나가 골대 칸 = 거리를 대표 칸에서 재서 한쪽만 곁 (강하게 체력 셈이 갈림 — 12-15 드러남)
-		if (b.position == BOOSTER && b.placed())
-			for (const Player &k : s.players)
-				if (k.team == b.team && k.placed() && k.uid != b.uid && (is_goal(k.pos) || is_goal(b.pos)) && manhattan(b.pos, k.pos) <= BOOSTER_RANGE + 1)
-					return false;
 	return true;
 }
 
@@ -458,8 +477,10 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 		return false;
 	legacy = CAGE_HINT && head[0] == old::MAGIC;
 	const bool prev = CAGE_HINT && head[0] == PREV_MAGIC;   // 앞 형식 CFZD: 새 입력·새 줄 = 무게 0 (두는 수 그대로)
+	const bool mid = CAGE_HINT && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
+	const bool gfm = CAGE_HINT && head[0] == G_MAGIC;   // CFZG: 안 놓인 선수 성장 칸만 없음 = 무게 0
 	const int na_f = legacy ? old::NA : prev ? PREV_ROWS : ROWS, na_old = OFF_PLACE + NPOS * NPL;
-	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
+	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : gfm ? G_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : gfm ? G_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
 	h2 = head[5];
@@ -467,8 +488,8 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	blocks = head[8];
 	ch = head[9];
 	const Mirror &m = mirror();
-	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : size_t(m.globs);
-	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : size_t(m.planes) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
+	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : mid ? size_t(m.globs - 2 * COMBO_N - UPL_N) : gfm ? size_t(m.globs - UPL_N) : size_t(m.globs);
+	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : (size_t(m.planes) - (mid ? 4 : 0)) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
 	if (good)
 		wg.insert(wg.begin() + long(G * C), (size_t(m.globs) - G) * C, 0.0f);   // 새 칸 없는 입력은 숫자 입력 앞
 	if (legacy && good) {
@@ -496,7 +517,7 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 				float sum = 0.0f;
 				for (int j = 0; j < NET_JOBS; j++)
 					sum += ws[size_t(rel * NPOS + j) * 9 * C + k];
-				ws[size_t(m.planes - 2 + rel) * 9 * C + k] = sum / float(NET_JOBS);
+				ws[size_t(m.plane[OFF_JOB13] + rel) * 9 * C + k] = sum / float(NET_JOBS);
 			}
 	c1.resize(blocks), cb1.resize(blocks), q.resize(blocks), c2.resize(blocks), cb2.resize(blocks);
 	for (int k = 0; k < blocks && good; k++)
@@ -779,6 +800,7 @@ static void forward_t(const Net &net, const NetInput &in, std::vector<float> &b,
 		b[k] = std::min(std::max(b[k], 0.0f), 1.0f);
 }
 static void forward(const Net &net, const NetInput &in, std::vector<float> &b, std::vector<float> *tf = nullptr) {   // tf = 칸마다 끝 특징 [NT·ch] (정책 짝)
+	g_work += NET_WORK;   // 한 수 한도(MoveClock)는 일 양으로 잰다 — 망 계산도 센다 (12-25: 수 놓기만 세면 망을 많이 쓰는 수가 한도의 2배까지 걸렸다)
 	net.ch == 24 ? forward_t<24>(net, in, b, tf) : forward_t<0>(net, in, b, tf);   // 24 = 지금 망 (train.py --ch)
 }
 
@@ -1085,14 +1107,24 @@ struct Tree {
 
 static thread_local bool g_clock_on = false;
 static thread_local unsigned long long g_clock_end = 0;   // 이 수의 일 한도 (g_work = 수 놓기 횟수)
+static thread_local std::chrono::steady_clock::time_point g_clock_t0;   // 벽시계 상한 WALL_MS (느린 컴퓨터)
+static thread_local double g_clock_wall = 0.0;
+bool g_wall_on = true;
 MoveClock::MoveClock(double ms) {
 	g_clock_on = true;
 	g_clock_end = g_work + (unsigned long long)(ms * WORK_PER_MS);
+	g_clock_t0 = std::chrono::steady_clock::now();
+	g_clock_wall = g_wall_on ? WALL_MS * ms / MOVE_MS : 1e18;   // 한도를 줄인 수(시험 등)도 같은 비율 · 측정 도구는 끔(일 양만 = 부하와 무관)
 }
 MoveClock::~MoveClock() { g_clock_on = false; }
 bool MoveClock::on() { return g_clock_on; }
 bool MoveClock::late(double keep_ms) {
-	return g_clock_on && double(g_clock_end) - double(g_work) <= keep_ms * WORK_PER_MS;
+	if (!g_clock_on)
+		return false;
+	if (double(g_clock_end) - double(g_work) <= keep_ms * WORK_PER_MS)
+		return true;
+	const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_clock_t0).count();
+	return wall + keep_ms * (g_clock_wall / MOVE_MS) >= g_clock_wall;   // 남길 몫도 벽시계 비율로
 }
 
 Result search(const State &s0, const Net &net, const Params &p) {
@@ -1288,25 +1320,22 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 단계 2 이상 = 서로 다른 직업 (커리어와 같음 — 게임엔 같은 직업 둘인 팀이 없다 · 12-15) · 아래 = 신입생
+// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 모두 서로 다른 직업 (커리어와 같음 · 12-25 직업 8 — 처음부터 직업) · ③ 갈래·자유 스탯 = 무작위
 static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned long long &r) {
 	auto next = [&]() { return xs(r); };
 	int pos[PER_TEAM], bonus[PER_TEAM][GROW_W] = {};
 	int used = 0;
 	for (int i = 0; i < PER_TEAM; i++) {
-		pos[i] = PROSPECT;
-		if (steps[i] >= 2) {
-			int k;
-			do
-				k = int(next() % POOL_N);
-			while ((used >> k) & 1);
-			used |= 1 << k;
-			pos[i] = DRAFT_POOL[k];
-		}
-		int free_k[2];   // ④⑤ 자유 +1 = 아무 스탯 (같은 것 두 번도)
-		for (int &k : free_k)
-			k = int(next() % STAT_N);
-		grow_steps(pos[i], int(next() % STAT_N), steps[i], free_k, bonus[i]);   // 신입생 ① = 아무 스탯
+		int k;
+		do
+			k = int(next() % POOL_N);
+		while ((used >> k) & 1);
+		used |= 1 << k;
+		pos[i] = DRAFT_POOL[k];
+		int free_k[4];   // ①②④⑤ 자유 +1 = 아무 스탯 (같은 것 여러 번도)
+		for (int &f : free_k)
+			f = int(next() % STAT_N);
+		grow_steps(steps[i], free_k, 1 + int(next() % 2), bonus[i]);
 	}
 	set_lineup(s, team, pos, bonus);
 	// 경기 시작 체력 = 지난 경기 끝 + 1 (두 팀 같은 규칙 — core/career.gd next_stam). 모자란 칸 = END_SHORT 표(엔진 AI 589경기)에서 1 을 뺀 것:
@@ -1344,6 +1373,72 @@ void random_lineup(State &s, int team, unsigned long long r) {
 		steps[i] = i < prospects ? (level > 0 ? int(xs(r) % 2) : 0) : i == ace ? GROW_STEPS : 2 + int(xs(r) % (level + 1));
 	shuffle_steps(steps, r);
 	lineup_of(s, team, steps, r);
+	std::copy(steps, steps + PER_TEAM, g_last_steps[team]);
+}
+
+// 성장·전직 고르기도 배움 (12-23 「전부 마스터」): 성장 단계는 그대로 두고 어떤 직업·어떤 스탯으로 키울지 후보 GROW_CAND 벌을 만들어
+//   g_grow_pick(자가학습 도구가 망 가치로 고름)이 고른 것을 쓴다. 없으면(게임·시험) 지금까지와 같다
+int (*g_grow_pick)(const std::vector<State> &cand, int team) = nullptr;
+int g_last_steps[2][PER_TEAM] = {};
+static void grow_pick_teams(State &s, unsigned long long &r) {
+	if (!g_grow_pick)
+		return;
+	for (int t = 0; t < 2; t++) {
+		std::vector<State> cand(GROW_CAND, s);
+		for (int k = 1; k < GROW_CAND; k++)
+			lineup_of(cand[size_t(k)], t, g_last_steps[t], r);
+		const int k = g_grow_pick(cand, t);
+		if (k > 0 && k < GROW_CAND)
+			s = cand[size_t(k)];
+	}
+}
+
+// 선수단 판의 킥오프 가치 (12-26): 안 놓인 선수는 망 입력에 「직업 칸」만 들어가 스탯·능력 단계·2단계 갈래가 안 보인다 (갈래 후보 둘이 늘 같은 값 — 익힘 표 갈래 50 % 의 까닭)
+//   → 두 팀을 전술 포메이션(g_team_tac · 게임·자가학습 킥오프와 같은 자리 배정)으로 놓은 판을 매긴다. 자리(set_slot)는 건드리지 않는다
+float lineup_value(const Net &net, const State &s, int team) {
+	State c = s;
+	if (c.phase == PLACEMENT) {
+		Form f[2];
+		for (int t = 0; t < 2; t++) {
+			int so[PER_TEAM];
+			Slot sl[PER_TEAM];
+			assign_slots(c, t, g_team_tac[t], so), formation_of(g_team_tac[t], sl);
+			for (int i = 0; i < PER_TEAM; i++)
+				f[t].t[i] = sl[so[i]].t;
+		}
+		place_forms(c, f);
+	}
+	NetInput in;
+	net_input(c, team, in);
+	return net_eval(net, in, nullptr, 0, nullptr);
+}
+
+int value_best(const Net &net, const std::vector<State> &cand, int team) {
+	int best = 0;
+	float bv = -9.0f;
+	for (int k = 0; k < int(cand.size()); k++) {
+		const float v = lineup_value(net, cand[size_t(k)], team);
+		if (v > bv)
+			bv = v, best = k;
+	}
+	return best;
+}
+
+// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다 (엔진 ① 은 최대 체력 +1 — 쓴 체력 fat 그대로)
+int (*g_branch_pick)(const std::vector<State> &cand, int team) = nullptr;
+static void branch_pick_teams(State &s) {
+	if (!g_branch_pick)
+		return;
+	for (int t = 0; t < 2; t++)
+		for (int i = 0; i < PER_TEAM; i++) {
+			const int u = t * PER_TEAM + i;
+			if (spec_lv(s.players[u]) < 2)
+				continue;
+			std::vector<State> cand(2, s);   // 0 = 지금(처음 뽑은 갈래) · 1 = 다른 갈래
+			cand[1].players[u].lv = s.players[u].lv == 3 ? 2 : 3;
+			if (g_branch_pick(cand, t) == 1)
+				s = cand[1];
+		}
 }
 
 // 팀 성장 합 g 를 6명에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
@@ -1371,7 +1466,9 @@ void random_lineups(State &s, unsigned long long r) {
 	if (kind >= 8) {   // 20 % 서로 다른 성장 (넓게 겪기)
 		for (int t = 0; t < 2; t++)
 			random_lineup(s, t, xs(r));
-		return;
+		grow_pick_teams(s, r);
+		branch_pick_teams(s);
+			return;
 	}
 	int g[2] = { PER_TEAM * GROW_STEPS, PER_TEAM * GROW_STEPS };   // 20 % 만랩 대 만랩 (세계대회)
 	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~29 (12-16 전엔 21 까지라 22~29 를 거의 안 겪었다) · 상대는 조금 아래 (career_mc 실측 151경기: 합 3~11 이면 2~4 · 12 이상이면 1~2 차이)
@@ -1382,7 +1479,10 @@ void random_lineups(State &s, unsigned long long r) {
 		int steps[PER_TEAM];
 		spread_steps(g[t], steps, r);
 		lineup_of(s, t, steps, r);
+		std::copy(steps, steps + PER_TEAM, g_last_steps[t]);
 	}
+	grow_pick_teams(s, r);
+	branch_pick_teams(s);
 }
 
 // 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 셋 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1) + y 1
