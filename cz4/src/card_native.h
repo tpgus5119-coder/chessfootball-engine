@@ -52,6 +52,7 @@ public:
 	void dev_pos(int uid, int position);
 	void dev_lv(int uid, int lv);
 	void dev_ghp(int team, int hp);
+	void dev_hold(int hold, int wear);
 	int act_range(int uid, int want, int sk = 0) const;
 	int act_power(int uid, int use, int dist = 0, int sk = 0) const;
 	bool ai_load(const PackedByteArray &bytes);

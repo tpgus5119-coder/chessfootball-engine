@@ -49,6 +49,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dev_pos", "uid", "position"), &CardNative::dev_pos);
 	ClassDB::bind_method(D_METHOD("dev_lv", "uid", "lv"), &CardNative::dev_lv);
 	ClassDB::bind_method(D_METHOD("dev_ghp", "team", "hp"), &CardNative::dev_ghp);
+	ClassDB::bind_method(D_METHOD("dev_hold", "hold", "wear"), &CardNative::dev_hold);
 	ClassDB::bind_method(D_METHOD("act_range", "uid", "want", "sk"), &CardNative::act_range, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("act_power", "uid", "use", "dist", "sk"), &CardNative::act_power, DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("ai_load", "bytes"), &CardNative::ai_load);
@@ -798,6 +799,11 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 	for (int t = 0; t < 2; t++)
 		s.role[t] = t == bt ? ck::R_ATK : ck::R_DEF;
 	s.hold = owner >= 0 ? ck::move_stat(s.players[owner]) : 0;
+}
+
+void CardNative::dev_hold(int hold, int wear) {   // 연습·시험용 — 공 임자의 버티는 힘 · 버팀 닳음 놓기
+	if (state.ball_owner >= 0)
+		state.hold = std::max(0, hold), state.players[state.ball_owner].wear = std::max(0, wear);
 }
 
 void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 체력 놓기 = 깎인 양을 맞춘다 (디펜스보다 크면 디펜스 성장 · 골대가 비면 아무 일 없음)
