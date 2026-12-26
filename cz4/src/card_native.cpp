@@ -544,9 +544,7 @@ int CardNative::pick_lineup(Array cands, int tac) const {
 		ck::new_match(s, cf::AWAY);
 		put(s, cf::HOME, cands[k]);
 		put(s, cf::AWAY, cands[0]);
-		ck::az::NetInput in;
-		ck::az::net_input(s, cf::HOME, in);
-		const float v = ck::az::net_eval(g_card_net, in, nullptr, 0, nullptr);
+		const float v = ck::az::lineup_value(g_card_net, s, cf::HOME);
 		if (v > bv)
 			bv = v, best = k;
 	}

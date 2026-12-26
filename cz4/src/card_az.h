@@ -237,6 +237,7 @@ extern int g_last_steps[2][PER_TEAM];
 extern int (*g_branch_pick)(const std::vector<State> &cand, int team);
 // 고르기 도우미: 후보 판마다 team 쪽 망 가치 → 가장 높은 번호 (같으면 앞 · 결정론 — 게임 pick_lineup · 자가학습 고르기 · 익힘 표가 같이 쓴다)
 int value_best(const Net &net, const std::vector<State> &cand, int team);
+float lineup_value(const Net &net, const State &s, int team);   // 선수단 판 → 포메이션으로 놓은 킥오프 판의 가치 (스탯·단계·갈래가 보이게)
 // 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
 	V2 t[PER_TEAM];

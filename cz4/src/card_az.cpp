@@ -3,6 +3,7 @@
 #include <Accelerate/Accelerate.h>
 #endif
 #include "card_az.h"
+#include "card_tactic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1368,13 +1369,31 @@ static void grow_pick_teams(State &s, unsigned long long &r) {
 	}
 }
 
+// 선수단 판의 킥오프 가치 (12-26): 안 놓인 선수는 망 입력에 「직업 칸」만 들어가 스탯·능력 단계·2단계 갈래가 안 보인다 (갈래 후보 둘이 늘 같은 값 — 익힘 표 갈래 50 % 의 까닭)
+//   → 두 팀을 전술 포메이션(g_team_tac · 게임·자가학습 킥오프와 같은 자리 배정)으로 놓은 판을 매긴다. 자리(set_slot)는 건드리지 않는다
+float lineup_value(const Net &net, const State &s, int team) {
+	State c = s;
+	if (c.phase == PLACEMENT) {
+		Form f[2];
+		for (int t = 0; t < 2; t++) {
+			int so[PER_TEAM];
+			Slot sl[PER_TEAM];
+			assign_slots(c, t, g_team_tac[t], so), formation_of(g_team_tac[t], sl);
+			for (int i = 0; i < PER_TEAM; i++)
+				f[t].t[i] = sl[so[i]].t;
+		}
+		place_forms(c, f);
+	}
+	NetInput in;
+	net_input(c, team, in);
+	return net_eval(net, in, nullptr, 0, nullptr);
+}
+
 int value_best(const Net &net, const std::vector<State> &cand, int team) {
 	int best = 0;
 	float bv = -9.0f;
 	for (int k = 0; k < int(cand.size()); k++) {
-		NetInput in;
-		net_input(cand[size_t(k)], team, in);
-		const float v = net_eval(net, in, nullptr, 0, nullptr);
+		const float v = lineup_value(net, cand[size_t(k)], team);
 		if (v > bv)
 			bv = v, best = k;
 	}
