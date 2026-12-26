@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
 	long long snap_n[5] = {}, br_games = 0, br_kind[5] = {}, place_games = 0;
 	const double place_frac = envf("CF_PLACE_SEARCH", 1.0);   // 배치를 탐색해 배우는 판 몫 (12-13 대표님 「배치도 마스터」 — 모든 판)
 	const double gform_frac = envf("CF_GAME_FORM", 0.5);   // 배치 탐색이 아닌 판 가운데 게임 대형(전술 포메이션) 킥오프 몫 (12-14) — 나머지 = random_prematch
-	const double tac_pick = envf("CF_TAC_PICK", 0.0);   // 전술 켠 팀이 망 가치로 전술을 고르는 몫 (12-23)
+	const double tac_pick = fnet.loaded() ? envf("CF_TAC_PICK", 0.0) : 0.0;   // (망 없음 = 손평가 판이면 안 고름 — 빈 망을 읽어 죽던 것 12-27) 전술 켠 팀이 망 가치로 전술을 고르는 몫 (12-23)
 	long long tac_picked = 0;
 	// 성장·전직 고르기도 배움 (12-23): grow_pick 몫의 팀은 같은 성장 단계 후보 GROW_CAND 벌 가운데 망 가치가 가장 높은 직업·스탯을 고른다 (나머지 = 처음 뽑은 것 · 탐험)
 	// 2단계 갈래(CF_BR_PICK · 12-26)도 같은 꼴 — 몫만큼 망 가치 최고 · 나머지 = 탐험(갈래 = 처음 뽑은 무작위)
