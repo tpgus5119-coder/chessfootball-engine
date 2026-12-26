@@ -107,6 +107,18 @@ static int write_tables(const char *path) {
 	return 0;
 }
 
+// 성장·2단계 갈래 고르기 (gen3 CF_GROW_PICK · CF_BR_PICK): 몫만큼 망 가치 최고 · 나머지 0번(탐험)
+static double s_pick[2];
+static const az::Net *s_pnet;
+static unsigned long long s_pr;
+static long long s_pick_n[2];
+template <int K> static int pick_k(const std::vector<State> &cand, int team) {
+	if (!s_pnet || double(az::xs(s_pr) % 10000) >= s_pick[K] * 10000.0)
+		return 0;
+	s_pick_n[K]++;
+	return az::value_best(*s_pnet, cand, team);
+}
+
 int main(int argc, char **argv) {
 	if (argc == 3 && strcmp(argv[1], "--tables") == 0)
 		return write_tables(argv[2]);
@@ -178,28 +190,14 @@ int main(int argc, char **argv) {
 	const double tac_pick = envf("CF_TAC_PICK", 0.0);   // 전술 켠 팀이 망 가치로 전술을 고르는 몫 (12-23)
 	long long tac_picked = 0;
 	// 성장·전직 고르기도 배움 (12-23): grow_pick 몫의 팀은 같은 성장 단계 후보 GROW_CAND 벌 가운데 망 가치가 가장 높은 직업·스탯을 고른다 (나머지 = 처음 뽑은 것 · 탐험)
-	static double s_grow_pick;
-	static const az::Net *s_grow_net;
-	static unsigned long long s_grow_r;
-	static long long s_grow_n;
-	s_grow_pick = envf("CF_GROW_PICK", 0.0), s_grow_net = fnet.loaded() ? &fnet : nullptr, s_grow_r = 0x9E3779B97F4A7C15ull ^ strtoull(argv[6], nullptr, 10), s_grow_n = 0;
-	if (s_grow_pick > 0.0)
-		az::g_grow_pick = [](const std::vector<State> &cand, int team) -> int {
-			if (!s_grow_net || double(az::xs(s_grow_r) % 10000) >= s_grow_pick * 10000.0)
-				return 0;
-			int best = 0;
-			float bv = -9.0f;
-			for (int k = 0; k < int(cand.size()); k++) {
-				az::NetInput in;
-				az::net_input(cand[size_t(k)], team, in);
-				const float v = az::net_eval(*s_grow_net, in, nullptr, 0, nullptr);
-				if (v > bv)
-					bv = v, best = k;
-			}
-			s_grow_n++;
-			return best;
-		};
-	const double draft_frac = envf("CF_DRAFT", 0.01);   // 배치 탐색 판 가운데 드래프트(선수 고르기 = 조합도 수로) 몫 (12-23)
+	// 2단계 갈래(CF_BR_PICK · 12-26)도 같은 꼴 — 몫만큼 망 가치 최고 · 나머지 = 탐험(갈래 = 처음 뽑은 무작위)
+	s_pick[0] = envf("CF_GROW_PICK", 0.0), s_pick[1] = envf("CF_BR_PICK", 0.0);
+	s_pnet = fnet.loaded() ? &fnet : nullptr, s_pr = 0x9E3779B97F4A7C15ull ^ strtoull(argv[6], nullptr, 10);
+	if (s_pick[0] > 0.0)
+		az::g_grow_pick = pick_k<0>;
+	if (s_pick[1] > 0.0)
+		az::g_branch_pick = pick_k<1>;
+	const double draft_frac = envf("CF_DRAFT", 0.01);   // 배치 탐색 판 가운데 드래프트(선수 고르기 = 조합도 수로) 몫 (12-23 「전부 마스터」)
 	long long gform_games = 0;
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
@@ -415,8 +413,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2],
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_grow_n);
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1]);
 	return 0;
 }

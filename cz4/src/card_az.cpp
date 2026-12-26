@@ -1368,6 +1368,36 @@ static void grow_pick_teams(State &s, unsigned long long &r) {
 	}
 }
 
+int value_best(const Net &net, const std::vector<State> &cand, int team) {
+	int best = 0;
+	float bv = -9.0f;
+	for (int k = 0; k < int(cand.size()); k++) {
+		NetInput in;
+		net_input(cand[size_t(k)], team, in);
+		const float v = net_eval(net, in, nullptr, 0, nullptr);
+		if (v > bv)
+			bv = v, best = k;
+	}
+	return best;
+}
+
+// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다 (엔진 ① 은 최대 체력 +1 — 쓴 체력 fat 그대로)
+int (*g_branch_pick)(const std::vector<State> &cand, int team) = nullptr;
+static void branch_pick_teams(State &s) {
+	if (!g_branch_pick)
+		return;
+	for (int t = 0; t < 2; t++)
+		for (int i = 0; i < PER_TEAM; i++) {
+			const int u = t * PER_TEAM + i;
+			if (spec_lv(s.players[u]) < 2)
+				continue;
+			std::vector<State> cand(2, s);   // 0 = 지금(처음 뽑은 갈래) · 1 = 다른 갈래
+			cand[1].players[u].lv = s.players[u].lv == 3 ? 2 : 3;
+			if (g_branch_pick(cand, t) == 1)
+				s = cand[1];
+		}
+}
+
 // 팀 성장 합 g 를 6명에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
 static void spread_steps(int g, int steps[PER_TEAM], unsigned long long &r) {
 	std::fill(steps, steps + PER_TEAM, 0);
@@ -1394,7 +1424,8 @@ void random_lineups(State &s, unsigned long long r) {
 		for (int t = 0; t < 2; t++)
 			random_lineup(s, t, xs(r));
 		grow_pick_teams(s, r);
-		return;
+		branch_pick_teams(s);
+			return;
 	}
 	int g[2] = { PER_TEAM * GROW_STEPS, PER_TEAM * GROW_STEPS };   // 20 % 만랩 대 만랩 (세계대회)
 	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~29 (12-16 전엔 21 까지라 22~29 를 거의 안 겪었다) · 상대는 조금 아래 (career_mc 실측 151경기: 합 3~11 이면 2~4 · 12 이상이면 1~2 차이)
@@ -1408,6 +1439,7 @@ void random_lineups(State &s, unsigned long long r) {
 		std::copy(steps, steps + PER_TEAM, g_last_steps[t]);
 	}
 	grow_pick_teams(s, r);
+	branch_pick_teams(s);
 }
 
 // 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 셋 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1) + y 1

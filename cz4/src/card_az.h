@@ -233,6 +233,10 @@ void random_lineups(State &s, unsigned long long r);
 constexpr int GROW_CAND = 6;
 extern int (*g_grow_pick)(const std::vector<State> &cand, int team);
 extern int g_last_steps[2][PER_TEAM];
+// 2단계 갈래 고르기 (12-26 「완전 마스터」): 설정하면 random_lineups 가 팀마다 2단계 선수 한 명씩 차례로 [지금 갈래, 다른 갈래] 두 벌 가운데 이 함수가 고른 번호를 쓴다 (0 = 처음 뽑은 무작위 갈래 그대로)
+extern int (*g_branch_pick)(const std::vector<State> &cand, int team);
+// 고르기 도우미: 후보 판마다 team 쪽 망 가치 → 가장 높은 번호 (같으면 앞 · 결정론 — 게임 pick_lineup · 자가학습 고르기 · 익힘 표가 같이 쓴다)
+int value_best(const Net &net, const std::vector<State> &cand, int team);
 // 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
 	V2 t[PER_TEAM];
