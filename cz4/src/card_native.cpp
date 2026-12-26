@@ -54,6 +54,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("ai_load", "bytes"), &CardNative::ai_load);
 	ClassDB::bind_method(D_METHOD("ai_ready"), &CardNative::ai_ready);
 	ClassDB::bind_method(D_METHOD("ai_pick", "sims", "seed", "exclude_uid", "only_uid"), &CardNative::ai_pick, DEFVAL(-1), DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("ai_order", "sims", "seed"), &CardNative::ai_order);
 	ClassDB::bind_method(D_METHOD("ai_feed", "rank"), &CardNative::ai_feed);
 	ClassDB::bind_method(D_METHOD("ai_feed_shot", "on"), &CardNative::ai_feed_shot);
 	ClassDB::bind_method(D_METHOD("ai_tactic", "team", "tac"), &CardNative::ai_tactic);
@@ -188,10 +189,9 @@ Dictionary CardNative::get_state() const {
 	d["team_n"] = s.team_n;
 	d["turn_team"] = s.turn_team;
 	d["ball_owner"] = s.ball_owner;
-	d["pts"] = s.pts;
 	d["role_phase"] = Array::make(ck::az::phase_of(s, cf::HOME), ck::az::phase_of(s, cf::AWAY));   // 팀마다 임무 국면 (0 공격 · 1 수비 · 2 공격 전환 · 3 수비 전환) — 바뀌면 임무가 새로 정해짐 (12-12 「국면 바뀔 때만」)
-	d["pts_turn"] = cf::POINTS_PER_TURN;   // 차례마다 포인트 (기본 2 · 실험 ③ 3 — 포인트 동그라미 수)
 	d["turn_count"] = s.turn_count;
+	d["extra"] = s.extra;   // 뺏은 선수 한 번 더 — 지금 이 uid 만 둘 수 있다 (제자리 = 그만 · −1 = 없음)
 	d["half_turn"] = s.turn_count;   // 경기 차례 수 (turn_count 와 같은 값)
 	d["winner"] = s.winner;
 	d["half"] = 1;   // 늘 1
@@ -223,11 +223,11 @@ Dictionary CardNative::get_state() const {
 		q["bonus"] = Array::make(p.bonus[0], p.bonus[1], p.bonus[2], p.bonus[3]);   // 성장 킥·무브·디펜스·체력
 		q["lv"] = ck::spec_lv(p);   // 직업 능력 단계 0 직업 없음 · 1 · 2
 		q["br"] = ck::branch_of(p);   // 2단계 갈래 0 · 1(①) · 2(②)
-		q["bound"] = p.bound;   // 묶임 (spec 2.4 — 이번 자기 차례 행동 없음)
+		q["wear"] = p.wear;   // 버팀 닳음 (spec 5.6)
 		q["pinned"] = ck::pinned(s, p);   // 2단계 ② 마커 곁 (이동·드리블 못 함)
 		q["stam"] = ck::stam(p);   // 남은 체력
 		q["stam_max"] = ck::stam_max(p);
-		q["acted"] = p.acted;   // 이번 차례에 행동한 수 (ACT_MAX 면 이 차례 끝)
+		q["acted"] = p.acted;   // 1 = 팀의 이번(지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음
 		q["pos"] = Vector2i(p.pos.x, p.pos.y);
 		q["placed_order"] = p.placed_order;
 		q["stance"] = p.stance;   // 태세 힘
@@ -694,9 +694,49 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 	return out;
 }
 
+// **AI 우선 차례** (12-26 대표님 「Tab = 감독 모드 선수 전환 · AI 우선순위」): ai_pick 과 같은 탐색을 한 번 돌려 뿌리 수의 개선 정책 π' 를
+// 선수(uid)마다 더해 큰 순으로 — 규칙·판·탐색 결과를 바꾸지 않고 읽기만 (고르기 덧칠 fresh·crisis·meaning·feed 는 안 거침)
+static constexpr double ORDER_MS = 200.0;
+PackedInt32Array CardNative::ai_order(int sims, int seed) const {
+	ck::az::Params p;
+	p.sims = sims;
+	p.seed = (unsigned long long)seed;
+	p.root_all = sims >= 64;
+	p.max_ms = ORDER_MS;   // 누를 때 화면이 오래 멎지 않게 (한 수 탐색 SEARCH_MS 보다 짧게)
+	const ck::az::MoveClock clock(ORDER_MS);
+	if (!g_card_net.loaded())
+		p.top_m = 1 << 20;
+	p.style_team = state.turn_team;
+	p.style = team_style(state.turn_team);
+	ck::az::g_team_tac[0] = tac_of[0];
+	ck::az::g_team_tac[1] = tac_of[1];
+	PackedInt32Array out;
+	if (state.phase != cf::PLAY)
+		return out;
+	const ck::az::Result r = ck::az::search(state, g_card_net, p);
+	if (!r.found)
+		return out;
+	std::vector<std::pair<float, int>> sum;
+	for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++) {
+		const int u = r.acts[i].uid;
+		if (u < 0)
+			continue;
+		size_t k = 0;
+		while (k < sum.size() && sum[k].second != u)
+			k++;
+		if (k == sum.size())
+			sum.push_back({0.0f, u});
+		sum[k].first += r.policy[i];
+	}
+	std::stable_sort(sum.begin(), sum.end(), [](const std::pair<float, int> &a, const std::pair<float, int> &b) { return a.first > b.first; });
+	for (const auto &e : sum)
+		out.push_back(e.second);
+	return out;
+}
+
 static_assert(std::is_trivially_copyable<ck::State>::value, "자동 저장은 State 를 바이트로 옮긴다");
 static_assert(std::has_unique_object_representations_v<ck::State>, "State 에 채움 바이트가 없어야 한다 (탐색이 바이트로 견준다)");
-static constexpr uint32_t SAVE_MAGIC = 0x53564332u;   // "2CVS" (12-25 직업 8 · 묶임 — 옛 판은 직업 번호가 달라 안 연다) — State 꼴이 바뀌면 크기로 걸러진다
+static constexpr uint32_t SAVE_MAGIC = 0x53564333u;   // "3CVS" (12-27 한 차례 행동 하나 · 버팀 닳음 — 옛 판은 규칙이 달라 안 연다) — State 꼴이 바뀌면 크기로 걸러진다
 
 PackedByteArray CardNative::save_state() const {
 	PackedByteArray b;
@@ -708,12 +748,11 @@ PackedByteArray CardNative::save_state() const {
 }
 
 bool CardNative::load_state(const PackedByteArray &b) {
-	constexpr uint32_t OLD = uint32_t(offsetof(ck::State, combo_unit));   // 콤보 칸 전 크기 (같은 판 형식 2CVS 안에서) — 콤보 0 으로 연다
 	if (b.size() < 8)
 		return false;
 	uint32_t head[2];
 	memcpy(head, b.ptr(), 8);
-	if (head[0] != SAVE_MAGIC || (head[1] != sizeof(ck::State) && head[1] != OLD) || b.size() != int64_t(8 + head[1]))
+	if (head[0] != SAVE_MAGIC || head[1] != sizeof(ck::State) || b.size() != int64_t(8 + head[1]))
 		return false;
 	state = ck::State();
 	memcpy(&state, b.ptr() + 8, head[1]);
@@ -741,7 +780,7 @@ void CardNative::dev_set(int uid, int x, int y, int stance) {
 		s.players[uid].placed_order = uid;
 	s.players[uid].stance = stance;
 	s.players[uid].tai = stance > 0 ? 1 : 0;   // 태세 수치를 주면 태세 중 (존 = 태세 중인 공 없는 팀 선수)
-	s.players[uid].bound = 0;
+	s.players[uid].wear = 0;
 }
 
 void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
@@ -749,7 +788,7 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 	keeper_tally.reset();
 	s.phase = cf::PLAY;
 	s.turn_team = turn_team;
-	s.pts = cf::POINTS_PER_TURN;
+	s.extra = -1;
 	for (ck::Player &q : s.players)
 		q.acted = 0;   // 판을 새로 짬 = 새 차례
 	(void)x, (void)y;   // 화면이 넘기는 칸 자리 — 안 씀

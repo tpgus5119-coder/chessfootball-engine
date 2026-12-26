@@ -12,6 +12,7 @@
 #include "../src/card_az.h"
 #include "../src/card_tactic.h"
 #include "puzzle.h"
+static const long long PUZ_CAP = 300000;   // 다 세기 한 번 셈 상한 (넘치면 문제로 안 씀)
 
 #include <algorithm>
 #include <cmath>
@@ -301,23 +302,29 @@ int main(int argc, char **argv) {
 		const int crit_until = bsrc >= 3 ? s.turn_count + 2 : -1;   // 문제 국면 시작 판 = 처음 두 차례는 깊게
 		int scan_turn = -1, scan_team = -1;   // 다 센 차례 (끝나면 상대 위협도 셈)
 		State scan_s;
-		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
-			if (scan_turn >= 0 && (s.turn_count != scan_turn || s.phase != cf::PLAY)) {   // 다 센 차례가 끝남 → 상대 위협
-				if (s.phase == cf::PLAY && s.turn_team == 1 - scan_team && puz::threat_after(s, scan_team, &puz_nodes)) {
+		while (s.phase != GAME_OVER && guard++ < 4000) {   // 300차례 × (행동 하나 + 한 번 더) 넉넉히   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
+			if (scan_turn >= 0) {   // 다 센 수를 둔 뒤 (12-27 한 수 = 행동 하나): 상대가 3수 안 반드시 넣으면 막기 문제 = 그 수 앞 판
+				puz::Count c;
+				c.cap = PUZ_CAP;
+				if (s.phase == cf::PLAY && s.turn_team == 1 - scan_team && puz::threat(s, scan_team, 3, c) && !c.over()) {
 					puz_hit[1]++;
 					if (rb.next() % (unsigned long long)(++snap_n[4]) == 0)
-						pool[4] = scan_s;   // 막기 문제 = 위협을 남긴 그 차례의 시작 판 (다시 두며 막는 법을 배움)
+						pool[4] = scan_s;
 				}
+				puz_nodes += c.nodes;
 				scan_turn = -1;
 			}
-			if (puz_scan > 0.0 && s.phase == cf::PLAY && s.pts == cf::POINTS_PER_TURN && scan_turn < 0 && rb.unit() < puz_scan) {   // 차례 시작 다 세기
+			if (puz_scan > 0.0 && s.phase == cf::PLAY && rb.unit() < puz_scan) {   // 수 하나 다 세기: 3수 안 강제 골
 				puz_scans++;
 				scan_turn = s.turn_count, scan_team = s.turn_team, scan_s = s;
-				if (puz::score_in(s, cf::POINTS_PER_TURN, &puz_nodes)) {
+				puz::Count c;
+				c.cap = PUZ_CAP;
+				if (puz::forced_goal(s, s.turn_team, 3, c)) {
 					puz_hit[0]++;
 					if (rb.next() % (unsigned long long)(++snap_n[3]) == 0)
 						pool[3] = s;
 				}
+				puz_nodes += c.nodes;
 			}
 			bool crit = crit_sims > 0 && s.phase == cf::PLAY && s.turn_count < crit_until;
 			if (crit_sims > 0 && s.phase == cf::PLAY && !crit) {

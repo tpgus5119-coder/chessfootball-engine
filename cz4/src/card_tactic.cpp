@@ -12,7 +12,7 @@ namespace cf {
 namespace card {
 namespace az {
 
-static int g_meaning_rule = 7;   // 의미 없이 두지 않기 비트 (1 A · 2 B · 4 C · 8 D 대본 · 16 E 되풀이) — 기본 = A·B·C
+static int g_meaning_rule = 5;   // 의미 없이 두지 않기 비트 (1 A · 4 C · 8 D 대본 · 16 E 되풀이) — 기본 = A·C (2 B = 차례 끝에 키퍼만 남음 — 한 차례 행동 하나라 없앰 12-27)
 static bool meaning_null_cached(const State &s, const Action &a);
 
 namespace {
@@ -128,7 +128,7 @@ int waiter(const State &s, const Sit &x, const float *S) {
 int rest_n(const Sit &x, const float *S) {
 	return std::max(0, int(S[REST]) - (S[OUT] >= 1 && !x.counter ? 1 : 0));
 }
-// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위 · 2단계 엔진은 공짜로 옮기고도 체력이 남으면(3 이상) 포인트 없이 먼저 옮겨 갈 수 있어 이동 범위를 더한다 (12-15)
+// 공 임자가 기다리는 선수에게 닿게 하는 거리: 패스 범위
 int deliver_range(const State &s, const Player &hp) {
 	return act_range(s, hp, C_KICK);
 }
@@ -241,10 +241,7 @@ static bool shot_scores(const State &s, int team) {
 		return false;
 	const int opp = 1 - team, bo = s.ball_owner;
 	State t = s;
-	t.turn_team = opp, t.pts = POINTS_PER_TURN, t.keeper = -1;
-	for (Player &q : t.players)
-		if (q.team == opp)
-			q.acted = 0;   // 상대의 다음 차례 = 새 차례 (두 번 셈 0)
+	t.turn_team = opp, t.keeper = t.extra = -1;
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
 	g_events = nullptr, g_path = nullptr;
@@ -369,8 +366,8 @@ int keeper_of(const State &s, int team) {
 }
 // 키퍼 전진 — 모든 팀이 같은 함수 · 전술 막대 11(나가 뺏기) 값만 다르다 (규칙 아님 · 판만 보는 결정론)
 //   나가 뺏기 (게겐 · 12-15 대표님 「아군이 모두 적진에 올라간 상황에서 갑자기 적이 공을 몰고 우리 진영으로 왔다 … 키퍼가 올라와서 뺏고 다시 전방으로 패스 연결할 수 있다면」 — 노이어):
-//     ① 상대 공 임자가 막대 11 깊이 안 ② 놓인 우리 필드 선수 모두 공보다 상대 골대 쪽 (뒤에 키퍼뿐) ③ 엔진으로 그대로 둬 봄: 이번 차례에 d 로 가서(공 임자 곁) 태클하면 우리 공
-//     ④ 뺏은 키퍼가 그 자리에서 앞(공보다 상대 쪽) 동료에게 패스할 수 있는 판 (나감·태클로 두 번을 다 써서 패스는 다음 차례 — 한 차례 2번 · 12-16)
+//     ① 상대 공 임자가 막대 11 깊이 안 ② 놓인 우리 필드 선수 모두 공보다 상대 골대 쪽 (뒤에 키퍼뿐) ③ 엔진으로 그대로 둬 봄: d 로 가는 그 수로 바로 우리 공 (켠 태세로 다가가 태클 — 한 차례 행동 하나 12-27)
+//     ④ 뺏은 키퍼가 그 자리에서 앞(공보다 상대 쪽) 동료에게 패스할 수 있는 판
 static bool g_keeper_out = true;
 void set_keeper_out(bool on) { g_keeper_out = on; }
 bool keeper_out(const State &s, int uid, V2 d, bool strong) {
@@ -391,12 +388,10 @@ bool keeper_out(const State &s, int uid, V2 d, bool strong) {
 	g_events = nullptr, g_path = nullptr;
 	State u = s;
 	bool ok = apply_action(u, Action{ A_MOVE, uid, d, strong });
-	if (ok && u.ball_owner != uid)
-		ok = u.phase == PLAY && u.turn_team == team && apply_action(u, Action{ A_STANCE, uid, d });
-	ok = ok && u.phase == PLAY && u.ball_owner == uid && u.turn_team == team;
+	ok = ok && u.phase == PLAY && u.ball_owner == uid;
 	if (ok) {
 		std::vector<Action> v;
-		u.players[uid].acted = 0, u.pts = std::max(u.pts, 1);   // 패스는 다음 차례 — 그 판에 앞 동료에게 패스 길이 있나만 본다
+		u.turn_team = team, u.extra = -1;   // 패스는 한 번 더나 다음 차례 — 그 판에 앞 동료에게 패스 길이 있나만 본다
 		enumerate_actions(u, v);
 		ok = std::any_of(v.begin(), v.end(), [&](const Action &a) { return a.t == A_PASS && a.uid == uid && depth(team, a.dest) > bd; });
 	}
@@ -526,10 +521,7 @@ MFeat meaning_feat(const State &s, int T) {
 	for (int t = 0; t < 2; t++) {
 		memset(seen, 0, sizeof(seen));
 		State o = s;
-		o.turn_team = t, o.pts = POINTS_PER_TURN;
-		if (t != s.turn_team)
-			for (Player &q : o.players)
-				q.acted = 0;   // 상대 차례로 바꿔 봄 = 새 차례
+		o.turn_team = t, o.extra = -1;
 		enumerate_actions(o, v);
 		for (const Action &a : v) {
 			if (a.t == A_SHOT)
@@ -652,19 +644,6 @@ static bool meaning_null_cached(const State &s, const Action &a) {
 	return ok && judge_meaning(s, u, a, s.turn_team, f0).cls == MN_NULL;
 }
 static bool m_real(int cls) { return cls == MN_SHOTG || cls == MN_GAIN || cls == MN_REAL; }
-// 차례 끝에 키퍼만 남음: 아직 우리 차례이고 둘 수 있는 수가 모두 키퍼 자리 선수의 의미 없는 수
-static bool keeper_dead_end(const State &u, int T) {
-	if (u.phase != PLAY || u.turn_team != T || keeper_of(u, T) < 0)
-		return false;
-	std::vector<Action> v;
-	enumerate_actions(u, v);
-	if (v.empty())
-		return false;
-	for (const Action &x : v)
-		if (keeper_meaning(u, x) != 0)
-			return false;   // 키퍼 아닌 선수의 수(−1) · 의미 있는 키퍼 수가 있음
-	return true;
-}
 bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask) {
 	if (!g_meaning_rule || s.phase != PLAY)
 		return false;
@@ -684,7 +663,6 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 	State ua = s;
 	const bool aok = apply_action(ua, a);
 	const Meaning ja = aok ? judge_meaning(s, ua, a, T, f0) : Meaning{};
-	const bool dead_a = aok && keeper_dead_end(ua, T);
 	const float va = !aok ? -2.0f : net ? state_value(ua, T, net) : 0.0f;
 	if (aok && g_shape_w > 0.0f && g_tac_shape && g_team_tac[T] >= 0) {   // 팀 모양을 만드는 수 = 의미 있음 (전술 팀 · 12-13)
 		Style sty;
@@ -695,9 +673,8 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 		}
 	}
 	const bool want_a = (g_meaning_rule & 1) && ja.cls == MN_NULL;
-	const bool want_b = (g_meaning_rule & 2) && dead_a;
 	const bool want_c = (g_meaning_rule & 4) && ja.cls == MN_NULL && (ja.wor & 7);
-	if (!want_a && !want_b && !want_c) {
+	if (!want_a && !want_c) {
 		g_events = ev, g_path = gp;
 		return false;
 	}
@@ -723,28 +700,26 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 	std::stable_sort(cand.begin(), cand.end(), [](const C &x, const C &y) { return x.val > y.val; });
 	int pick = -1;
 	// 값 매기기는 고르기 몫의 절반까지 · 나머지 절반에 뜻을 가린다 — 시계가 다 되면 거기까지 본 것으로 (못 찾았으면 고른 수 그대로)
-	// A: 실질 이득 수 (값 ≥ 고른 수 − TAC_EPS · 차례 끝 키퍼만 남지 않음) — B 로 바꿀 때는 고른 수가 의미 있으면 의미 있는 수 먼저
-	if (want_a || (want_b && ja.cls != MN_NULL)) {
-		const float floor = va - (want_a ? TAC_EPS : GUARD_EPS);
+	// A: 실질 이득 수 (값 ≥ 고른 수 − TAC_EPS)
+	if (want_a) {
+		const float floor = va - TAC_EPS;
 		for (const C &c : cand) {
 			if (c.val < floor || MoveClock::late())
 				break;
 			const Meaning j = judge_meaning(s, after[c.i], v[c.i], T, f0);
-			if ((want_a ? m_real(j.cls) : j.cls != MN_NULL) && !(j.wor & 7) && !keeper_dead_end(after[c.i], T)) {
+			if (m_real(j.cls) && !(j.wor & 7)) {
 				pick = int(c.i);
 				break;
 			}
 		}
 	}
-	// B · C: 해롭지 않고 차례 끝에 키퍼만 남지 않는 수 (값 ≥ 고른 수 − GUARD_EPS)
-	if (pick < 0 && (want_b || want_c)) {
+	// C: 해롭지 않은 수 (값 ≥ 고른 수 − GUARD_EPS)
+	if (pick < 0 && want_c) {
 		for (const C &c : cand) {
 			if (c.val < va - GUARD_EPS || MoveClock::late())
 				break;
-			if (keeper_dead_end(after[c.i], T))
-				continue;
 			const Meaning j = judge_meaning(s, after[c.i], v[c.i], T, f0);
-			if (!(j.wor & 7) || (!want_c && j.cls != MN_NULL)) {
+			if (!(j.wor & 7)) {
 				pick = int(c.i);
 				break;
 			}
@@ -763,8 +738,6 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 		for (const C &c : cand) {
 			if (c.val < va - GUARD_EPS || MoveClock::late())
 				break;
-			if (keeper_dead_end(after[c.i], T))
-				continue;
 			const Meaning j = judge_meaning(s, after[c.i], v[c.i], T, f0);
 			const int b = bad(v[c.i], j.wor);
 			if (b < best || (b == best && pick >= 0 && c.val > bv))
@@ -1722,7 +1695,7 @@ void set_tac_slider(int tac, int i, float v) {
 
 uint32_t pos_key(const State &s) {
 	Fnv f;
-	f.i(s.phase); f.i(s.turn_team); f.i(s.pts); f.i(s.ball_owner); f.i(s.keeper);
+	f.i(s.phase); f.i(s.turn_team); f.i(s.extra); f.i(s.ball_owner); f.i(s.keeper);
 	for (int t = 0; t < 2; t++)
 		f.i(s.goals[t]);
 	for (const Player &p : s.players)   // 칸만 (체력·태세·버티는 힘은 뺌 — 그것만 다른 판을 돌아도 같은 판으로 본다)
@@ -1754,7 +1727,7 @@ int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &see
 		return first;
 	std::vector<int> ord;
 	for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
-		if (may(r.acts[i].uid) && r.policy[i] > 0.0f)   // 정책 0 = 탐색 뿌리에서 뺀 수 (성 ① — card_az search)
+		if (may(r.acts[i].uid) && r.policy[i] > 0.0f)   // 정책 0 = 탐색 뿌리에서 뺀 수
 			ord.push_back(int(i));
 	std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return r.policy[size_t(a)] > r.policy[size_t(b)]; });
 	if (g_meaning_rule & 16)   // E (12-12 AI 진단): 되풀이 피하기 대안 = 의미 있는 수 먼저 (그 안에서 정책 순)

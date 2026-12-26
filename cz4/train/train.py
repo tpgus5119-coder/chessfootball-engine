@@ -2,7 +2,7 @@
 """감독 모드 알파제로 망 학습기 — ResNet · 상대 좌표 수 번호 · 위아래 거울 증강 · 정책 놀람 무게 · EMA.
 
   python3 tools/az/train.py <출력 망> <기보 파일들...> [--init 시작 망] [--epochs 2] [--tables tables.bin]
-  python3 tools/az/train.py <출력 망> --grow <옛 망>   # 망 수술: 앞 형식 CFZD → CFZF (새 무게 0 = 두는 수 그대로 · .raw 도) — 처음부터 다시 배우지 않게
+  python3 tools/az/train.py <출력 망> --grow <옛 망>   # 망 수술: 앞 형식 CFZH → CFZI (12-27 · 옛 규칙 칸 고침 포함) (새 무게 0 = 두는 수 그대로 · .raw 도) — 처음부터 다시 배우지 않게
 
 칸 수·거울 표·판 입력 표는 엔진에서 받는다: `gen3 --tables tables.bin` (loopf.py 가 빌드 뒤 작업 폴더에 써 둔다) — 두 벌이면 언젠가 어긋난다.
 기보 = gen3 az::Rec (국면마다 2112바이트 — 12×8·6대6 · 합법 수 칸 포함 · 입력 칸 수는 gen3 --tables 끝 값으로 안다 · card_az.h). 망 파일 = card_az.h Net::load_mem (머리표 10칸 · MAGIC = 망 형식 판, 지금 "CFZD" — 표 파일 끝 값 · 입력·수 칸 수가 다른 망은 머리표에서 거절).
@@ -204,30 +204,29 @@ def export(net, path):
     os.replace(path + ".tmp", path)
 
 
-PREV_MAGIC, MID_MAGIC = 0x445A4643, 0x465A4643   # CFZD · CFZF — 새 판·새 낱칸·새 줄을 0 으로 늘리면 두는 수가 그대로 (모두 맨 뒤에 붙였다)
-PREV_PLANES, PREV_GLOBS, PREV_ROWS, PREV_NA, PREV_SPARSE = 138, 50, 1940, 56195, 13298
-MID_PLANES, MID_GLOBS, MID_SPARSE = 180, 56, 17336   # CFZF = CFZG 에서 행동 수 판 네 장만 없음
-G_MAGIC, G_GLOBS, G_SPARSE = 0x475A4643, 66, 17730   # CFZG = 지금 형식(CFZH)에서 안 놓인 선수 성장 낱칸 364 만 없음 (12-26)
+H_MAGIC, H_SPARSE, WEAR_PLANES = 0x485A4643, 18094, 6   # CFZH = 지금 형식(CFZI)에서 버팀 닳음 판 6장만 없음 (12-27 한 행동 규칙)
+# 옛 규칙 망 → 한 행동 규칙 (card_az.cpp load_mem 과 같게): 묶임 판(이제 「한 번 더」) 0 · 막힌 면 수 판(이제 늘 0)은 쓰임 비율로 평균 내 선수 판에 더한 뒤 0
+P_AUT, P_BLOCK, P_JOB13, NPOS = 78, 86, 178, 13   # card_az Mirror 판 번호 (tools/cz 에서 찍어 확인 — 판 순서가 바뀌면 같이)
+BLOCK_FREQ = ((0.4309, 0.2900, 0.1715, 0.0734, 0.0342), (0.4449, 0.2917, 0.1674, 0.0671, 0.0289))
 
 
-def grow_job13(sd):   # 열셋째 직업 = 열두 직업의 평균으로 시작 (제자리 · card_az.cpp load_mem 과 같게) — 없는 판에서는 두는 수 그대로
-    w, n = sd["stem.weight"], 47
-    for rel in range(2):   # 직업 판 = 맨 앞 rel × 13 장 · 열셋째 판 = 맨 뒤 두 장
-        w[:, MID_PLANES - 2 + rel] = w[:, rel * 13:rel * 13 + 12].mean(1)
-    p0 = PREV_ROWS - 13 * n
-    for k in ("p.weight", "p.bias"):
-        t = sd[k]
-        t[PREV_ROWS:PREV_ROWS + n] = t[p0:p0 + 12 * n].view(12, n, *t.shape[1:]).mean(0)
+def rule1227(stem):   # stem = [C, 판, 3, 3] (제자리)
+    for rel in range(2):
+        stem[:, P_AUT + rel] = 0
+        avg = sum(f * stem[:, P_BLOCK + rel * 5 + k] for k, f in enumerate(BLOCK_FREQ[rel]))
+        stem[:, P_BLOCK + rel * 5:P_BLOCK + rel * 5 + 5] = 0
+        stem[:, rel * NPOS:(rel + 1) * NPOS] += avg[:, None]
+        stem[:, P_JOB13 + rel] += avg
 
 
 def load_bin(net, path, grow=False):
     """망 파일 → net (export 의 거꾸로). 꼴이 안 맞으면 False · grow = 앞 형식 CFZD 도 받는다 (새 무게 0)"""
     with open(path, "rb") as f:
         head = struct.unpack("<10i", f.read(40))
-        old, mid, gf = head[0] == PREV_MAGIC, head[0] == MID_MAGIC, head[0] == G_MAGIC
-        if (old or mid or gf) and not grow or head[0] != (PREV_MAGIC if old else MID_MAGIC if mid else G_MAGIC if gf else MAGIC) or head[6] != (PREV_NA if old else T.na) or (head[5],) + head[8:] != (net.h2, net.blocks, net.ch) or head[2] != (PREV_SPARSE if old else MID_SPARSE if mid else G_SPARSE if gf else T.sparse):
+        hf = head[0] == H_MAGIC   # 12-27: 앞 형식은 CFZH 만 받는다 (그 앞은 옛 규칙 · 옛 판 수)
+        if hf and not grow or head[0] != (H_MAGIC if hf else MAGIC) or head[6] != T.na or (head[5],) + head[8:] != (net.h2, net.blocks, net.ch) or head[2] != (H_SPARSE if hf else T.sparse):
             return False
-        NP, NG, NR = (PREV_PLANES, PREV_GLOBS, PREV_ROWS) if old else (MID_PLANES, MID_GLOBS, T.nrow) if mid else (T.planes, G_GLOBS, T.nrow) if gf else (T.planes, T.globs, T.nrow)
+        NP, NG, NR = (T.planes - WEAR_PLANES if hf else T.planes), T.globs, T.nrow
         rd = lambda n: torch.from_numpy(np.frombuffer(f.read(4 * n), "<f4").copy())
         C, h2 = net.ch, net.h2
         with torch.no_grad():
@@ -255,46 +254,21 @@ def load_bin(net, path, grow=False):
             net.pd[:] = rd(T.kinds * C).view(T.kinds, C)
             net.s.weight[0] = rd(h2)
             net.s.bias[:] = rd(1)
-            net.y.weight[:] = 0.0 if old else rd(STYLE_N * h2).view(STYLE_N, h2)
-            net.y.bias[:] = 0.0 if old else rd(STYLE_N)
-            if old:
-                grow_job13(net.state_dict())
+            net.y.weight[:] = rd(STYLE_N * h2).view(STYLE_N, h2)
+            net.y.bias[:] = rd(STYLE_N)
+            if hf:
+                rule1227(net.stem.weight)
     return True
 
 
-def grow_sd(sd, old):   # 옛 .raw (CFZD) → 새 망 무게 (제자리)
-    if old["stem.weight"].shape[1] == T.planes and old["glob.weight"].shape[1] == G_GLOBS + DENSE:   # CFZG: 새 낱칸(안 놓인 선수 성장)만 0
-        for k, v in old.items():
-            if k == "glob.weight":
-                sd[k].zero_()[:, :G_GLOBS] = v[:, :G_GLOBS]
-                sd[k][:, T.globs:] = v[:, G_GLOBS:]
-            else:
-                sd[k][:] = v
-        return
-    if old["stem.weight"].shape[1] == MID_PLANES:   # CFZF: 새 판 네 장만 0 · 나머지 그대로
-        for k, v in old.items():
-            if k == "stem.weight":
-                sd[k].zero_()[:, :MID_PLANES] = v
-            elif k == "glob.weight":   # 낱칸 | 숫자 입력 — 새 콤보 낱칸 0
-                sd[k].zero_()[:, :MID_GLOBS] = v[:, :MID_GLOBS]
-                sd[k][:, T.globs:] = v[:, MID_GLOBS:]
-            else:
-                sd[k][:] = v
-        return
+def grow_sd(sd, old):   # 앞 형식 .raw (CFZH) → 새 망 무게 (제자리 · 12-27)
+    assert old["stem.weight"].shape[1] == T.planes - WEAR_PLANES, "CFZH .raw 만 옮긴다"
     for k, v in old.items():
-        t = sd[k]
         if k == "stem.weight":
-            t.zero_()[:, :PREV_PLANES] = v
-        elif k == "glob.weight":   # 낱칸 | 숫자 입력
-            t.zero_()[:, :PREV_GLOBS] = v[:, :PREV_GLOBS]
-            t[:, T.globs:] = v[:, PREV_GLOBS:]
-        elif k in ("p.weight", "p.bias"):
-            t.zero_()[:PREV_ROWS] = v
+            sd[k].zero_()[:, :T.planes - WEAR_PLANES] = v
+            rule1227(sd[k])
         else:
-            t[:] = v
-    sd["y.weight"].zero_()
-    sd["y.bias"].zero_()
-    grow_job13(sd)
+            sd[k][:] = v
 
 
 def losses(net, idx, dense, pidx, pp, pmask, z, aux, sd, wt, legal, sty):
@@ -342,7 +316,7 @@ def main():
     T = Tables(a.tables)
     if a.grow:   # 망 수술 — 함수는 그대로(새 판 무게 0), 형식만 새것 · 이어 배울 .raw 도 같은 꼴로
         net = Res(a.blocks, a.ch, a.h2)
-        assert load_bin(net, a.grow, grow=True), "옛 망 꼴이 다르다 (CFZD · 블록·채널·h2 가 같아야)"
+        assert load_bin(net, a.grow, grow=True), "옛 망 꼴이 다르다 (CFZH · 블록·채널·h2 가 같아야)"
         export(net, a.out)
         if os.path.exists(a.grow + ".raw"):
             sd, o = net.state_dict(), torch.load(a.grow + ".raw", map_location="cpu")
