@@ -2,7 +2,7 @@
 // 감독·선수 모드 규칙 엔진 (docs/spec.md). 규칙은 이 파일과 card.cpp 가 전부다.
 // 게임 화면(CardNative 바인딩)과 자가학습(card_az · tools/cz)이 같은 코드를 쓴다 — 규칙이 두 벌이면 언젠가 어긋난다.
 //
-// 요약: 수 = 선수 고르기 → 행동(이동·드리블·패스·슛·태세) → 칸. 차례마다 포인트 3 · 차례 끝 수 없음(포인트를 다 쓴다).
+// 요약: 수 = 선수 고르기 → 행동(이동·드리블·패스·슛·태세) → 칸. 한 차례 = 팀 전체에 행동 하나 (둘 수 없으면 저절로 넘어간다).
 // 판 12×8 · 6대6 · 키퍼 지정 없음 — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼.
 // 스탯 = 킥 5(패스·슛 같은 수치) · 무브 4 · 디펜스 4 · 체력 3 + 성장(스탯 +1) + 전직 효과(숫자 하나).
 // 힘 = 능력치 + 1 − 거리: 땅 위(드리블·땅볼 패스·땅볼 슛·이동)는 지나간 칸 수 · 공중볼은 직선 거리 · 태클·존 = 디펜스 그대로.
@@ -15,7 +15,7 @@ namespace cf {
 namespace card {
 
 constexpr int WIN_GOALS = 2;          // 먼저 2골이면 승리
-constexpr int TURN_CAP = 100;         // 두 팀 합 100차례가 되면 끝 — 골 많은 팀 승 · 같으면 게임은 골든골·자가학습은 무승부 (망 입력엔 남은 차례를 안 넣는다 — 시간 끌기 방지)
+constexpr int TURN_CAP = 300;         // 두 팀 합 300차례가 되면 끝 — 골 많은 팀 승 · 같으면 게임은 골든골·자가학습은 무승부 (망 입력엔 남은 차례를 안 넣는다 — 시간 끌기 방지)
 enum CardType { C_KICK = 0, C_MOVE = 1, C_SHOT = 3 };   // act_range 의 범위 종류 — C_KICK = 패스 · C_SHOT = 슛 (범위는 같다 · 3 = 화면 번호)
 enum Role { R_ATK = 0, R_DEF = 1 };   // 공 가진 팀 = 공격
 constexpr int CARD_POOL_N = POOL_N;   // 드래프트 풀 직업 8 (12-25)
@@ -28,12 +28,12 @@ constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 
 
 // 수 종류 — 번호는 화면(ui/card_match.gd)·망 수 번호와 같다. 6·7·8 = 빈 번호
 // A_MOVE 의 dest 가 자기 골대 칸이면 골대로 들어감 (공 없는 이동만 · 골대 두 칸 = 한 자리 · dest = 대표 칸 goal_tile k0)
-// A_STANCE = 태세 (공 없는 팀만 · 제자리 · 포인트 1 · 체력 1 · 켠 태세에 한 번 더 = 끄기 — 포인트·체력 안 씀): 존·태클(디펜스).
+// A_STANCE = 태세 (공 없는 팀만 · 제자리 · 체력 1 · 켠 태세에 한 번 더 = 끄기 — 행동도 체력도 안 씀): 존·태클(디펜스).
 // 스크린 = 존 칸에 공 없는 상대가 서 있는 동안 그 칸만 존이 아님 (태세는 그대로)
 // 풀림: 경합에서 짐 · 드리블·패스·슛 · 공이 상대 팀으로 넘어감(양 팀 모두) · 켠 태세의 체력 0. 이겨서 공을 뺏은 선수 = 버티는 힘이 차이만큼
 enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE };
 // 대표 행동 기록 칸 (State.rep) — career.gd REP_KEYS 차례와 같다
-enum Rep { REP_GET = 0, REP_FWD_DRIBBLE, REP_MOVE3, REP_OWNER_ADJ, REP_SURROUND, REP_DEF_WIN, REP_DEF2, REP_SHOT_OK, REP_N };
+enum Rep { REP_GET = 0, REP_FWD_DRIBBLE, REP_MOVE3, REP_OWNER_ADJ, REP_DEF_WIN, REP_DEF2, REP_SHOT_OK, REP_N };
 
 struct Player {
 	V2 pos = UNPLACED;
@@ -42,13 +42,13 @@ struct Player {
 	int uid = -1;
 	int team = HOME;
 	int stance = 0;        // 태세 힘 = 선 순간의 디펜스 (존·태클 · 닳지 않음 — 지면 태세가 풀림) — 공 임자의 힘은 State.hold 하나
-	int bound = 0;         // 1 = 묶임 (spec 2.4 — 자기 차례 시작에 네 면이 막혀 이 차례 동안 아무 행동도 못 함 · 차례가 끝나면 0)
+	int wear = 0;          // 버팀 닳음 (spec 5.6 · 12-27): 공을 쥐고 견딘 경합(못 뺏긴 태클·이긴 존 경합)마다 +HOLD_WEAR — 이 선수가 새로 얻는 버티는 힘에서 뺀다 · 상대가 공을 가지거나 골이면 0
 	int tai = 0;           // 1 = 태세 중 (힘이 아니라 이 칸으로 봄) · 0 = 없음
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 먼저 건 선수 → 센 존)
 	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind)
 	int lv = 0;            // 직업 능력 단계 — 0·1 = 1단계 · 2 = 2단계 ① · 3 = 2단계 ② (사다리 ③에서 둘 중 하나 · spec_lv·branch_of) · 직업 없으면 늘 0
 	int dmg = 0;           // 깎인 디펜스 — 골대에서 슛을 막아 깎인 양. 어디에 서 있든 디펜스에서 빠짐 · 그 팀이 골을 먹히면 0 (12-15 대표님 「필드에서도 깎이게 해」)
-	int acted = 0;         // 이번 차례에 행동한 수 (0·1·2 — 한 선수 한 차례 최대 ACT_MAX · 차례 시작·골 뒤 0 · 태세 끄기·패스 받기·밀림은 안 셈, 엔진 공짜 행동은 셈 · 12-16 대표님 「한선수 최대2번」)
+	int acted = 0;         // 1 = 팀의 이번(끝났으면 지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음 (이동·드리블·패스·슛·태세 켜기 · 태세 끄기·패스 받기·밀림·키퍼가 막음은 아님)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
 	bool placed() const { return placed_order >= 0; }
 };
@@ -60,8 +60,8 @@ struct State {
 	int placement_index = 0;
 	int turn_team = -1;
 	int ball_owner = -1;
-	int pts = 0;
 	int turn_count = 0;
+	int extra = -1;        // 뺏은 선수 한 번 더 (spec 3.3 · 12-27): 자기 팀 차례에 공을 뺏은 선수 uid — 그 선수만 드리블·패스·슛 하나 더, 또는 제자리 = 그만 (−1 = 없음)
 	int winner = -1;   // GAME_OVER에서 −1 = 무승부
 	int redeploy = 0;  // 1 = 선수단이 정해져 놓기만 (set_lineup) · 0 = 드래프트
 	V2 half_pos[PLAYERS];   // 경기 시작 대형 — 골 뒤 돌아간다
@@ -77,7 +77,7 @@ struct State {
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][REP_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다 · 칸 = Rep)
 	unsigned char golden = 0;     // 1 = 실제 게임: TURN_CAP 끝에 같으면 골든골(다음 골이 이김) · 0 = 자가학습: 무승부
-	unsigned char pad_[3] = {};   // 채움 (바이트로 견주므로 빈 바이트가 없어야 한다: rep 12×8 + golden 1 + 3 = 100)
+	unsigned char pad_[3] = {};   // 채움 (바이트로 견주므로 빈 바이트가 없어야 한다: rep 12×7 + golden 1 + 3 = 88)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (경기 첫 차례 = 회복 없음)
 	int st_turn[PLAYERS] = {};    // 그 선수가 태세로 끝낸 마지막 차례 (대표 행동 기록 — 이어 태세)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)
@@ -102,6 +102,7 @@ struct Action {
 	V2 dest{ 0, 0 };
 	int strong = 0;    // 강하게 (12-15 대표님 「2체력 소모해서 강하게」) — 이동·드리블·패스·슛만 · 힘·범위 +1 · 체력 +1 (card.cpp strong_ok)
 };
+constexpr int HOLD_WEAR = 1;     // 견딘 경합 하나에 쌓이는 버팀 닳음
 constexpr int STRONG_STAM = 1;   // 강하게 = 그 행동 체력 +1 (보통 1 → 2)
 bool strong_kind(int t);   // 강하게를 고를 수 있는 수 종류 (이동·드리블·패스·슛 — 태세·배치 아님 [임시])
 bool strong_ok(const State &s, const Action &a);
@@ -119,13 +120,6 @@ enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_STANCE };
 int act_power(const State &s, const Player &p, int use, int dist = 0, bool strong = false);   // 판정 힘 (보정 모두 포함 · 늘 1 이상 — 디펜스만 깎이면 0 까지) — dist = 킥·드리블 거리 · strong = 강하게 (+1 · 태세 아님)
 int act_range(const State &s, const Player &p, int want, bool strong = false);   // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE · strong = 강하게 (+1)
 int move_stat(const Player &p);   // 무브 수치 (거리 전)
-// 막힘 꼴 판정 (spec 2.4): 묶임(자기 차례 시작에 caged 면 그 차례 행동 없음 — Player.bound) · 성 금지 · 망 힌트가 같은 함수를 쓴다
-bool surrounded(const State &s, const Player &p);   // 상하좌우 네 면이 모두 막힘 (판 밖·선수)
-bool caged(const State &s, const Player &p);   // 네 면 막힘 · 공 임자 주머니(상대가 곁에 올 빈칸길 없음 = 성 ①) — 묶임 판정
-bool ball_pocketed(const State &s);            // 지금 공 임자가 주머니 = 성 ① (공 임자 팀이 스스로 만들 수 없음 — 규칙 12-12)
-int goal_ring(const State &s, int team);       // 그 팀 자기 골대 곁 4칸(위·아래·앞 둘) 가운데 그 팀 선수가 선 칸 수 — 4 = 둘러쌈 (금지 · 12-12)
-int cage_sides(const State &s, const Player &p);   // 막힌 면 수 0~4 (caged = 4) — 망 힌트 (card_az.h CAGE_HINT)
-
 int full_bonus(const Player &p);   // 엔진 2단계 ② 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int def_now(const State &s, const Player &p);   // 지금 디펜스 (화면 D · 존·몸 통과가 겨루는 값) — 태세 중 = 태세 힘(선 순간의 디펜스) · 아니면 디펜스
 int scr_lv(const Player &p);      // 스크리너 능력 단계 (공 없이 곁에 서면 그 상대의 존 끔) · 아니면 0 — 2단계 ① = 와서 서면 태세 풀림 · ② = 픽 앤 롤
@@ -143,7 +137,7 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
 struct Event {
-	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음 · 13 묶임(a 그 선수 · at 그 칸 — 차례 시작에)
+	int kind;   // 0 경합 · 1 밀림 · 2 골 · 4 길(이동·드리블·패스·슛) · 5 스크린(a 우리 선수 · b 곁 태세 수비 · va·vb 0 · win 1) · 6 타이탄 밀기(겨루기 없이 — a 타이탄 · b 밀린 선수 · va·vb 0) · 7 몸 통과(a 지나간 선수 · b 몸 · va 내 힘 · vb 그 몸 디펜스 · win) · 9 키퍼가 막음
 	int a, b;
 	V2 at;
 	int va, vb, win;
@@ -162,7 +156,7 @@ void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>>
 // 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」 — 셈은 열거·apply 와 같은 함수):
 //   ok = 그 수가 합법 수인가 (길 없음 = enumerate_actions 에 있음 · 길 있음 = 그 길로 apply 됨) · reason = 처음 걸리는 것 (ok 면 "")
 //   힘: "zone"(존 — 이동·드리블·땅볼 길·받는 칸·공중볼 떨어지는 칸) · "body"(몸 통과) — need = 이기려면 있어야 하는 처음 힘 · have = 그 길 처음 힘 · at = 처음 지는 칸 · block = 그 길에서 겨룬 존·몸 칸 · by = 처음 지는 칸에서 겨룬 상대
-//   규칙: "성" · "골대 곁" · "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "포인트" · "키퍼" · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · "기타"(시험 0)
+//   규칙: "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "키퍼" · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · "기타"(시험 0)
 //   path = 기준 길 (주어진 길 · 없으면 처음 힘 − need 가 가장 큰 길 = 가장 덜 지는 길)
 struct WhyNot {
 	bool ok = false;

@@ -133,11 +133,10 @@ Meaning judge_meaning(const State &s, const State &u, const Action &a, int team,
 Meaning act_meaning(const State &s, const Action &a);   // 엔진 기본 길로 둬 봄
 //   meaning_pick = 게임 ai_pick · 측정 모두 keeper_research 다음 (gen3 은 측정 뒤):
 //   A 고른 수가 의미 없음이면 같은 판의 실질 이득 수(슛·공 얻음·실질 이득) 가운데 1수 값(망)이 고른 수 − TAC_EPS 이상인 것 중 값 최선으로 바꿈
-//   B 이 수를 두면 남은 포인트로 둘 수 있는 수가 「의미 없는 키퍼 수」뿐인 수(차례 끝에 키퍼만 남음)는 피함 (GUARD_EPS 안 다른 수)
 //   C 실질 이득 수를 못 찾은 채우기 수가 해로우면(상대 슛 길·위기 늘림·골대 비움) GUARD_EPS 안의 해롭지 않은 수로 (골대 칸 키퍼 = 다른 골대 칸 · 태세 등)
 //   의미 있는 키퍼 수 · 위기 막는 수는 그대로 둠 (keeper_meaning > 0 · crisis block)
 bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
-void set_meaning_rule(int mask);   // 측정 도구만 (기본 7 = A·B·C 모두 · 0 끔)
+void set_meaning_rule(int mask);   // 측정 도구만 (기본 5 = A·C · 0 끔)
 // 월 곁 주의 (12-12 사용자 확정 — 꺼진 상시 존 월 곁에 멈추는 수는 둘 수 있음 · 화면은 주의 표시만): uid 의 상대 팀 월 가운데 능력 2단계 · 상시 존이 지금 꺼짐 ·
 //   다음 상대 차례 시작에 다시 서는 월(엔진 turn_start 를 판 사본에 그대로 돌려 봄 — 골대 칸·체력 0·회복 포함) 중 t 가 곁(1칸)인 월 uid
 constexpr float ROLE_W = 1.0f;   // 대본 점수의 임무 맞춤 무게 — 맞으면 +ROLE_W · 깨면 −ROLE_W (허용 폭 TAC_EPS 안에서만 고르는 것은 그대로)
@@ -150,7 +149,7 @@ float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명
 void set_tac_slider(int tac, int i, float v);  // 측정 도구가 고친다
 
 // 게임 AI 되풀이 피하기 (규칙 아님 — 같은 판을 돌며 차례만 쓰지 않게):
-// 판 열쇠 = 선수 칸 · 공 임자 · 차례 팀·포인트 · 골 · 골대 공 (차례 수·체력·태세·버티는 힘은 뺌 — 그것만 달라도 같은 판) — 차례 수가 늘 달라 state_hash 로는 되풀이가 안 잡힌다
+// 판 열쇠 = 선수 칸 · 공 임자 · 차례 팀 · 골 · 골대 공 (차례 수·체력·태세·버티는 힘은 뺌 — 그것만 달라도 같은 판) — 차례 수가 늘 달라 state_hash 로는 되풀이가 안 잡힌다
 uint32_t pos_key(const State &s);
 // 탐색 결과 r 에서 둘 수를 고른다 — r.action 을 먼저, 아니면 개선 정책 높은 순으로, 둔 뒤 판 열쇠가 seen(이번 경기에 나온 판)에 없는 첫 수.
 // 길은 게임과 같게 고른다 (망이 읽혀 있으면 value_path). exclude_uid 선수 수는 뺀다. 모두 되풀이면 r.action (−1 이면 수 없음)

@@ -47,7 +47,7 @@ static inline void addp(NetInput &in, int base, const Player &q, int team) {
 	}
 }
 
-// 힌트 평면: 팀마다 그 팀 차례의 열거 결과 — 두는 팀 = 지금 수(acts) · 다른 팀 = 차례만 넘겨 본 수 (포인트 가득).
+// 힌트 평면: 팀마다 그 팀 차례의 열거 결과 — 두는 팀 = 지금 수(acts) · 다른 팀 = 차례만 넘겨 본 수.
 // 골대 칸 목적지(골대로 들어감 · 골대 칸 동료 패스 · 슛)는 골대 두 칸 모두에 (위아래 거울 그대로)
 static void add_hints(const State &s, int team, NetInput &in, const std::vector<Action> *acts) {
 	if (s.phase != PLAY || s.turn_team < 0)
@@ -60,7 +60,7 @@ static void add_hints(const State &s, int team, NetInput &in, const std::vector<
 		} else {
 			State o = s;
 			if (t != s.turn_team)
-				o.turn_team = t, o.pts = POINTS_PER_TURN;
+				o.turn_team = t, o.extra = -1;
 			enumerate_actions(o, v);
 			a = &v;
 		}
@@ -136,8 +136,12 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
 			addp(in, OFF_MARKED + rel * NF, q, team);
-		for (int t = 0; t < std::min(2, q.team == s.turn_team ? q.acted : 0); t++)   // 이번 차례 행동 수 1·2 (최대 2번)
-			addp(in, OFF_ACTED + (rel * 2 + t) * NF, q, team);
+		if (q.acted)   // 팀의 지난 차례에 행동함 = 다음 회복 없음 (행동 수 2번 자리는 늘 0)
+			addp(in, OFF_ACTED + (rel * 2) * NF, q, team);
+		if (s.extra == q.uid)   // 뺏은 선수 한 번 더 (지금 이 선수만 둘 수 있음)
+			addp(in, OFF_AUT + rel * NF, q, team);
+		for (int t = 0; t < std::min(WEAR_N, q.wear / std::max(1, HOLD_WEAR)); t++)   // 버팀 닳음 눈금 (CFZI)
+			addp(in, OFF_WEAR + (rel * WEAR_N + t) * NF, q, team);
 		for (int k = 0; k < GROW_K; k++)   // 스탯 성장 눈금 +1·+2·+3 이상
 			for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)   // 디펜스 = 깎인 양 뺀 값
 				addp(in, OFF_PSTAT + ((rel * GROW_K + k) * PST_N + t) * NF, q, team);
@@ -157,10 +161,6 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_STAM3 + rel * NF, q, team);
 		if (q.tai)   // 태세(존) 중
 			addp(in, OFF_TAI + rel * NF, q, team);
-		if (q.bound)   // 묶임 (이번 차례 행동 없음)
-			addp(in, OFF_AUT + rel * NF, q, team);
-		if (CAGE_HINT && s.phase == PLAY)   // 포위 힌트: 막힌 면 수 0~4 (갇힘 = 4)
-			addp(in, OFF_BLOCK + (rel * 5 + cage_sides(s, q)) * NF, q, team);
 	}
 	if (g_tac_roles && s.phase == PLAY)   // 임무 첫째·둘째 (팀마다 그 팀 전술·국면 — 대본·화면과 같은 계산)
 		for (int t = 0; t < 2; t++) {
@@ -208,7 +208,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 	d[3] = g_team_tac[team] == 0;   // 우리 팀 전술 = 게겐프레싱 (d[20] 티키타카 · d[21] 카테나치오)
 	d[4] = float(s.goals[team]) / 2.0f;
 	d[5] = float(s.goals[opp]) / 2.0f;
-	d[6] = float(s.pts) / float(POINTS_PER_TURN);
+	d[6] = 1.0f;   // 옛 남은 포인트 자리 (늘 가득 — 한 차례 행동 하나)
 	d[7] = kickoff_turn(s);
 	d[8] = float(s.placement_index) / float(2 * s.team_n);
 	d[9] = float(assist_value(s, team)) / float(PER_TEAM);
@@ -378,7 +378,7 @@ static const Mirror g_mirror = [] {
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
 		{ OFF_ZONE, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 }, { OFF_ROLE, 2 * ROLE_IN },
 		{ OFF_DCUT, 10 }, { OFF_STEAL, 2 }, { OFF_STAM3, 2 },
-		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 }, { OFF_ACTED, 4 } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
+		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 }, { OFF_ACTED, 4 }, { OFF_WEAR, 2 * WEAR_N } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -396,7 +396,7 @@ static const Mirror g_mirror = [] {
 		m.glob[i] = int16_t(g++);
 	for (int i = OFF_COMBO; i < G_SPARSE; i++)
 		m.glob[i] = int16_t(g++);
-	for (int i = OFF_UPL; i < SPARSE; i++)   // CFZH 안 놓인 선수 성장 — 맨 뒤
+	for (int i = OFF_UPL; i < H_SPARSE; i++)   // CFZH 안 놓인 선수 성장 — 맨 뒤
 		m.glob[i] = int16_t(g++);
 	m.globs = g;
 	for (int i = 0; i < SPARSE; i++)
@@ -479,8 +479,9 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	const bool prev = CAGE_HINT && head[0] == PREV_MAGIC;   // 앞 형식 CFZD: 새 입력·새 줄 = 무게 0 (두는 수 그대로)
 	const bool mid = CAGE_HINT && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
 	const bool gfm = CAGE_HINT && head[0] == G_MAGIC;   // CFZG: 안 놓인 선수 성장 칸만 없음 = 무게 0
+	const bool hfm = CAGE_HINT && head[0] == H_MAGIC;   // CFZH: 버팀 닳음 판만 없음 = 무게 0 (+ 옛 규칙 칸 고침 — 아래)
 	const int na_f = legacy ? old::NA : prev ? PREV_ROWS : ROWS, na_old = OFF_PLACE + NPOS * NPL;
-	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : gfm ? G_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : gfm ? G_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
+	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : gfm ? G_MAGIC : hfm ? H_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : gfm ? G_SPARSE : hfm ? H_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
 	h2 = head[5];
@@ -489,7 +490,7 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	ch = head[9];
 	const Mirror &m = mirror();
 	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : mid ? size_t(m.globs - 2 * COMBO_N - UPL_N) : gfm ? size_t(m.globs - UPL_N) : size_t(m.globs);
-	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : (size_t(m.planes) - (mid ? 4 : 0)) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
+	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : (size_t(m.planes) - (mid ? 4 : 0) - (mid || gfm || hfm ? 2 * WEAR_N : 0)) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
 	if (good)
 		wg.insert(wg.begin() + long(G * C), (size_t(m.globs) - G) * C, 0.0f);   // 새 칸 없는 입력은 숫자 입력 앞
 	if (legacy && good) {
@@ -511,6 +512,27 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 		ws.insert(ws.end(), w.begin(), w.end());
 	}
 	ws.resize(size_t(m.planes) * 9 * C, 0.0f);
+	if (good && (mid || gfm || hfm)) {   // 옛 규칙 형식 → 한 행동 규칙 (12-27): ① 묶임 판(OFF_AUT)은 이제 「한 번 더」 = 다른 뜻 → 0
+		//   ② 막힌 면 수 판(선수마다 늘 하나 켜졌다 · 이제 늘 0)은 쓰임 비율(바퀴 180 기보 실측 0:43 · 1:29 · 2:17 · 3:7 · 4:3 %)로 평균 내 선수 판(직업·열셋째)에 더한 뒤 0 — 망이 보던 몫이 그대로 남게
+		const size_t P = 9 * C;
+		static const float FREQ[2][5] = { { 0.4309f, 0.2900f, 0.1715f, 0.0734f, 0.0342f }, { 0.4449f, 0.2917f, 0.1674f, 0.0671f, 0.0289f } };
+		for (int rel = 0; rel < 2; rel++) {
+			std::fill(ws.begin() + long(size_t(m.plane[OFF_AUT] + rel) * P), ws.begin() + long(size_t(m.plane[OFF_AUT] + rel + 1) * P), 0.0f);
+			if (!CAGE_HINT)
+				continue;
+			std::vector<float> avg(P, 0.0f);
+			for (int k = 0; k < 5; k++) {
+				const size_t b = size_t(m.plane[OFF_BLOCK] + rel * 5 + k) * P;
+				for (size_t i = 0; i < P; i++)
+					avg[i] += FREQ[rel][k] * ws[b + i], ws[b + i] = 0.0f;
+			}
+			for (int j = 0; j <= NPOS; j++) {   // 직업 13 판 + 열셋째 직업 판
+				const size_t b = size_t(j < NPOS ? m.plane[OFF_PIECE] + rel * NPOS + j : m.plane[OFF_JOB13] + rel) * P;
+				for (size_t i = 0; i < P; i++)
+					ws[b + i] += avg[i];
+			}
+		}
+	}
 	if (legacy || prev)   // 열셋째 직업 = 열두 직업의 평균으로 봄 (0 이면 없는 선수로 보인다)
 		for (int rel = 0; rel < 2; rel++)
 			for (size_t k = 0; k < 9 * C; k++) {
@@ -1173,7 +1195,6 @@ Result search(const State &s0, const Net &net, const Params &p) {
 			g[i] += std::log(std::max(mixed, 1e-12)) - std::log(std::max(pr[i], 1e-12));
 		}
 	}
-	// 성 금지·골대 둘러싸기 금지는 규칙 (12-12 — card.cpp enumerate_actions 가 합법 수에서 뺌 · 옛 뿌리 거르기는 지움)
 	// 뿌리 후보: logit + g 상위 m개 → 순차 반감
 	std::vector<int> cand;
 	for (size_t i = 0; i < k; i++)
