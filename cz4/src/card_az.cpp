@@ -105,6 +105,16 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		const int rel = q.team == team ? 0 : 1;
 		if (!q.placed()) {
 			add(in, sl < NPOS ? OFF_UNPLACED + rel * NPOS : OFF_GLOB2 + rel, sl < NPOS ? sl : 0);
+			if (sl < NPOS) {   // 성장 (CFZH) — 놓인 선수 칸(OFF_PSTAT · OFF_PLV · OFF_STEAL)과 같은 뜻
+				const int b = OFF_UPL + (rel * NPOS + sl) * UPL_F;
+				for (int k = 0; k < GROW_K; k++)
+					for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)
+						add(in, b, k * PST_N + t);
+				if (spec_lv(q) >= 2)
+					add(in, b, GROW_K * PST_N);
+				if (branch_of(q) == 2)
+					add(in, b, GROW_K * PST_N + 1);
+			}
 			continue;
 		}
 		addp(in, sl < NPOS ? OFF_PIECE + (rel * NPOS + sl) * NF : OFF_JOB13 + rel * NF, q, team);
@@ -383,7 +393,9 @@ static const Mirror g_mirror = [] {
 		m.glob[i] = int16_t(g++);
 	for (int i = OFF_GLOB2; i < MID_SPARSE; i++)
 		m.glob[i] = int16_t(g++);
-	for (int i = OFF_COMBO; i < SPARSE; i++)
+	for (int i = OFF_COMBO; i < G_SPARSE; i++)
+		m.glob[i] = int16_t(g++);
+	for (int i = OFF_UPL; i < SPARSE; i++)   // CFZH 안 놓인 선수 성장 — 맨 뒤
 		m.glob[i] = int16_t(g++);
 	m.globs = g;
 	for (int i = 0; i < SPARSE; i++)
@@ -465,8 +477,9 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	legacy = CAGE_HINT && head[0] == old::MAGIC;
 	const bool prev = CAGE_HINT && head[0] == PREV_MAGIC;   // 앞 형식 CFZD: 새 입력·새 줄 = 무게 0 (두는 수 그대로)
 	const bool mid = CAGE_HINT && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
+	const bool gfm = CAGE_HINT && head[0] == G_MAGIC;   // CFZG: 안 놓인 선수 성장 칸만 없음 = 무게 0
 	const int na_f = legacy ? old::NA : prev ? PREV_ROWS : ROWS, na_old = OFF_PLACE + NPOS * NPL;
-	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
+	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : gfm ? G_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : gfm ? G_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
 	h2 = head[5];
@@ -474,7 +487,7 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	blocks = head[8];
 	ch = head[9];
 	const Mirror &m = mirror();
-	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : mid ? size_t(m.globs - 2 * COMBO_N) : size_t(m.globs);
+	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : mid ? size_t(m.globs - 2 * COMBO_N - UPL_N) : gfm ? size_t(m.globs - UPL_N) : size_t(m.globs);
 	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : (size_t(m.planes) - (mid ? 4 : 0)) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
 	if (good)
 		wg.insert(wg.begin() + long(G * C), (size_t(m.globs) - G) * C, 0.0f);   // 새 칸 없는 입력은 숫자 입력 앞

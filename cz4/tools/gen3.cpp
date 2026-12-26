@@ -11,6 +11,7 @@
 //   stderr 끝 줄 #gen3 …
 #include "../src/card_az.h"
 #include "../src/card_tactic.h"
+#include "puzzle.h"
 
 #include <algorithm>
 #include <cmath>
@@ -184,7 +185,7 @@ int main(int argc, char **argv) {
 	long long tac_games[3] = {}, tac_win[3] = {}, tac_loss[3] = {};
 	constexpr double LAMBDA = 0.7, MISS_V = 1.0;   // 가치 목표 λ · 「가치가 크게 틀림」 문턱
 	std::vector<az::Rec> fout;
-	long long snap_n[3] = {}, br_games = 0, br_kind[3] = {}, place_games = 0;
+	long long snap_n[5] = {}, br_games = 0, br_kind[5] = {}, place_games = 0;
 	const double place_frac = envf("CF_PLACE_SEARCH", 1.0);   // 배치를 탐색해 배우는 판 몫 (12-13 대표님 「배치도 마스터」 — 모든 판)
 	const double gform_frac = envf("CF_GAME_FORM", 0.5);   // 배치 탐색이 아닌 판 가운데 게임 대형(전술 포메이션) 킥오프 몫 (12-14) — 나머지 = random_prematch
 	const double tac_pick = envf("CF_TAC_PICK", 0.0);   // 전술 켠 팀이 망 가치로 전술을 고르는 몫 (12-23)
@@ -201,7 +202,13 @@ int main(int argc, char **argv) {
 	long long gform_games = 0;
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
-	State pool[3];   // 판 중간 시작 후보 — 0 가치가 크게 틀림 · 1 골 직전 · 2 공 뺏긴 직후 (갈래마다 저수지 표본 하나)
+	// 판 중간 시작 후보 — 0 가치가 크게 틀림 · 1 골 직전 · 2 공 뺏긴 직후 · 3 이번 차례 안 반드시 골(다 셈) · 4 상대 다음 차례 반드시 골 위협(다 셈) (갈래마다 저수지 표본 하나)
+	//   3·4 = 수읽기 문제 국면 (12-26 대표님 「완벽하게 마스터」): 차례 시작 CF_PUZ_SCAN 몫을 다 세어 찾는다 · 평가용 문제집(puzzle.cpp gen)과 따로 — 학습 판은 문제집을 안 읽는다
+	State pool[5];
+	const double puz_scan = envf("CF_PUZ_SCAN", 0.0);
+	// 중요한 국면에 탐색을 더 (KataGo 「playout cap randomization」을 국면 따라 — 12-26): 두는 팀이 지금 슛할 수 있거나(골 직전) 문제 국면에서 시작한 판의 처음 두 차례 = CF_CRIT_SIMS 풀탐색
+	const int crit_sims = int(envf("CF_CRIT_SIMS", 0.0));
+	long long puz_scans = 0, puz_hit[2] = {}, crit_moves = 0, puz_nodes = 0;
 	Rng rb(seed ^ 0x5A5A5A5AA5A5A5A5ull);
 	for (int g = 0; g < games; g++) {
 		Rng rng(seed * 1000003ull + g);
@@ -215,8 +222,8 @@ int main(int argc, char **argv) {
 		az::g_team_tac[0] = tac[0], az::g_team_tac[1] = tac[1];
 		int bsrc = -1;
 		if (branch_frac > 0.0 && rb.unit() < branch_frac) {
-			int cand[3], nc = 0;
-			for (int k = 0; k < 3; k++)
+			int cand[5], nc = 0;
+			for (int k = 0; k < 5; k++)
 				if (snap_n[k])
 					cand[nc++] = k;
 			if (nc)
@@ -291,9 +298,40 @@ int main(int argc, char **argv) {
 		std::vector<Sev> sev;
 		int lost[2] = { -99, -99 }, won[2] = { -99, -99 }, lured[2] = {};
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
+		const int crit_until = bsrc >= 3 ? s.turn_count + 2 : -1;   // 문제 국면 시작 판 = 처음 두 차례는 깊게
+		int scan_turn = -1, scan_team = -1;   // 다 센 차례 (끝나면 상대 위협도 셈)
+		State scan_s;
 		while (s.phase != GAME_OVER && guard++ < 8000) {   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
-			const bool full = rng.unit() < full_frac;
-			const int sims = full ? full_sims : fast_sims;
+			if (scan_turn >= 0 && (s.turn_count != scan_turn || s.phase != cf::PLAY)) {   // 다 센 차례가 끝남 → 상대 위협
+				if (s.phase == cf::PLAY && s.turn_team == 1 - scan_team && puz::threat_after(s, scan_team, &puz_nodes)) {
+					puz_hit[1]++;
+					if (rb.next() % (unsigned long long)(++snap_n[4]) == 0)
+						pool[4] = scan_s;   // 막기 문제 = 위협을 남긴 그 차례의 시작 판 (다시 두며 막는 법을 배움)
+				}
+				scan_turn = -1;
+			}
+			if (puz_scan > 0.0 && s.phase == cf::PLAY && s.pts == cf::POINTS_PER_TURN && scan_turn < 0 && rb.unit() < puz_scan) {   // 차례 시작 다 세기
+				puz_scans++;
+				scan_turn = s.turn_count, scan_team = s.turn_team, scan_s = s;
+				if (puz::score_in(s, cf::POINTS_PER_TURN, &puz_nodes)) {
+					puz_hit[0]++;
+					if (rb.next() % (unsigned long long)(++snap_n[3]) == 0)
+						pool[3] = s;
+				}
+			}
+			bool crit = crit_sims > 0 && s.phase == cf::PLAY && s.turn_count < crit_until;
+			if (crit_sims > 0 && s.phase == cf::PLAY && !crit) {
+				std::vector<Action> la;
+				enumerate_actions(s, la);
+				for (const Action &x : la)
+					if (x.t == A_SHOT) {
+						crit = true;
+						break;
+					}
+			}
+			const bool full = crit || rng.unit() < full_frac;
+			const int sims = crit ? std::max(crit_sims, full_sims) : full ? full_sims : fast_sims;
+			crit_moves += crit;
 			const bool mine = !vs_league || s.turn_team == learner;
 			az::Params p;
 			p.sims = sims, p.seed = rng.next(), p.dirichlet_eps = mine ? 0.25 : 0.0, p.top_m = 16, p.root_all = true;
@@ -413,8 +451,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld\n",
-			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2],
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld bpuz=%lld bthreat=%lld pscan=%lld phit=%lld pthreat=%lld crit=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld\n",
+			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2], br_kind[3], br_kind[4], puz_scans, puz_hit[0], puz_hit[1], crit_moves,
 			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1]);
 	return 0;
 }

@@ -68,7 +68,12 @@ constexpr int MID_SPARSE = OFF_GLOB2 + 6;                       // 앞 형식 CF
 constexpr int OFF_ACTED = MID_SPARSE;                           // 이번 차례 행동 수 1 이상 · 2 (한 선수 한 차례 최대 2번 · CFZG): (rel·2 + 눈금)·NF + 칸
 constexpr int COMBO_N = 5;                                      // 콤보 눈금 1·2·3·4·5 이상 (5 = 강하게 열림 COMBO_STRONG)
 constexpr int OFF_COMBO = OFF_ACTED + 4 * NF;                   // 팀 콤보 (칸 없는 입력): rel·COMBO_N + 눈금
-constexpr int SPARSE = OFF_COMBO + 2 * COMBO_N;
+constexpr int G_SPARSE = OFF_COMBO + 2 * COMBO_N;                // 앞 형식 CFZG 의 입력 수
+// 12-26 (CFZH): 안 놓인 선수의 성장 — 칸 없는 입력 (rel·NPOS + 망 번호)·UPL_F + 눈금: 스탯 눈금 GROW_K×PST_N · 능력 2단계 · 2단계 ② (배치·성장·갈래 고르기 때 망에 안 보이던 것)
+constexpr int UPL_F = GROW_K * PST_N + 2;
+constexpr int OFF_UPL = G_SPARSE;
+constexpr int UPL_N = 2 * NPOS * UPL_F;                          // 364
+constexpr int SPARSE = OFF_UPL + UPL_N;
 static_assert(NF == NT && NPL == 47 && PREV_SPARSE == (CAGE_HINT ? 13298 : 12338), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 14) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
 constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6)
@@ -125,7 +130,8 @@ bool mirror_exact(const State &s);
 //   → 평균·최대 모음 + 1×1 칸 머리 4장 → h2 → 가치 머리 · 정책 = 줄(종류·상대 칸) 무게 × (h2, 선 칸 특징) + 선 칸 특징 × 도착 칸 특징 (파일의 보조 머리는 학습 목표용 — 건너뜀)
 constexpr int PREV_MAGIC = 0x445A4643;   // "CFZD" — 읽을 때 0 으로 늘린다 (두는 수 그대로)
 constexpr int MID_MAGIC = 0x465A4643;   // "CFZF" = CFZD + 안 보이던 상태 · 열셋째 직업 자리 · 개성 값 머리 (12-16 둘째) — 읽을 때 새 판 무게 0
-constexpr int MAGIC = 0x475A4643;   // "CFZG" = CFZF + 이번 차례 행동 수 판 4장 (한 선수 한 차례 최대 2번) + 팀 콤보 칸 10 (12-23)
+constexpr int G_MAGIC = 0x475A4643;   // "CFZG" = CFZF + 이번 차례 행동 수 판 4장 (한 선수 한 차례 최대 2번) + 팀 콤보 칸 10 (12-23)
+constexpr int MAGIC = 0x485A4643;   // "CFZH" = CFZG + 안 놓인 선수 성장 칸 364 (12-26) — CFZG·CFZF 망은 새 칸 무게 0 으로 읽음 (두는 수 그대로)
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 // 개성 값 (확률의 logit) — 앞으로 STYLE_TURNS 차례 안에 그 일이 일어나나: 0 앞에서 뺏음 · 1 잃고 4차례 안 되찾음 · 2 끌어들인 뒤 역습 골 | 우리 셋 · 상대 셋.
 //   학습만 한다. 탐색은 안 쓴다 (전술 색을 값으로 고를지는 옆 시험 뒤에)

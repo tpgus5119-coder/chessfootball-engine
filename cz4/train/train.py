@@ -206,7 +206,8 @@ def export(net, path):
 
 PREV_MAGIC, MID_MAGIC = 0x445A4643, 0x465A4643   # CFZD · CFZF — 새 판·새 낱칸·새 줄을 0 으로 늘리면 두는 수가 그대로 (모두 맨 뒤에 붙였다)
 PREV_PLANES, PREV_GLOBS, PREV_ROWS, PREV_NA, PREV_SPARSE = 138, 50, 1940, 56195, 13298
-MID_PLANES, MID_GLOBS, MID_SPARSE = 180, 56, 17336   # CFZF = 지금 형식에서 행동 수 판 네 장만 없음
+MID_PLANES, MID_GLOBS, MID_SPARSE = 180, 56, 17336   # CFZF = CFZG 에서 행동 수 판 네 장만 없음
+G_MAGIC, G_GLOBS, G_SPARSE = 0x475A4643, 66, 17730   # CFZG = 지금 형식(CFZH)에서 안 놓인 선수 성장 낱칸 364 만 없음 (12-26)
 
 
 def grow_job13(sd):   # 열셋째 직업 = 열두 직업의 평균으로 시작 (제자리 · card_az.cpp load_mem 과 같게) — 없는 판에서는 두는 수 그대로
@@ -223,10 +224,10 @@ def load_bin(net, path, grow=False):
     """망 파일 → net (export 의 거꾸로). 꼴이 안 맞으면 False · grow = 앞 형식 CFZD 도 받는다 (새 무게 0)"""
     with open(path, "rb") as f:
         head = struct.unpack("<10i", f.read(40))
-        old, mid = head[0] == PREV_MAGIC, head[0] == MID_MAGIC
-        if (old or mid) and not grow or head[0] != (PREV_MAGIC if old else MID_MAGIC if mid else MAGIC) or head[6] != (PREV_NA if old else T.na) or (head[5],) + head[8:] != (net.h2, net.blocks, net.ch) or head[2] != (PREV_SPARSE if old else MID_SPARSE if mid else T.sparse):
+        old, mid, gf = head[0] == PREV_MAGIC, head[0] == MID_MAGIC, head[0] == G_MAGIC
+        if (old or mid or gf) and not grow or head[0] != (PREV_MAGIC if old else MID_MAGIC if mid else G_MAGIC if gf else MAGIC) or head[6] != (PREV_NA if old else T.na) or (head[5],) + head[8:] != (net.h2, net.blocks, net.ch) or head[2] != (PREV_SPARSE if old else MID_SPARSE if mid else G_SPARSE if gf else T.sparse):
             return False
-        NP, NG, NR = (PREV_PLANES, PREV_GLOBS, PREV_ROWS) if old else (MID_PLANES, MID_GLOBS, T.nrow) if mid else (T.planes, T.globs, T.nrow)
+        NP, NG, NR = (PREV_PLANES, PREV_GLOBS, PREV_ROWS) if old else (MID_PLANES, MID_GLOBS, T.nrow) if mid else (T.planes, G_GLOBS, T.nrow) if gf else (T.planes, T.globs, T.nrow)
         rd = lambda n: torch.from_numpy(np.frombuffer(f.read(4 * n), "<f4").copy())
         C, h2 = net.ch, net.h2
         with torch.no_grad():
@@ -262,6 +263,14 @@ def load_bin(net, path, grow=False):
 
 
 def grow_sd(sd, old):   # 옛 .raw (CFZD) → 새 망 무게 (제자리)
+    if old["stem.weight"].shape[1] == T.planes and old["glob.weight"].shape[1] == G_GLOBS + DENSE:   # CFZG: 새 낱칸(안 놓인 선수 성장)만 0
+        for k, v in old.items():
+            if k == "glob.weight":
+                sd[k].zero_()[:, :G_GLOBS] = v[:, :G_GLOBS]
+                sd[k][:, T.globs:] = v[:, G_GLOBS:]
+            else:
+                sd[k][:] = v
+        return
     if old["stem.weight"].shape[1] == MID_PLANES:   # CFZF: 새 판 네 장만 0 · 나머지 그대로
         for k, v in old.items():
             if k == "stem.weight":
