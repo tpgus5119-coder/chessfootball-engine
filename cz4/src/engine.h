@@ -6,11 +6,11 @@
 
 namespace cf {
 
-constexpr int W = 12, H = 8, NT = W * H;          // 판 12×8 (12-11) — 진영 x 0~5 / 6~11
-constexpr int PER_TEAM = 6, PLAYERS = 2 * PER_TEAM;   // 6대6 (12-15 대표님 ④안) · 키퍼 지정 없음 — uid 홈 0~5 · 원정 6~11 · game_state.gd PLAYERS_PER_TEAM
-constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
+constexpr int W = 10, H = 6, NT = W * H;          // 판 10×6 (12-27 대표님) — 진영 x 0~4 / 5~9
+constexpr int PER_TEAM = 4, PLAYERS = 2 * PER_TEAM;   // 4대4 (12-27 대표님) · 키퍼 지정 없음 — uid 홈 0~3 · 원정 4~7 · game_state.gd PLAYERS_PER_TEAM
+constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 2·3) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
 constexpr int POOL_N = 8;                   // 드래프트 풀 직업 수 = 직업 8 (12-25 대표님 재편 · card_az.h 슬롯 — 망 번호 칸은 12 그대로)
-constexpr int LONG_PASS_MIN = 6;                   // 이 거리부터 공중볼 (12-12 사용자 「롱킥은 6칸부터」 — 킥 6 이상만) — 패스·슛 모두 (ball_actions.gd)
+constexpr int LONG_PASS_MIN = 5;                   // 이 거리부터 공중볼 (12-27 · 패스·슛 모두 · 어디로나)
 
 struct V2 {
 	int x = 0, y = 0;

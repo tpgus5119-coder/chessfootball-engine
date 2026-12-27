@@ -162,17 +162,6 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		if (q.tai)   // 태세(존) 중
 			addp(in, OFF_TAI + rel * NF, q, team);
 	}
-	if (g_tac_roles && s.phase == PLAY)   // 임무 첫째·둘째 (팀마다 그 팀 전술·국면 — 대본·화면과 같은 계산)
-		for (int t = 0; t < 2; t++) {
-			int r1[PLAYERS], r2[PLAYERS];
-			g_tac_roles(s, t, r1, r2);
-			const int rel = t == team ? 0 : 1;
-			for (const Player &q : s.players)
-				if (q.team == t && q.placed())
-					for (const int r : { r1[q.uid], r2[q.uid] == r1[q.uid] ? 0 : r2[q.uid] })   // 둘째가 첫째와 같은 판이면 한 번
-						if (r > 0 && r <= ROLE_IN)
-							addp(in, OFF_ROLE + (rel * ROLE_IN + r - 1) * NF, q, team);
-		}
 	for (int r = 0; r < 2; r++) {   // 태세 존 칸 — 팀마다 겹친 칸은 한 번
 		bool on[NT] = {};
 		for (const Player &q : s.players) {
@@ -323,8 +312,6 @@ constexpr int OFF_S_SHOT = OFF_S_TILE + 3 * PER_TEAM * NREL;
 constexpr int OFF_S_GKIN = OFF_S_SHOT + PER_TEAM;
 constexpr int NA = OFF_S_GKIN + PER_TEAM;   // 8561
 constexpr int MAGIC = 0x425A4643, SPARSE = 13874, ACT_PLANE = (OFF_STAM - OFF_MARKED + OFF_UNPLACED) / NF;   // 빈 판 6장이 체력 칸 앞에 끼어 있었다
-constexpr int ROLE_TO[21] = { 1, 2, 2, 2, 3, 3, 7, 7, 8, 8, 9, 10, 3, 11, 12, 13, 14, 12, 4, 5, 6 };
-constexpr float ROLE_USE[2][21] = { { 45.49f, 39.79f, 10.11f, 14.88f, 3.29f, 6.38f, 15.26f, 7.71f, 4.24f, 17.25f, 10.65f, 8.19f, 21.05f, 9.04f, 4.22f, 5.04f, 0.98f, 8.57f, 3.91f, 15.53f, 9.03f }, { 45.75f, 39.96f, 10.09f, 14.95f, 2.65f, 5.10f, 14.87f, 7.72f, 4.84f, 21.46f, 10.88f, 9.41f, 18.32f, 9.22f, 4.28f, 5.16f, 0.96f, 8.86f, 3.33f, 13.17f, 7.97f } };   // 바퀴 1414~1417 기보에서 켜진 횟수 (만)
 } // namespace old
 
 static int action_index_old(const State &s, const Action &a) {
@@ -384,9 +371,9 @@ static const Mirror g_mirror = [] {
 		int off, n;
 	};
 	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
-		{ OFF_ZONE, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 }, { OFF_ROLE, 2 * ROLE_IN },
+		{ OFF_ZONE, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 },
 		{ OFF_DCUT, 10 }, { OFF_STEAL, 2 }, { OFF_STAM3, 2 },
-		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 }, { OFF_ACTED, 4 }, { OFF_WEAR, 2 * WEAR_N } };   // 임무 판은 맨 뒤 (망 수술 — 옛 판 번호 그대로)
+		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 }, { OFF_ACTED, 4 }, { OFF_WEAR, 2 * WEAR_N } };
 	int pl = 0;
 	for (const Blk &b : tile_blocks)
 		for (int k = 0; k < b.n; k++, pl++)
@@ -485,12 +472,13 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	// 옛 형식 CFZB (12-16 전 망 — 고정 상대·사다리 단·게임 card.bin)도 받는다: 빈 판 6장은 버리고 새 판 14장 무게 = 0 · 정책은 옛 수 번호 그대로 (legacy)
 	if (!take(head, sizeof(head)))
 		return false;
-	legacy = CAGE_HINT && head[0] == old::MAGIC;
-	const bool prev = CAGE_HINT && head[0] == PREV_MAGIC;   // 앞 형식 CFZD: 새 입력·새 줄 = 무게 0 (두는 수 그대로)
-	const bool mid = CAGE_HINT && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
-	const bool gfm = CAGE_HINT && head[0] == G_MAGIC;   // CFZG: 안 놓인 선수 성장 칸만 없음 = 무게 0
-	const bool hfm = CAGE_HINT && head[0] == H_MAGIC;   // CFZH: 버팀 닳음 판만 없음 = 무게 0 (+ 옛 규칙 칸 고침 — 아래)
-	const bool ifm = CAGE_HINT && head[0] == I_MAGIC;   // CFZI: 쓴 행동 칸 넷만 없음 = 무게 0 (OFF_AUT 판 뜻 = 「공 없는 행동 뒤 공 행동이 남은 공 임자」 — 옛 「뺏고 한 번 더」와 같은 꼴이라 무게 그대로)
+	constexpr bool OLD_FORMATS = false;   // 12-27 CFZK (10×6): 옛 형식은 모두 12×8 칸 수 — 읽으면 틀린 칸에 무게가 앉는다 → 거절 (옮기기는 train.py --shrink)
+	legacy = OLD_FORMATS && head[0] == old::MAGIC;
+	const bool prev = OLD_FORMATS && head[0] == PREV_MAGIC;   // 앞 형식 CFZD: 새 입력·새 줄 = 무게 0 (두는 수 그대로)
+	const bool mid = OLD_FORMATS && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
+	const bool gfm = OLD_FORMATS && head[0] == G_MAGIC;   // CFZG: 안 놓인 선수 성장 칸만 없음 = 무게 0
+	const bool hfm = OLD_FORMATS && head[0] == H_MAGIC;   // CFZH: 버팀 닳음 판만 없음 = 무게 0 (+ 옛 규칙 칸 고침 — 아래)
+	const bool ifm = OLD_FORMATS && head[0] == I_MAGIC;   // CFZI: 쓴 행동 칸 넷만 없음 = 무게 0 (OFF_AUT 판 뜻 = 「공 없는 행동 뒤 공 행동이 남은 공 임자」 — 옛 「뺏고 한 번 더」와 같은 꼴이라 무게 그대로)
 	const int na_f = legacy ? old::NA : prev ? PREV_ROWS : ROWS, na_old = OFF_PLACE + NPOS * NPL;
 	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : gfm ? G_MAGIC : hfm ? H_MAGIC : ifm ? I_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : gfm ? G_SPARSE : hfm ? H_SPARSE : ifm ? I_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
@@ -506,21 +494,7 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 		wg.insert(wg.begin() + long(G * C), (size_t(m.globs) - G) * C, 0.0f);   // 새 칸 없는 입력은 숫자 입력 앞
 	if (legacy && good) {
 		ws.erase(ws.begin() + size_t(old::ACT_PLANE) * 9 * C, ws.begin() + size_t(old::ACT_PLANE + PER_TEAM) * 9 * C);
-		// 임무 판 42 → 28장: 합쳐진 임무의 무게 = 쓰임 횟수로 무게 준 평균 (tools/az/train.py ROLE_USE 와 같은 표)
-		const size_t R0 = ws.size() - 42 * 9 * C, P = 9 * C;
-		std::vector<float> w(2 * ROLE_IN * P, 0.0f);
-		for (int rel = 0; rel < 2; rel++) {
-			float sum[ROLE_IN] = {};
-			for (int r = 0; r < 21; r++)
-				sum[old::ROLE_TO[r] - 1] += old::ROLE_USE[rel][r];
-			for (int r = 0; r < 21; r++) {
-				const int t = old::ROLE_TO[r] - 1;
-				for (size_t k = 0; k < P; k++)
-					w[size_t(rel * ROLE_IN + t) * P + k] += ws[R0 + size_t(rel * 21 + r) * P + k] * old::ROLE_USE[rel][r] / sum[t];
-			}
-		}
-		ws.resize(R0);
-		ws.insert(ws.end(), w.begin(), w.end());
+		ws.resize(ws.size() - 42 * 9 * C);   // 맨 뒤 임무 판 42장은 버림 (12-27 임무 삭제)
 	}
 	ws.resize(size_t(m.planes) * 9 * C, 0.0f);
 	if (good && (mid || gfm || hfm)) {   // 옛 규칙 형식 → 한 행동 규칙 (12-27): ① 묶임 판(OFF_AUT)은 이제 「한 번 더」 = 다른 뜻 → 0
@@ -783,7 +757,7 @@ static void forward_t(const Net &net, const NetInput &in, std::vector<float> &b,
 			f[C + c] = std::max(f[C + c], v);
 			u[size_t(t) * C + c] = v;
 		}
-	constexpr int TB = 8;   // 칸 여덟을 겹쳐 셈 — 한 칸씩이면 더하기가 앞 더하기를 기다린다 (칸마다 더하는 순서는 그대로라 값이 같다)
+	constexpr int TB = NT % 8 == 0 ? 8 : NT % 4 == 0 ? 4 : 1;   // 12-27: 10×6 = 60칸은 4 (8 이면 판 밖을 읽고 다음 머리 칸을 덮었다) · 칸 여덟을 겹쳐 셈 — 한 칸씩이면 더하기가 앞 더하기를 기다린다 (칸마다 더하는 순서는 그대로라 값이 같다)
 	static_assert(NT % TB == 0);
 	for (int t = 0; t < NT; t += TB) {
 		vf4 o[TB];
@@ -892,10 +866,11 @@ float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *
 	return value_of(net, b);
 }
 
+double (*g_eval)(const State &s, int team) = nullptr;
 static void evaluate(const Net &net, const State &s, const std::vector<Action> &acts, Eval &out) {
 	out.logits.assign(acts.size(), 0.0f);
 	if (!net.loaded()) {
-		out.v = float(std::tanh(heuristic(s, s.turn_team) / 2.0));
+		out.v = g_eval ? float(g_eval(s, s.turn_team)) : float(std::tanh(heuristic(s, s.turn_team) / 2.0));
 		return;
 	}
 	NetInput in;
@@ -924,8 +899,6 @@ float (*g_tac_score)(const State &s, const Action &a, const Style &st) = nullptr
 float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st) = nullptr;
 float (*g_tac_shape)(const State &s, int team, const Style &st) = nullptr;
 float g_shape_w = 1.0f;
-float (*g_tac_role)(const State &s, const Action &a, const Style &st) = nullptr;
-void (*g_tac_roles)(const State &s, int team, int out[PLAYERS], int out2[PLAYERS]) = nullptr;
 
 // ---------- 탐색 ----------
 namespace {
@@ -982,8 +955,7 @@ struct Node {
 	std::vector<int> n;        // 자식 방문 수
 	std::vector<double> w;     // 자식 가치 합 (이 마디 mover 관점)
 	float pv = 0.0f;           // v 에서 전술 덤(모양)을 뺀 값 — 학습 가치 목표(root_v)는 이 값만 쓴다 (12-15: 덤이 승률로 배워지던 것 고침)
-	std::vector<double> pw;    // w 에서 전술 덤(모양·임무)을 뺀 합 (전술 팀 탐색만 · 비면 w 와 같음)
-	std::vector<float> rw;     // 수마다 임무 덤 (전술 팀 관점 · 자식을 만들 때 셈 — 전술 팀 마디만 · 비면 0)
+	std::vector<double> pw;    // w 에서 전술 덤(모양)을 뺀 합 (전술 팀 탐색만 · 비면 w 와 같음)
 	int N = 0;                 // 자식 방문 합
 };
 
@@ -1023,8 +995,6 @@ struct Tree {
 			nd.w.assign(nd.acts.size(), 0.0);
 			if (p.style.tac >= 0)
 				nd.pw.assign(nd.acts.size(), 0.0);
-			if (g_tac_role && p.style.tac >= 0 && nd.mover == p.style_team && s.phase == PLAY)
-				nd.rw.assign(nd.acts.size(), 0.0f);
 		}
 		nodes.push_back(std::move(nd));
 		return int(nodes.size()) - 1;
@@ -1100,8 +1070,6 @@ struct Tree {
 			Node &nd = nodes[cur];
 			path.push_back({ cur, ai });
 			if (nd.child[ai] == -1) {
-				if (!nd.rw.empty())   // 임무 덤 (12-13 — 가지 보상: 이 수를 지나는 모든 시뮬레이션 값에 들어간다)
-					nd.rw[ai] = g_tac_role(nd.s, nd.acts[ai], p.style);
 				State c = nd.s;
 				apply_action(c, nd.acts[ai]);
 				int ci = make(c, nd.mover);
@@ -1119,12 +1087,9 @@ struct Tree {
 			}
 			ai = pick_child(cn);
 		}
-		double acc = 0.0;   // 이 가지 아래(이 수 포함) 임무 덤 합 — 전술 팀 관점
 		for (auto it = path.rbegin(); it != path.rend(); ++it) {
 			Node &nd = nodes[it->first];
-			if (!nd.rw.empty())
-				acc += nd.rw[it->second];
-			double val = (nd.mover == leaf_mover ? leaf : -leaf) + (nd.mover == p.style_team ? acc : -acc);
+			const double val = nd.mover == leaf_mover ? leaf : -leaf;
 			nd.n[it->second] += 1;
 			nd.w[it->second] += val;
 			if (!nd.pw.empty())
@@ -1132,7 +1097,7 @@ struct Tree {
 			nd.N += 1;
 		}
 		Node &r = nodes[root];
-		return (r.mover == leaf_mover ? leaf : -leaf) + (r.mover == p.style_team ? acc : -acc);
+		return r.mover == leaf_mover ? leaf : -leaf;
 	}
 };
 
@@ -1348,7 +1313,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	double rv = 0.0;
 	for (size_t i = 0; i < k; i++)
 		rv += pi[i] * q[i];
-	res.root_v = float(std::max(-1.0, std::min(1.0, rv)));   // 승패 값만 — 전술 덤(모양·임무)은 수 고르기(π')에만 들어간다 (12-15 전: 덤이 가치 목표로 새어 게겐을 실제보다 낮게 · 카테를 높게 배웠다)
+	res.root_v = float(std::max(-1.0, std::min(1.0, rv)));   // 승패 값만 — 전술 덤(모양)은 수 고르기(π')에만 들어간다 (12-15 전: 덤이 가치 목표로 새어 게겐을 실제보다 낮게 · 카테를 높게 배웠다)
 	return res;
 }
 
@@ -1519,15 +1484,14 @@ void random_lineups(State &s, unsigned long long r) {
 
 // 기본 대형 셋 (판 크기·인원에서 식으로): 골대 칸 1 (0, GOAL_Y0) · 뒤 둘 = x b · 양 옆줄에서 한 칸 안 (y 1 · H−2) · 앞 셋 = x b+1 · 가운데 두 줄 (GOAL_Y0 · GOAL_Y0+1) + y 1
 //   b = 기본 W/2−3 · 압박 W/2−2 · 내려앉음 W/2−4 — 12×8·6명: 기본 [[0,3],[3,1],[3,6],[4,3],[4,4],[4,1]]
-static_assert(PER_TEAM == 6, "기본 대형 식은 6명 (12-15 6대6)");
-static constexpr Form career_form(int back) {
+static constexpr Form career_form(int back) {   // 작은 판 비례 대형 [임시]: 골대 1 · 뒤 둘(옆) · 앞 하나(5명 = 앞 둘)
 	Form f{};
 	f.t[0] = { 0, GOAL_Y0 };
 	f.t[1] = { back, 1 };
 	f.t[2] = { back, H - 2 };
 	f.t[3] = { back + 1, GOAL_Y0 };
-	f.t[4] = { back + 1, GOAL_Y0 + 1 };
-	f.t[5] = { back + 1, 1 };   // 여섯째 (6대6 12-15 [임시]) = 앞줄 위쪽 옆 — 압박(back W/2−2)이어도 우리 진영 안
+	if (PER_TEAM > 4)
+		f.t[PER_TEAM - 1] = { back + 1, GOAL_Y0 + 1 };
 	return f;
 }
 const Form CAREER_FORMS[3] = { career_form(W / 2 - 3), career_form(W / 2 - 2), career_form(W / 2 - 4) };

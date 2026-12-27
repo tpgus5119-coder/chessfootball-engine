@@ -18,7 +18,7 @@ inline unsigned long long xs(unsigned long long &r) {
 	return r * 0x2545F4914F6CDD1Dull;
 }
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 6명 · 직업 12 · 성장 5단계 · 입력 13298 · 수 56195 (12-16) ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 10×6 · 4명 · 직업 12 · 성장 5단계 · 입력 11834 · 수 22186 (12-27) ----------
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NET_JOBS = 12, NPOS = NET_JOBS + 1;      // 직업 12 + 신입생 칸 (망 번호 — 엔진 POOL_N 이 늘어도 그대로)
 constexpr int NET_SLOTS = NPOS + 1;                    // + 열셋째 직업 (비워 둔 자리 — 번호 13 · 직업이 생기면 POOL_N 만 13 으로)
@@ -47,13 +47,9 @@ constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 �
 // 옛 막힌 면 수 자리 (12-27 포위·성 규칙을 다 지워 늘 0 — 망 형식 그대로 두려고 자리만 남김)
 constexpr bool CAGE_HINT = true;
 constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 수)·NF + 칸 (골대 칸 선수 = 두 칸 모두) · 끄면 0칸
-// 임무 (12-13 대표님 「망이 전술이랑 임무도 직접 배우게」): 선수마다 지금 임무 첫째·둘째 (card_tactic roles_of — 그 팀 전술 g_team_tac · 국면 phase_of · 대본·화면과 같은 계산)
-//   (rel·ROLE_IN + 임무 − 1)·NF + 칸 · 임무 없음은 칸 없음 · 맨 뒤에 붙여 옛 입력 번호는 그대로 (망 수술 = 새 판 줄기 무게 0 — tools/az/train.py --grow)
-constexpr int ROLE_IN = 14;                            // 임무 판 수 (card_tactic.h net_role 1~14)
-constexpr int OFF_ROLE = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);
 // 깎인 디펜스 (12-16): 성장 칸은 +로만 보여 기본 4 밑으로 깎인 선수가 망에 안 보였다 — 기본보다 1·2·3·4 이상 낮음 (rel·5 + 0~3) · 깎인 양이 있음 = 그 팀이 먹히면 돌아옴 (rel·5 + 4)
 //   같이 넣은 것: 뺏기 덤 선수(지금 공짜 한 번 · 다음 차례에 받을 선수 — rel) · 체력 3 이상인데 가득은 아님 (rel — 강하게 두 번째까지 되는지)
-constexpr int OFF_DCUT = OFF_ROLE + 2 * ROLE_IN * NF;
+constexpr int OFF_DCUT = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);   // 임무 판 28장은 12-27 임무 삭제로 뺌 (옛 망 = 망 수술)
 constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;               // 직업 능력 2단계 ② 선수 (12-25 — 옛 뺏기 덤 칸): rel·NF + 칸 (2단계 둘 다 = OFF_PLV)
 constexpr int OFF_STAM3 = OFF_STEAL + 2 * NF;
 // 12-16 둘째 (CFZF): 망에 안 보이던 상태 + 열셋째 직업 자리 — 모두 맨 뒤 (옛 번호 그대로 → 망·기보를 0 으로 늘려 잇는다)
@@ -82,9 +78,8 @@ constexpr int I_SPARSE = OFF_WEAR + 2 * WEAR_N * NF;            // 앞 형식 CF
 constexpr int USED_N = 4;
 constexpr int OFF_USED = I_SPARSE;
 constexpr int SPARSE = OFF_USED + USED_N;
-static_assert(NF == NT && NPL == 47 && PREV_SPARSE == (CAGE_HINT ? 13298 : 12338), "입력 칸 수 (판 12×8 · 6명 · 직업 12 · 성장 5단계 · 임무 14) — tools/az/train.py 와 같게 (gen3 --tables)");
 constexpr int DENSE = 26;   // 숫자 입력 (card_az.cpp net_input d[0]~d[25] — 기보 Rec 크기 그대로 · 빈 칸은 0)
-constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다 (12×8·6대6)
+constexpr int MAX_ACTIVE = 384;   // 넘치면 거울이 어긋남 · 시험이 최대를 본다
 
 struct NetInput {
 	uint16_t idx[MAX_ACTIVE];
@@ -103,7 +98,6 @@ constexpr int OFF_SHOT = OFF_TILE + 6 * NT * NT;              // 슛: 강하게�
 constexpr int OFF_STANCE_A = OFF_SHOT + 2 * NT;               // 제자리 태세: 선 칸
 constexpr int OFF_PLACE = OFF_STANCE_A + NT;                  // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int NA = OFF_PLACE + NET_SLOTS * NPL;   // 맨 뒤 47칸 = 열셋째 직업 배치
-static_assert(NA == 56195 + NPL, "수 칸 수 — 기보(uint16 · 0xFFFF = 빈 칸)에 들어가야 · tools/az/train.py 는 gen3 --tables 로 읽는다");
 int action_index(const State &s, const Action &a);
 
 // 점수 줄: 수 칸마다 (종류, 얼마나 = 상대 칸) 하나 — 선 칸이 달라도 같은 줄을 나눠 쓴다
@@ -141,7 +135,8 @@ constexpr int MID_MAGIC = 0x465A4643;   // "CFZF" = CFZD + 안 보이던 상태 
 constexpr int G_MAGIC = 0x475A4643;   // "CFZG" = CFZF + 이번 차례 행동 수 판 4장 (한 선수 한 차례 최대 2번) + 팀 콤보 칸 10 (12-23)
 constexpr int H_MAGIC = 0x485A4643;   // "CFZH" = CFZG + 안 놓인 선수 성장 칸 364 (12-26)
 constexpr int I_MAGIC = 0x495A4643;   // "CFZI" — 읽을 때 쓴 행동 칸 넷 무게 0
-constexpr int MAGIC = 0x4A5A4643;   // "CFZJ" = CFZI + 쓴 행동 칸 넷 (12-27 두 행동 규칙)
+constexpr int J_MAGIC = 0x4A5A4643;   // "CFZJ" = CFZI + 쓴 행동 칸 넷 (12-27 두 행동 규칙) — 12×8 마지막 형식
+constexpr int MAGIC = 0x4B5A4643;   // "CFZK" = 10×6·4대4 · 임무 판 뺌 (12-27 대표님 작은 판 묶음) — 옛 형식(12×8)은 칸 수가 달라 읽지 않는다: tools/az/train.py --shrink 로 옮긴다
 // (옛 CFZI 주석:)   // "CFZI" = CFZH + 버팀 닳음 판 6장 (12-27 한 행동 규칙) — CFZH 망은 새 판 0 · 묶임 자리(OFF_AUT = 이제 한 번 더) 무게 0 · 막힌 면 수 판(늘 0)은 직업 판에 접어 넣어 읽음
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 // 개성 값 (확률의 logit) — 앞으로 STYLE_TURNS 차례 안에 그 일이 일어나나: 0 앞에서 뺏음 · 1 잃고 4차례 안 되찾음 · 2 끌어들인 뒤 역습 골 | 우리 셋 · 상대 셋.
@@ -181,11 +176,6 @@ extern float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM]
 //   탐색이 마디 값에 더하고(뿌리 전술 팀 관점) · 뿌리 후보에 모양을 가장 많이 올리는 수 SHAPE_CAND 개를 꼭 넣는다
 extern float (*g_tac_shape)(const State &s, int team, const Style &st);
 extern float g_shape_w;   // 더하는 배율 (기본 1 · 0 = 끔 — 측정 도구용)
-// 임무 덤 (card_tactic.cpp role_reward — 12-13 · 없으면 끔): 전술 팀이 둔 수 a 가 그 선수 임무를 따르는 정도 (대본 임무 맞춤과 같은 셈 × 무게).
-//   탐색이 가지(수)마다 보상으로 더한다 — 뿌리에서 잎까지 지난 전술 팀 수의 덤 합이 그 가지 값에 들어가 개선 정책(학습 목표)으로 배어든다
-extern float (*g_tac_role)(const State &s, const Action &a, const Style &st);
-// 망 입력 임무 (card_tactic.cpp roles_of — 없으면 임무 칸 없음): team 선수마다 첫째·둘째 임무 (그 팀 g_team_tac · phase_of)
-extern void (*g_tac_roles)(const State &s, int team, int out[PLAYERS], int out2[PLAYERS]);
 
 struct Params {
 	int style_team = -1;   // 이 팀 뿌리에만 전술 대본 (−1 = 없음)
@@ -202,6 +192,7 @@ struct Params {
 };
 
 // 한 수 전체의 시간 한도 (게임 ai_pick 만 켠다 · 자가학습·측정은 끔 = 탐색 횟수 그대로): 탐색 · 키퍼 빼고 다시 찾기 · 의미 있는 수 고르기가 모두 이 안에서 끝난다
+extern double (*g_eval)(const State &s, int team);
 extern bool g_wall_on;   // 벽시계 상한 WALL_MS 켬 (게임 · 기본) — 측정 도구(puzzle·mastery)는 꺼서 일 양만으로 잰다
 struct MoveClock {
 	explicit MoveClock(double ms);
@@ -219,7 +210,7 @@ constexpr double WALL_MS = 2000.0;       // 벽시계 상한 (12-26 대표님 �
 struct Result {
 	bool found = false;
 	Action action;
-	float root_v = 0.0f;         // 탐색이 본 승패 값 (두는 팀 관점) — 전술 덤(모양·임무)은 안 들어간다 (가치 목표 · 12-15)
+	float root_v = 0.0f;         // 탐색이 본 승패 값 (두는 팀 관점) — 전술 덤(모양)은 안 들어간다 (가치 목표 · 12-15)
 	std::vector<Action> acts;
 	std::vector<float> policy;   // 개선 정책 π' (acts 순서)
 	float surprise = 0.0f;       // KL(π' ‖ 망 정책) — 표본 무게 (KataGo 정책 놀람)

@@ -3,7 +3,7 @@
 // 게임 화면(CardNative 바인딩)과 자가학습(card_az · tools/cz)이 같은 코드를 쓴다 — 규칙이 두 벌이면 언젠가 어긋난다.
 //
 // 요약: 수 = 선수 고르기 → 행동(이동·드리블·패스·슛·태세) → 칸. 한 차례 = 팀 전체에 행동 하나 (둘 수 없으면 저절로 넘어간다).
-// 판 12×8 · 6대6 · 키퍼 지정 없음 — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼.
+// 판 10×6 · 4대4 · 키퍼 지정 없음 — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼.
 // 스탯 = 킥 5(패스·슛 같은 수치) · 무브 4 · 디펜스 4 · 체력 3 + 성장(스탯 +1) + 전직 효과(숫자 하나).
 // 힘 = 능력치 + 1 − 거리: 땅 위(드리블·땅볼 패스·땅볼 슛·이동)는 지나간 칸 수 · 공중볼은 직선 거리 · 태클·존 = 디펜스 그대로.
 // 경합(존·태클·몸 통과·슛 대 골대 체력)은 동점이면 공 쪽이 이긴다 (ball_wins).
@@ -22,7 +22,7 @@ constexpr int CARD_POOL_N = POOL_N;   // 드래프트 풀 직업 8 (12-25)
 // 드래프트 칸 번호 = 망 입력 자리
 inline constexpr int DRAFT_POOL[CARD_POOL_N] = { STRIKER, SPRINTER, HUNTER, ENGINE, TITAN, MARKER, TOWER, SCREENER };
 
-constexpr int BASE_KICK = 5, BASE_DEF = 4, BASE_MOVE = 4;   // 킥(패스·슛) 5 · 디펜스 4 (12-11 사용자 확정) · 무브(이동·드리블) 4 — 범위도 킥 5 · 무브 4 (6칸부터 킥 = 공중볼 LONG_PASS_MIN · 12-12 — 기본 킥 5 는 공중볼 없음)
+constexpr int BASE_KICK = 4, BASE_DEF = 3, BASE_MOVE = 3;   // 킥 4 · 디펜스 3 · 무브 3 (12-27 대표님) — 힘과 범위 모두
 constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 0 = 행동 불가
 // 골키퍼 = 그 순간 자기 골대 칸에 선 선수: 그 선수 디펜스(태세 존 힘과 같은 셈 · 깎인 양 뺀 값) = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 = 공·사람이 지나가고 태세도 되는 보통 칸, 하나뿐인 예외 = 상대 골대로는 슛만 (12-16)
 
@@ -34,7 +34,7 @@ constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 
 // A_END = 그만 (12-27 두 행동): 이번 차례에 하나라도 둔 뒤 남은 행동 없이 차례 끝 — 행동도 체력도 안 씀 · uid = 우리 공 임자, 공이 우리 것이 아니면 놓인 우리 선수 가운데 첫 번호 · dest = 그 선수 칸
 enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE, A_END };
 // 한 차례에 쓴 행동 (State.used · spec 3.3): 공 없는 행동(이동·태세) · 공 행동(드리블·패스·슛)
-constexpr int USED_FREE = 1, USED_BALL = 2;
+constexpr int USED_FREE = 1, USED_BALL = 2, USED_ENG = 4;   // 4 = 엔진 2차1 이 행동 수 없이 둠
 // 대표 행동 기록 칸 (State.rep) — career.gd REP_KEYS 차례와 같다
 enum Rep { REP_GET = 0, REP_FWD_DRIBBLE, REP_MOVE3, REP_OWNER_ADJ, REP_DEF_WIN, REP_DEF2, REP_SHOT_OK, REP_N };
 
@@ -95,6 +95,7 @@ struct State {
 	unsigned char combo_p[PLAYERS] = {};
 	unsigned char spare3 = 0;     // 4 배수
 
+
 	int ball_team() const;
 	int goalie(int team) const;   // 그 팀 골대 칸에 선 선수 uid (−1 = 빔 — 닿는 슛 = 골)
 };
@@ -114,7 +115,6 @@ constexpr int COMBO_MAX = 99;     // 셈 상한 (화면 두 자리)
 int combo_of(const State &s, int uid);              // 강하게 잠금이 보는 그 선수의 콤보 (단위 = combo_unit)
 void combo_win(State &s, int win_team, int win_uid, int lose_uid);   // 경합 한 번: 이긴 팀·선수 +1 · 진 팀·선수 0 (uid −1 = 그 쪽 선수 없음 — 빈 골대)
 void combo_reset(State &s, int uid);                // 그 선수의 단위 콤보 0 (강하게 씀) — 팀 단위면 팀, 선수 단위면 선수
-void combo_mission(State &s, int uid, bool ok);     // 선수 모드 임무 판정 (팀 차례 끝 · pm_quest) — 해냄 +1 · 못 함 0 (선수 콤보만)   // 강하게 수를 지금 둘 수 있나 (체력 = 그 수의 강하게 값 이상)
 
 // 수비 태세 존 = 곁 네 칸 (판 안·자기 골대 아님 · 스크린이 선 칸 빠짐 · 곁에 상대 스크리너 = 없음) — 공 없는 팀의 태세 선수만 · 아니면 0
 int zone_tiles(const State &s, const Player &p, V2 out[4]);
@@ -150,7 +150,6 @@ extern thread_local std::vector<Event> *g_events;
 extern thread_local const std::vector<V2> *g_path;   // 유저가 그린 길 · 스레드마다 따로 (nullptr = 엔진이 고른다)
 
 void enumerate_actions(const State &s, std::vector<Action> &out);
-bool in_box(int team, V2 t);   // 그 팀 박스 칸인가 (골대 칸 포함)
 int shot_tiles(const State &s, const Player &p, V2 out[GOAL_N]);   // 슛이 이기는 길로 닿는 골대 칸 (화면 · 열거)
 bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p);   // 그리는 중인 길(화면): 이어진 칸 · 범위 안 · 가장 센 힘으로 이어 갈 수 있나
 bool apply_action(State &s, const Action &a);
@@ -160,7 +159,7 @@ void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>>
 // 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」 — 셈은 열거·apply 와 같은 함수):
 //   ok = 그 수가 합법 수인가 (길 없음 = enumerate_actions 에 있음 · 길 있음 = 그 길로 apply 됨) · reason = 처음 걸리는 것 (ok 면 "")
 //   힘: "zone"(존 — 이동·드리블·땅볼 길·받는 칸·공중볼 떨어지는 칸) · "body"(몸 통과) — need = 이기려면 있어야 하는 처음 힘 · have = 그 길 처음 힘 · at = 처음 지는 칸 · block = 그 길에서 겨룬 존·몸 칸 · by = 처음 지는 칸에서 겨룬 상대
-//   규칙: "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "골키퍼 먼저"(공 임자가 자기 박스 안 = 그 선수의 공 행동만) · "쓴 행동"(그 종류를 이번 차례에 이미 씀) · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · "기타"(시험 0)
+//   규칙: "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "골키퍼 먼저"(공 임자가 자기 골대 칸 = 그 선수의 공 행동만) · "쓴 행동"(그 종류를 이번 차례에 이미 씀) · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · "직선"(범위 안이지만 곧은 길이 없음 · 그린 길이 더 꺾임) · "성"(그 자리에 서면 성이 됨 — 성 금지) · "기타"(시험 0)
 //   path = 기준 길 (주어진 길 · 없으면 처음 힘 − need 가 가장 큰 길 = 가장 덜 지는 길)
 struct WhyNot {
 	bool ok = false;
