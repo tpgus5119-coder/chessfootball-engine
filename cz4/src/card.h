@@ -49,7 +49,7 @@ struct Player {
 	int tai = 0;           // 1 = 태세 중 (힘이 아니라 이 칸으로 봄) · 0 = 없음
 	int st_ord = 0;        // 태세를 건 순서 (State.st_seq — 존 겹침: 먼저 건 선수 → 센 존)
 	int bonus[4] = { 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력 (StatKind)
-	int lv = 0;            // 직업 능력 단계 — 0·1 = 1단계 · 2 = 2단계 ① · 3 = 2단계 ② (사다리 ③에서 둘 중 하나 · spec_lv·branch_of) · 직업 없으면 늘 0
+	int lv = 0;            // 직업 능력 단계 — 0·1 = 1단계 · 2 = 2단계 ① · 3 = 2단계 ② (사다리 ②에서 둘 중 하나 · spec_lv·branch_of) · 직업 없으면 늘 0
 	int dmg = 0;           // 깎인 디펜스 — 골대에서 슛을 막아 깎인 양. 어디에 서 있든 디펜스에서 빠짐 · 그 팀이 골을 먹히면 0 (12-15 대표님 「필드에서도 깎이게 해」)
 	int acted = 0;         // 1 = 팀의 이번(끝났으면 지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음 (이동·드리블·패스·슛·태세 켜기 · 태세 끄기·패스 받기·밀림·키퍼가 막음은 아님)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
@@ -182,17 +182,18 @@ bool kickoff_turn(const State &s);
 void new_match(State &s, int first);
 constexpr int SLOT_PROSPECT = CARD_POOL_N;
 // 출전 선수 PER_TEAM 명 (uid 순서 · 시험판이면 앞 team_n 명만 판에 선다) — 키퍼 지정 없음
-// 성장 사다리 5단계 (모든 직업 같음 · core/career.gd 와 같다 · 12-25 [임시]): 선수는 처음부터 직업(능력 1단계)이 있다
-// ①·② 자유 성장 ③ 직업 능력 2단계 — ①·② 둘 중 하나 ④·⑤ 자유 성장. 자유 성장 = 킥·무브·디펜스·체력 중 아무거나 +1 (같은 것 여러 번도 됨)
+// 성장 사다리 5단계 (모든 직업 같음 · core/career.gd 와 같다 · 12-27 대표님): 0 = 신입생(직업 없음 · 한 팀에 여럿 됨)
+//   ① 1차 = 직업 고르기 (능력 1단계) ② 2차 = 갈래 ①·② 중 하나 ③④⑤ 스탯업 = 메인(직업 계열 family_of) 말고 남은 셋 가운데 하나 +1 — 한 스탯은 한 번만
+//   스탯업 = 수치(힘)만 · 범위는 그대로 · 체력 = 최대 체력 +1. 다 크면 메인 아닌 셋이 모두 +1 (고르는 것은 차례)
 constexpr int GROW_K = 4, STAT_N = 4;   // 성장 스탯 칸 = 킥·무브·디펜스·체력
-constexpr int GROW_W = GROW_K + 1;      // 선수 성장 한 줄 = 스탯 4칸 + 직업 단계 (GW_LV — 0·1 = 1단계 · 2 = 2단계 ① · 3 = 2단계 ②)
+constexpr int GROW_W = GROW_K + 1;      // 선수 성장 한 줄 = 스탯 4칸 + 직업 단계 (GW_LV — 0·1 = 1단계(직업 없으면 0) · 2 = 2단계 ① · 3 = 2단계 ②)
 constexpr int GW_LV = GROW_K;
 constexpr int GROW_STEPS = 5;           // 사다리 칸 수
-constexpr int LV2_STEP = 3;             // 2단계를 받는 사다리 칸 (③)
+constexpr int LV2_STEP = 2;             // 2차(갈래)를 받는 사다리 칸 (②)
 enum StatKind { ST_KICK = 0, ST_DRIBBLE = 1, ST_DEF = 2, ST_STAM = 3 };
 void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][GROW_W]);
-// 단계 수만큼 키운 성장 한 줄 — free_k = 자유 +1 네 칸(①②④⑤ 차례 · 범위 밖 = 건너뜀) · br = ③ 갈래 1·2 · out[GW_LV] = 직업 단계
-void grow_steps(int steps, const int free_k[4], int br, int out[GROW_W]);
+// 단계 수만큼 키운 성장 한 줄 — job = 직업 번호(단계 0 이면 안 봄) · order = 스탯업 차례 네 칸(메인·이미 올린 것·범위 밖은 건너뜀) · br = 갈래 1·2 · out[GW_LV] = 직업 단계
+void grow_steps(int job, int steps, const int order[STAT_N], int br, int out[GROW_W]);
 void set_trial(State &s, int team_n);   // 시험판: 팀 인원
 double heuristic(const State &s, int team);   // 손평가 (망 입력 d[13] · 망 없는 탐색 가치)
 

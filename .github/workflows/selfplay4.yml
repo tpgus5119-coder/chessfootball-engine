@@ -13,13 +13,13 @@ on:
         default: "70"
       sims:
         description: "풀탐색 횟수"
-        default: "256"
+        default: "800"
       fast:
         description: "빠른 탐색 횟수"
         default: "24"
       frac:
         description: "풀탐색 비율"
-        default: "0.25"
+        default: "0.4"
 permissions:
   contents: write
 jobs:

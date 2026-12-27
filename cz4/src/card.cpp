@@ -49,15 +49,18 @@ int branch_of(const Player &p) { return spec_lv(p) < 2 ? 0 : p.lv >= 3 ? 2 : 1; 
 static int has_job(const Player &p, int job) { return p.position == job && spec_lv(p) ? 1 : 0; }   // 그 직업 (1단계부터)
 static int br_if(const Player &p, int job, int br) { return p.position == job && branch_of(p) == br ? 1 : 0; }   // 그 직업 2단계 갈래 br
 
-// 성장 사다리 5단계 (card.h): ①② 자유 +1 ③ 능력 2단계 (갈래 br) ④⑤ 자유 +1 — free_k = ①②④⑤ 의 스탯 (범위 밖 칸은 건너뜀)
-void grow_steps(int steps, const int free_k[4], int br, int out[GROW_W]) {
-	for (int k = 0; k < GROW_W; k++)
-		out[k] = 0;
+// 성장 사다리 5단계 (card.h): ① 직업 ② 갈래 br ③④⑤ 스탯업 — order 차례로, 메인(직업 계열)과 이미 올린 스탯은 건너뜀
+void grow_steps(int job, int steps, const int order[STAT_N], int br, int out[GROW_W]) {
+	std::fill(out, out + GROW_W, 0);
 	steps = std::max(0, std::min(steps, GROW_STEPS));
+	if (!steps || family_of(job) < 0)
+		return;   // 신입생
 	out[GW_LV] = steps >= LV2_STEP ? (br == 2 ? 3 : 2) : 1;
-	for (int i = 0; i < steps - (steps >= LV2_STEP ? 1 : 0); i++)
-		if (free_k[i] >= 0 && free_k[i] < STAT_N)
-			out[free_k[i]] += 1;
+	for (int i = 0, left = steps - LV2_STEP; i < STAT_N && left > 0; i++) {
+		const int k = order[i];
+		if (k >= 0 && k < STAT_N && k != family_of(job) && !out[k])
+			out[k] = 1, left--;
+	}
 }
 
 static void rep_add(State &s, int uid, int k) {
@@ -2222,6 +2225,8 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 				return why("공 가진 팀");
 			if (kickoff_turn(s))
 				return why("킥오프");
+			if (scr1_by(s, p))
+				return why("스크리너");   // 2단계 ① 곁
 			break;
 	}
 	if (t != A_STANCE) {

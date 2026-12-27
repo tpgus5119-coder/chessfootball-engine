@@ -1317,22 +1317,26 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 모두 서로 다른 직업 (커리어와 같음 · 12-25 직업 8 — 처음부터 직업) · ③ 갈래·자유 스탯 = 무작위
+// 성장 단계(steps 0~GROW_STEPS)가 정해진 선수단: 0 = 신입생(직업 없음 · 12-27) · 1 부터 서로 다른 직업 (커리어와 같음) · 갈래·스탯업 차례 = 무작위
 static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned long long &r) {
 	auto next = [&]() { return xs(r); };
 	int pos[PER_TEAM], bonus[PER_TEAM][GROW_W] = {};
 	int used = 0;
 	for (int i = 0; i < PER_TEAM; i++) {
+		if (steps[i] == 0) {   // 12-27 대표님: 신입생 = 직업 없음 (성장 1차로 직업을 고른다) — 같은 직업 둘 금지는 안 걸림 · 스탯 덤 없음
+			pos[i] = PROSPECT;
+			continue;
+		}
 		int k;
 		do
 			k = int(next() % POOL_N);
 		while ((used >> k) & 1);
 		used |= 1 << k;
 		pos[i] = DRAFT_POOL[k];
-		int free_k[4];   // ①②④⑤ 자유 +1 = 아무 스탯 (같은 것 여러 번도)
-		for (int &f : free_k)
-			f = int(next() % STAT_N);
-		grow_steps(steps[i], free_k, 1 + int(next() % 2), bonus[i]);
+		int order[STAT_N] = { 0, 1, 2, 3 };   // 스탯업 차례 = 무작위 (메인은 grow_steps 가 건너뜀)
+		for (int x = STAT_N - 1; x > 0; x--)
+			std::swap(order[x], order[next() % (x + 1)]);
+		grow_steps(pos[i], steps[i], order, 1 + int(next() % 2), bonus[i]);
 	}
 	set_lineup(s, team, pos, bonus);
 	// 경기 시작 체력 = 지난 경기 끝 + 1 (두 팀 같은 규칙 — core/career.gd next_stam). 모자란 칸 = END_SHORT 표(엔진 AI 589경기)에서 1 을 뺀 것:
@@ -1421,7 +1425,7 @@ int value_best(const Net &net, const std::vector<State> &cand, int team) {
 	return best;
 }
 
-// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다 (엔진 ① 은 최대 체력 +1 — 쓴 체력 fat 그대로)
+// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다
 int (*g_branch_pick)(const std::vector<State> &cand, int team) = nullptr;
 static void branch_pick_teams(State &s) {
 	if (!g_branch_pick)
@@ -1438,7 +1442,7 @@ static void branch_pick_teams(State &s) {
 		}
 }
 
-// 팀 성장 합 g 를 6명에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
+// 팀 성장 합 g 를 선수들에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
 static void spread_steps(int g, int steps[PER_TEAM], unsigned long long &r) {
 	std::fill(steps, steps + PER_TEAM, 0);
 	if (xs(r) % 2)
@@ -1475,6 +1479,15 @@ void random_lineups(State &s, unsigned long long r) {
 	for (int t = 0; t < 2; t++) {
 		int steps[PER_TEAM];
 		spread_steps(g[t], steps, r);
+		if (kind >= 2) {   // 커리어 짝 (12-27 신입생 = 직업 없음): 팀마다 신입생 0~4명 고르게 — 덜 큰 선수부터 0 · 나머지는 1 이상 (만랩 대 만랩은 그대로)
+			const int nf = int(xs(r) % (PER_TEAM + 1));
+			int ix[PER_TEAM];
+			for (int i = 0; i < PER_TEAM; i++)
+				ix[i] = i;
+			std::stable_sort(ix, ix + PER_TEAM, [&](int a, int b) { return steps[a] < steps[b]; });
+			for (int j = 0; j < PER_TEAM; j++)
+				steps[ix[j]] = j < nf ? 0 : std::max(1, steps[ix[j]]);
+		}
 		lineup_of(s, t, steps, r);
 		std::copy(steps, steps + PER_TEAM, g_last_steps[t]);
 	}
