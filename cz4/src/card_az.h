@@ -32,7 +32,7 @@ constexpr int OFF_BALL = OFF_STANCE + 2 * 4 * NF;      // 공 임자: rel·NF + 
 constexpr int OFF_UNPLACED = OFF_BALL + 2 * NF;        // 안 놓인 선수: rel·NPOS + slot
 constexpr int OFF_BENCH = OFF_UNPLACED + 2 * NPOS;     // 드래프트에 남은 직업: rel·POOL_N + slot
 constexpr int OFF_MARKED = OFF_BENCH + 2 * NET_JOBS;     // 마커에게 붙은 선수
-constexpr int PST_N = 3;                               // 스탯 성장 눈금 — +1 이상 · +2 이상 · +3 이상 (12-27 사다리는 한 스탯 최대 +1 — 둘째·셋째 눈금은 늘 0 · 망 형식 그대로)
+constexpr int PST_N = 3;                               // 스탯 성장 눈금 — +1 이상 · +2 이상 · +3 이상 (① + 자유 ④⑤ 로 한 스탯 최대 +3)
 constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: ((rel·GROW_K + 스탯)·PST_N + 눈금)·NF + 칸 (킥·무브·디펜스·체력)
 constexpr int OFF_PLV = OFF_PSTAT + 2 * GROW_K * PST_N * NF;   // 직업 능력 2단계: rel·NF + 칸 (1단계는 직업 칸 OFF_PIECE 가 이미 말함)
 constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌려 줄 수 없는 선수 (바로 주고받기 금지 — State.pass_from): rel·NF + 칸
@@ -161,11 +161,14 @@ struct Net {
 // 망 한 번 (입력 그대로) — 가치(tanh) · 수 칸 logits (ai 칸들 · 범위 밖 0). 시험·학습기 대조용
 float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *logits, float *style = nullptr);
 
-// 전술 (card_tactic.cpp — 전술마다 두 줄). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
-constexpr float TAC_EPS = 0.06f;   // 허용 폭 하나 — 게임·자가학습 같음 (온 경기 실측: 0.15 면 뺏김 1.10 → 1.95 · 0.06 이면 승률 그대로)
+// 전술 (card_tactic.cpp — 전술마다 두 줄). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값 + TAC_W × 전술 점수가 가장 높은 수를 둔다 (이번 차례 골 · 상대 다음 차례 골 막기가 먼저)
+constexpr float TAC_W[3] = { 0.08f, 0.02f, 0.16f };   // 전술 덤 세기 (게겐 · 티키 · 카테 — 전술 점수 1점 = 값 얼마) · 0.02 · 0.04 · 0.08 · 0.16 을 훑어 색이 더 안 진해지는 자리 (12-27 · 균형 상대 승률 10 % 아래는 안 씀)
+constexpr float TAC_EPS = 0.06f;   // 값 허용 폭 — 시작 대형 고르기 · 의미 없는 수 바꾸기
 struct Style {
 	int tac = -1;           // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오 · −1 없음
-	float eps = TAC_EPS;    // 허용 폭 (시험만 바꾼다)
+	float eps = TAC_EPS;    // 시작 대형 허용 폭 (시험만 바꾼다)
+	float w = -1.0f;        // 덤 세기 (−1 = TAC_W 표 · 시험만 바꾼다)
+	float weight() const { return w >= 0.0f ? w : tac >= 0 && tac < 3 ? TAC_W[tac] : 0.0f; }
 	bool on() const { return tac >= 0; }
 };
 extern int g_team_tac[2];   // 팀마다 지금 두는 전술 (−1 없음 · 0 게겐 · 1 티키 · 2 카테) — 망 입력 d[3]·d[20]·d[21] (망이 전술별로 두는 법·값을 따로 배운다 · 경기·기보 도구가 판마다 채움)
@@ -212,6 +215,12 @@ struct Result {
 	float surprise = 0.0f;       // KL(π' ‖ 망 정책) — 표본 무게 (KataGo 정책 놀람)
 };
 Result search(const State &s, const Net &net, const Params &p);
+// 이번 차례에 골이 나는 첫 수 (team 차례 · 슛 하나, 또는 수 하나 뒤 슛) — 없으면 −1. acts = 고를 수 목록
+int goal_this_turn(const State &s, const std::vector<Action> &acts);
+// 상대가 지금부터 자기 차례에 골을 넣을 수 있나 (s = 상대 차례)
+bool can_goal(const State &s);
+bool lets_goal(const State &s, const Action &a);   // 이 수를 두면 (우리 차례에 남은 행동을 무엇으로 이어도) 상대가 다음 차례에 골
+bool must_first(const State &s, const Net *net, const Style &st, Action &a, uint32_t uid_mask);   // 고르기 맨 끝: 넣을 골 → 막을 골이 전술·뒤처리보다 먼저 (바꿨으면 참)
 // 그 수가 골이거나, 두면 같은 차례에 바로 넣는 슛이 있다 (12-27 — 넣을 골은 넣는다): 뒤에 수를 바꾸는 함수(crisis_pick·keeper_research·meaning_pick)는 이런 수를 안 건드린다
 bool goal_path(const State &s, const Action &a);
 

@@ -1,5 +1,5 @@
 // 전술 대본 — 전술마다 덤 하나 (아래 표) + 망의 이 팀 전술 입력(g_team_tac). 규칙은 하나도 바꾸지 않는다(AI 버릇만). card_az.cpp search() 뿌리가 g_tac_score 로 부른다:
-// 대본 점수가 높은 수 넷은 꼭 탐색 · 값이 최선 − TAC_EPS 안인 수 중 점수가 가장 높은 수를 둔다 · 이기는 쪽 슛은 가로채지 않는다(보이면 슛).
+// 점수가 높은 수 넷은 꼭 탐색 · 탐색 값 + 세기(TAC_W) × 점수가 가장 높은 수를 둔다 · 이번 차례 골과 상대 다음 차례 골 막기가 먼저.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -22,7 +22,7 @@ namespace {
 // 티키     (망만)                                   짧은 패스 · 공 없는 선수는 짧은 패스를 받을 수 있는 자리로
 // 카테     전원 뒤로 내려서 수비                       가장 빨리 슛
 // 균형     (망만)                                   (망만)
-// 점수 = 그 수로 그 전술다워진 만큼 (phi 앞뒤 차 · score). 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수 가운데만 고른다. 그 밖(자리·키퍼·때)은 망이 배운다
+// 점수 = 그 수로 그 전술다워진 만큼 (phi 앞뒤 차 · score). 탐색 값에 세기를 곱해 더한다. 그 밖(자리·키퍼·때)은 망이 배운다
 inline int depth(int team, V2 t) { return team == HOME ? t.x : W - 1 - t.x; }   // 우리 골대 쪽 끝 0 → 상대 끝 W − 1
 int g_slot1[PLAYERS] = {};   // 자리 + 1 (0 = 없음 · set_slot — 게임만)
 int g_pref1[PLAYERS] = {};   // 선호 묶음 + 1 (0 = 없음 · set_pos_pref — 선수 모드만)
@@ -466,6 +466,28 @@ constexpr float GOAL_ACT = 9.0f;
 // 우리 필드 선수 = 놓였고 골대 칸·키퍼 자리가 아님
 bool field_of(const Player &q, int team) { return q.placed() && q.team == team && !is_goal(q.pos) && g_slot1[q.uid] != 1; }
 
+// 공 가진 상대가 다음에 땅볼로 안전하게 줄 수 있는 길 수 — 곧은 길 칸마다 킥 힘이 우리 몸·켠 태세(곁 네 칸)에 안 지는 받을 선수
+int safe_lanes(const State &s, int team) {
+	const Player &o = s.players[s.ball_owner];
+	const int range = std::min(act_range(s, o, C_KICK), LONG_PASS_MIN - 1), pow = act_power(o, U_PASS);
+	int n = 0;
+	for (const Player &q : s.players) {
+		const int d = manhattan(q.pos, o.pos);
+		if (!q.placed() || q.team == team || q.uid == o.uid || d > range || (q.pos.x != o.pos.x && q.pos.y != o.pos.y))
+			continue;
+		const V2 st{ (q.pos.x > o.pos.x) - (q.pos.x < o.pos.x), (q.pos.y > o.pos.y) - (q.pos.y < o.pos.y) };
+		bool open = true;
+		V2 t = o.pos + st;
+		for (int k = 1; k <= d && open; k++, t = t + st) {
+			for (const Player &m : s.players)
+				if (m.placed() && m.team == team)
+					open = open && !(m.pos == t && def_now(s, m) > pow) && !(m.tai && manhattan(m.pos, t) == 1 && m.stance > pow);
+		}
+		n += open;
+	}
+	return n;
+}
+
 // 그 전술다운 정도 (클수록 그 전술) — 머리 표 네 칸이 여기 한 곳. 티키의 뺏기면 · 게겐의 가지면 · 균형 = 늘 0 (망만)
 float phi(const State &s, int team, int tac) {
 	const V2 ball = s.players[s.ball_owner].pos;
@@ -478,17 +500,22 @@ float phi(const State &s, int team, int tac) {
 				best = std::min(best, std::max(0, goal_dist(opponent(team), q.pos) - act_range(s, q, C_KICK)) + (q.uid != s.ball_owner));
 		return -float(best);
 	}
+	float press = -999.0f;
+	int near = 99;   // 공까지 가장 가까운 거리
 	for (const Player &q : s.players) {
 		if (!field_of(q, team))
 			continue;
 		const int d = manhattan(q.pos, ball);
-		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 높은 줄(상대 진영까지 모자란 칸) + 공으로 · 달려가 닿는 거리면 태세
-			v += (q.tai && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - float(d) - float(std::max(0, W / 2 - depth(team, q.pos)));
+		near = std::min(near, d);
+		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 높은 줄(상대 진영까지 모자란 칸) · 가장 가까운 한 명은 공으로(닿는 거리면 태세) · 나머지는 줄 길 막기
+			v -= float(std::max(0, W / 2 - depth(team, q.pos))), press = std::max(press, (q.tai && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - 4.0f * float(d));   // 4 × 거리 = 더 먼 선수의 태세는 안 침
 		else if (tac == 1 && ours)   // 티키 · 가지면: 짧은 패스(2칸 안)를 받을 수 있는 자리에 선 동료 — 위협적인 자리인지 안전한 자리인지는 망이 고른다
 			v += q.uid != s.ball_owner && d <= 2 && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
 		else if (tac == 2)   // 카테 · 뺏기면: 전원 뒤 1/3 로
 			v -= float(std::max(0, depth(team, q.pos) - (W / 3 - 1)));
 	}
+	if (tac == 0 && !ours)
+		v += press + 3.0f * float(near) - 2.0f * float(safe_lanes(s, team));
 	return v;
 }
 

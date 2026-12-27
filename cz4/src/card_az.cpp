@@ -1139,6 +1139,72 @@ bool goal_path(const State &s, const Action &a) {
 	return r;
 }
 
+// 이번 차례에 골이 나는 첫 수
+int goal_this_turn(const State &s, const std::vector<Action> &acts) {
+	int two = -1;
+	for (size_t i = 0; i < acts.size(); i++)
+		if (goal_path(s, acts[i])) {
+			if (acts[i].t == A_SHOT)
+				return int(i);   // 바로 골이 먼저
+			two = two < 0 ? int(i) : two;
+		}
+	return two;
+}
+bool can_goal(const State &s) {
+	std::vector<Action> v;
+	enumerate_actions(s, v);
+	return goal_this_turn(s, v) >= 0;
+}
+bool lets_goal(const State &s, const Action &a) {
+	const int t = s.turn_team;
+	State u = s;
+	if (!apply_action(u, a) || u.phase != PLAY || u.goals[t] > s.goals[t])
+		return false;
+	if (u.turn_team != t)
+		return can_goal(u);
+	std::vector<Action> v;   // 행동이 하나 남음 — 막는 이어 두기가 하나라도 있으면 괜찮음
+	enumerate_actions(u, v);
+	for (const Action &b : v) {
+		State w = u;
+		if (!apply_action(w, b) || (w.phase == PLAY && w.turn_team == t && w.turn_count == u.turn_count))
+			continue;   // 태세 끄기처럼 차례가 안 끝나는 수
+		if (w.phase != PLAY || w.goals[t] > u.goals[t] || !can_goal(w))
+			return false;
+	}
+	State w = u;
+	end_turn(w);
+	return w.phase == PLAY && can_goal(w);
+}
+bool must_first(const State &s, const Net *net, const Style &st, Action &a, uint32_t uid_mask) {
+	if (s.phase != PLAY || goal_path(s, a))
+		return false;
+	std::vector<Action> all, v;
+	enumerate_actions(s, all);
+	for (const Action &x : all)
+		if (!uid_mask || (uid_mask >> x.uid & 1u))
+			v.push_back(x);
+	const int g = goal_this_turn(s, v);
+	if (g >= 0) {
+		a = v[size_t(g)];
+		return true;
+	}
+	if (!lets_goal(s, a))
+		return false;
+	std::vector<std::pair<float, int>> o;   // 값 + 세기 × 전술 점수 순
+	for (size_t i = 0; i < v.size(); i++) {
+		State u = s;
+		if (apply_action(u, v[i]))
+			o.push_back({ (net ? state_value(u, s.turn_team, net) : 0.0f) + (g_tac_score && st.tac >= 0 ? float(st.weight() * g_tac_score(s, v[i], st)) : 0.0f), int(i) });
+	}
+	std::stable_sort(o.begin(), o.end(), [](const std::pair<float, int> &x, const std::pair<float, int> &y) { return x.first > y.first; });
+	for (const auto &x : o)
+		if (!lets_goal(s, v[size_t(x.second)])) {
+			a = v[size_t(x.second)];
+			return true;
+		}
+	return false;   // 다 먹히는 판 = 고른 수 그대로
+}
+
 Result search(const State &s0, const Net &net, const Params &p) {
 	Result res;
 	const unsigned long long w0 = g_work;
@@ -1253,6 +1319,7 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		m = int(cand.size());
 	}
 	const std::vector<int> cand0 = cand;
+	int nmin = 1;   // 모든 후보가 첫 돌림에서 받은 방문 수 — 전술 고르기는 이만큼 본 수면 됨 (탐색 수가 늘어도 전술 수가 후보에서 안 빠진다)
 	if (m > 1) {
 		int phases = 0;
 		for (int x = m; x > 1; x = (x + 1) / 2)
@@ -1269,10 +1336,16 @@ Result search(const State &s0, const Net &net, const Params &p) {
 				}
 			phases = std::max(1, phases - 1);
 			Node &r = tree.nodes[root];
+			if (cand.size() == cand0.size()) {
+				nmin = 1 << 20;
+				for (int a : cand0)
+					nmin = std::min(nmin, r.n[a]);
+				nmin = std::max(1, nmin);
+			}
 			const double sc = tree.sigma_scale(r);
 			auto score = [&](int a) {
 				double q = r.n[a] > 0 ? r.w[a] / r.n[a] : 0.0;
-				return g[a] + r.logits[a] + sc * q;
+				return g[a] + r.logits[a] + sc * (q + (tac ? p.style.weight() * ts[a] : 0.0));
 			};
 			std::sort(cand.begin(), cand.end(), [&](int a, int b) { return score(a) > score(b); });
 			if (cand.size() > 1)
@@ -1290,19 +1363,29 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	Node &r = tree.nodes[root];
 	res.found = true;
 	res.action = r.acts[cand[0]];
-	if (tac) {   // 허용 폭 안에서 대본 점수가 가장 높은 수 (값은 많이 간 수만 믿는다)
-		int nmin = std::max(2, sims / (4 * std::max(1, m)));
-		double best = -2.0;
-		for (int a : cand0)
-			if (r.n[a] >= nmin)
-				best = std::max(best, r.w[a] / r.n[a]);
-		int pick = cand[0];
-		for (int a : cand0)
-			if (r.n[a] >= nmin && r.w[a] / r.n[a] >= best - p.style.eps && (ts[a] > ts[pick] || (ts[a] == ts[pick] && r.w[a] / r.n[a] > r.w[pick] / std::max(1, r.n[pick]))))
-				pick = a;
-		if (r.acts[cand[0]].t == A_SHOT && r.w[cand[0]] / std::max(1, r.n[cand[0]]) > 0.0)
-			pick = cand[0];   // 득점 기회(값이 이기는 쪽인 슛)는 대본이 가로채지 않는다
-		if (r.n[pick] >= nmin || pick == cand[0])
+	if (tac) {   // 전술: ① 이번 차례 골 ② 상대 다음 차례 골을 막는 수 가운데 ③ 값 + 세기 × 전술 점수가 가장 높은 수
+		std::vector<Action> may;
+		std::vector<int> ix;
+		for (size_t i = 0; i < k; i++)
+			if (p.may(r.acts[i].uid))
+				may.push_back(r.acts[i]), ix.push_back(int(i));
+		const int goal = goal_this_turn(s0, may);
+		int pick = goal >= 0 ? ix[size_t(goal)] : -1;
+		if (pick < 0) {
+			std::vector<int> o;
+			for (int a : cand0)
+				if (r.n[a] >= nmin)
+					o.push_back(a);
+			const auto val = [&](int a) { return r.w[a] / r.n[a] + p.style.weight() * ts[a]; };
+			std::stable_sort(o.begin(), o.end(), [&](int a, int b) { return val(a) > val(b); });
+			for (int a : o) {
+				if (!lets_goal(s0, r.acts[a])) {
+					pick = a;
+					break;
+				}
+			}
+		}
+		if (pick >= 0)   // 다 먹히는 판이면 탐색이 고른 수 그대로
 			cand[0] = pick, res.action = r.acts[pick];
 	}
 	std::vector<double> pi;
@@ -1327,26 +1410,22 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-// 성장 단계(steps 0~GROW_STEPS)가 정해진 선수단: 0 = 신입생(직업 없음 · 12-27) · 1 부터 서로 다른 직업 (커리어와 같음) · 갈래·스탯업 차례 = 무작위
+// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 모두 서로 다른 직업 (커리어와 같음 · 12-25 직업 8 — 처음부터 직업) · ③ 갈래·자유 스탯 = 무작위
 static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned long long &r) {
 	auto next = [&]() { return xs(r); };
 	int pos[PER_TEAM], bonus[PER_TEAM][GROW_W] = {};
 	int used = 0;
 	for (int i = 0; i < PER_TEAM; i++) {
-		if (steps[i] == 0) {   // 12-27 대표님: 신입생 = 직업 없음 (성장 1차로 직업을 고른다) — 같은 직업 둘 금지는 안 걸림 · 스탯 덤 없음
-			pos[i] = PROSPECT;
-			continue;
-		}
 		int k;
 		do
 			k = int(next() % POOL_N);
 		while ((used >> k) & 1);
 		used |= 1 << k;
 		pos[i] = DRAFT_POOL[k];
-		int order[STAT_N] = { 0, 1, 2, 3 };   // 스탯업 차례 = 무작위 (메인은 grow_steps 가 건너뜀)
-		for (int x = STAT_N - 1; x > 0; x--)
-			std::swap(order[x], order[next() % (x + 1)]);
-		grow_steps(pos[i], steps[i], order, 1 + int(next() % 2), bonus[i]);
+		int free_k[4];   // ①②④⑤ 자유 +1 = 아무 스탯 (같은 것 여러 번도)
+		for (int &f : free_k)
+			f = int(next() % STAT_N);
+		grow_steps(steps[i], free_k, 1 + int(next() % 2), bonus[i]);
 	}
 	set_lineup(s, team, pos, bonus);
 	// 경기 시작 체력 = 지난 경기 끝 + 1 (두 팀 같은 규칙 — core/career.gd next_stam). 모자란 칸 = END_SHORT 표(엔진 AI 589경기)에서 1 을 뺀 것:
@@ -1435,7 +1514,7 @@ int value_best(const Net &net, const std::vector<State> &cand, int team) {
 	return best;
 }
 
-// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다
+// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다 (엔진 ① 은 최대 체력 +1 — 쓴 체력 fat 그대로)
 int (*g_branch_pick)(const std::vector<State> &cand, int team) = nullptr;
 static void branch_pick_teams(State &s) {
 	if (!g_branch_pick)
@@ -1452,7 +1531,7 @@ static void branch_pick_teams(State &s) {
 		}
 }
 
-// 팀 성장 합 g 를 선수들에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
+// 팀 성장 합 g 를 6명에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
 static void spread_steps(int g, int steps[PER_TEAM], unsigned long long &r) {
 	std::fill(steps, steps + PER_TEAM, 0);
 	if (xs(r) % 2)
@@ -1489,15 +1568,6 @@ void random_lineups(State &s, unsigned long long r) {
 	for (int t = 0; t < 2; t++) {
 		int steps[PER_TEAM];
 		spread_steps(g[t], steps, r);
-		if (kind >= 2) {   // 커리어 짝 (12-27 신입생 = 직업 없음): 팀마다 신입생 0~4명 고르게 — 덜 큰 선수부터 0 · 나머지는 1 이상 (만랩 대 만랩은 그대로)
-			const int nf = int(xs(r) % (PER_TEAM + 1));
-			int ix[PER_TEAM];
-			for (int i = 0; i < PER_TEAM; i++)
-				ix[i] = i;
-			std::stable_sort(ix, ix + PER_TEAM, [&](int a, int b) { return steps[a] < steps[b]; });
-			for (int j = 0; j < PER_TEAM; j++)
-				steps[ix[j]] = j < nf ? 0 : std::max(1, steps[ix[j]]);
-		}
 		lineup_of(s, t, steps, r);
 		std::copy(steps, steps + PER_TEAM, g_last_steps[t]);
 	}

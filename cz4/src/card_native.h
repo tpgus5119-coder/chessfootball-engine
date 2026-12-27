@@ -53,7 +53,7 @@ public:
 	void dev_ghp(int team, int hp);
 	void dev_hold(int hold, int wear);
 	int act_range(int uid, int want, int sk = 0) const;
-	int act_power(int uid, int use, int dist = 0, int sk = 0) const;
+	int power(int uid, int use, int sk = 0) const;   // 판정 힘 (거리 없음 — 12-27 · 옛 act_power 는 거리를 받아서 이름을 바꿈)
 	bool ai_load(const PackedByteArray &bytes);
 	bool ai_ready() const;
 	PackedInt32Array ai_pick(int sims, int seed, int exclude_uid = -1, int only_uid = -1) const;

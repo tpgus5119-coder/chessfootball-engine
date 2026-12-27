@@ -50,7 +50,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dev_ghp", "team", "hp"), &CardNative::dev_ghp);
 	ClassDB::bind_method(D_METHOD("dev_hold", "hold", "wear"), &CardNative::dev_hold);
 	ClassDB::bind_method(D_METHOD("act_range", "uid", "want", "sk"), &CardNative::act_range, DEFVAL(0));
-	ClassDB::bind_method(D_METHOD("act_power", "uid", "use", "dist", "sk"), &CardNative::act_power, DEFVAL(0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("power", "uid", "use", "sk"), &CardNative::power, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("ai_load", "bytes"), &CardNative::ai_load);
 	ClassDB::bind_method(D_METHOD("ai_ready"), &CardNative::ai_ready);
 	ClassDB::bind_method(D_METHOD("ai_pick", "sims", "seed", "exclude_uid", "only_uid"), &CardNative::ai_pick, DEFVAL(-1), DEFVAL(-1));
@@ -239,7 +239,7 @@ Dictionary CardNative::get_state() const {
 		for (int k = 0; k < ck::REP_N; k++)
 			r.push_back(s.rep[p.uid][k]);
 		q["rep"] = r;
-		q["move_stat"] = ck::move_stat(p);   // 무브 수치 (거리 전)
+		q["move_stat"] = ck::move_stat(p);   // 무브 수치
 		q["marked"] = ck::marked(s, p);
 		q["mark_lv"] = ck::mark_lv(s, p);   // 잡기 단계 (범위 −1·−2)
 		ps.push_back(q);
@@ -295,7 +295,6 @@ static bool run_action(ck::State &s, int t, int uid, int dx, int dy, int sk, con
 
 bool CardNative::apply(int t, int uid, int dx, int dy, int sk, const Array &path) {
 	std::vector<ck::Event> ev;
-	const ck::State before = state;
 	const bool ok = run_action(state, t, uid, dx, dy, sk, path, ev);
 	last_events = to_events(ev);
 	if (ok) {
@@ -364,11 +363,11 @@ int CardNative::act_range(int uid, int want, int sk) const {
 	return ck::act_range(state, state.players[uid], want == 0 ? ck::C_KICK : want == 3 ? ck::C_SHOT : ck::C_MOVE, sk == 1);
 }
 
-// 그 선수의 판정 힘 (use = card.h Use: 0 패스 · 1 슛 · 2 이동 · 3 드리블 · 4 태세 · dist = 킥 거리) · sk = 강하게 (1 = +1 · 태세 아님)
-int CardNative::act_power(int uid, int use, int dist, int sk) const {
+// 그 선수의 판정 힘 (use = card.h Use: 0 패스 · 1 슛 · 2 이동 · 3 드리블 · 4 태세) · sk = 강하게 (1 = +1 · 태세 아님)
+int CardNative::power(int uid, int use, int sk) const {
 	if (uid < 0 || uid >= cf::PLAYERS)
 		return 0;
-	return ck::act_power(state, state.players[uid], use, dist, sk == 1);
+	return ck::act_power(state.players[uid], use, sk == 1);
 }
 
 bool CardNative::ai_load(const PackedByteArray &bytes) { return g_card_net.load_mem(bytes.ptr(), size_t(bytes.size())); }
@@ -627,6 +626,8 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 		ck::az::keeper_research(state, g_card_net, p, r.action);
 	if (state.phase == cf::PLAY)   // 의미 없이 두지 않기 (12-12 「모든 선수 모든 행동 가능, 그러나 의미 없이 하지 마라」)
 		ck::az::meaning_pick(state, g_card_net.loaded() ? &g_card_net : nullptr, r.action, p.uid_mask);
+	if (state.phase == cf::PLAY && p.style.tac >= 0)   // 넣을 골·막을 골이 전술과 위 뒤처리보다 먼저 (12-27)
+		ck::az::must_first(state, g_card_net.loaded() ? &g_card_net : nullptr, p.style, r.action, p.uid_mask);
 	if (exclude_uid >= 0 && only_uid < 0 && state.phase == cf::PLAY)
 		feed_user(r, exclude_uid);
 	if (exclude_uid >= 0 && only_uid < 0 && state.phase == cf::PLAY && state.used && r.action.t != ck::A_END && g_card_net.loaded()) {   // 동료 몫을 고를 때 「그만」이 유저 선수 이름으로 나와 탐색에서 빠진다 — 두는 것보다 나으면 그만
@@ -723,8 +724,7 @@ int CardNative::state_hash() const {
 // 개발·시험용 판 짜기 (촬영·tests). 규칙 판단은 하지 않는다 — 놓기만 한다
 void CardNative::dev_set(int uid, int x, int y, int stance) {
 	ck::State &s = state;
-	if (uid < 0 || uid >= cf::PLAYERS)
-		return;
+	ERR_FAIL_COND_MSG(uid < 0 || uid >= cf::PLAYERS || x < 0 || x >= cf::W || y < 0 || y >= cf::H, vformat("dev_set: 없는 선수·판 밖 (%d · %d,%d)", uid, x, y));   // 판 밖 칸은 칸 표를 넘겨 써 게임이 꺼진다
 	s.players[uid].pos = cf::V2{ x, y };
 	if (s.players[uid].placed_order < 0)
 		s.players[uid].placed_order = uid;
@@ -734,6 +734,7 @@ void CardNative::dev_set(int uid, int x, int y, int stance) {
 }
 
 void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
+	ERR_FAIL_COND_MSG(owner >= cf::PLAYERS, vformat("dev_ball: 없는 선수 (%d)", owner));
 	ck::State &s = state;
 	s.phase = cf::PLAY;
 	s.turn_team = turn_team;
@@ -762,10 +763,10 @@ void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 �
 		return;
 	ck::Player &k = state.players[g];
 	k.dmg = 0;
-	const int def = ck::act_power(state, k, ck::U_STANCE);
+	const int def = ck::act_power(k, ck::U_STANCE);
 	if (hp > def)
 		k.bonus[ck::ST_DEF] += hp - def;
-	k.dmg = std::max(0, ck::act_power(state, k, ck::U_STANCE) - hp);
+	k.dmg = std::max(0, ck::act_power(k, ck::U_STANCE) - hp);
 }
 
 void CardNative::dev_pos(int uid, int position) {
