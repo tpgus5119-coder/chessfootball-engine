@@ -15,7 +15,7 @@ namespace cf {
 namespace card {
 
 constexpr int WIN_GOALS = 2;          // 먼저 2골이면 승리
-constexpr int TURN_CAP = 300;         // 두 팀 합 300차례가 되면 끝 — 골 많은 팀 승 · 같으면 게임은 골든골·자가학습은 무승부 (망 입력엔 남은 차례를 안 넣는다 — 시간 끌기 방지)
+constexpr int TURN_CAP = 300;         // 두 팀 합 300차례가 되면 끝 — 골 많은 팀 승 · 같으면 골든골 — 게임·자가학습 같음 (자가학습만 500차례 상한에 무승부 · gen3 CF_GOLD_CAP) (망 입력엔 남은 차례를 안 넣는다 — 시간 끌기 방지)
 enum CardType { C_KICK = 0, C_MOVE = 1, C_SHOT = 3 };   // act_range 의 범위 종류 — C_KICK = 패스 · C_SHOT = 슛 (범위는 같다 · 3 = 화면 번호)
 enum Role { R_ATK = 0, R_DEF = 1 };   // 공 가진 팀 = 공격
 constexpr int CARD_POOL_N = POOL_N;   // 드래프트 풀 직업 8 (12-25)
@@ -26,12 +26,15 @@ constexpr int BASE_KICK = 5, BASE_DEF = 4, BASE_MOVE = 4;   // 킥(패스·슛) 
 constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동·태세마다 1 · 0 = 행동 불가
 // 골키퍼 = 그 순간 자기 골대 칸에 선 선수: 그 선수 디펜스(태세 존 힘과 같은 셈 · 깎인 양 뺀 값) = 골대 체력 · 비면 0 (닿는 슛 = 골) · 골대 칸 = 공·사람이 지나가고 태세도 되는 보통 칸, 하나뿐인 예외 = 상대 골대로는 슛만 (12-16)
 
-// 수 종류 — 번호는 화면(ui/card_match.gd)·망 수 번호와 같다. 6·7·8 = 빈 번호
+// 수 종류 — 번호는 화면(ui/card_match.gd)·망 수 번호와 같다
 // A_MOVE 의 dest 가 자기 골대 칸이면 골대로 들어감 (공 없는 이동만 · 골대 두 칸 = 한 자리 · dest = 대표 칸 goal_tile k0)
 // A_STANCE = 태세 (공 없는 팀만 · 제자리 · 체력 1 · 켠 태세에 한 번 더 = 끄기 — 행동도 체력도 안 씀): 존·태클(디펜스).
 // 스크린 = 존 칸에 공 없는 상대가 서 있는 동안 그 칸만 존이 아님 (태세는 그대로)
 // 풀림: 경합에서 짐 · 드리블·패스·슛 · 공이 상대 팀으로 넘어감(양 팀 모두) · 켠 태세의 체력 0. 이겨서 공을 뺏은 선수 = 버티는 힘이 차이만큼
-enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE };
+// A_END = 그만 (12-27 두 행동): 이번 차례에 하나라도 둔 뒤 남은 행동 없이 차례 끝 — 행동도 체력도 안 씀 · uid = 우리 공 임자, 공이 우리 것이 아니면 놓인 우리 선수 가운데 첫 번호 · dest = 그 선수 칸
+enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_STANCE, A_PLACE, A_END };
+// 한 차례에 쓴 행동 (State.used · spec 3.3): 공 없는 행동(이동·태세) · 공 행동(드리블·패스·슛)
+constexpr int USED_FREE = 1, USED_BALL = 2;
 // 대표 행동 기록 칸 (State.rep) — career.gd REP_KEYS 차례와 같다
 enum Rep { REP_GET = 0, REP_FWD_DRIBBLE, REP_MOVE3, REP_OWNER_ADJ, REP_DEF_WIN, REP_DEF2, REP_SHOT_OK, REP_N };
 
@@ -61,7 +64,7 @@ struct State {
 	int turn_team = -1;
 	int ball_owner = -1;
 	int turn_count = 0;
-	int extra = -1;        // 뺏은 선수 한 번 더 (spec 3.3 · 12-27): 자기 팀 차례에 공을 뺏은 선수 uid — 그 선수만 드리블·패스·슛 하나 더, 또는 제자리 = 그만 (−1 = 없음)
+	int used = 0;          // 이번 차례에 쓴 행동 (USED_FREE | USED_BALL · spec 3.3 · 12-27): 공 가진 팀 = 공 없는 행동 1 + 공 행동 1 (순서 자유) · 차례가 바뀌면 0
 	int winner = -1;   // GAME_OVER에서 −1 = 무승부
 	int redeploy = 0;  // 1 = 선수단이 정해져 놓기만 (set_lineup) · 0 = 드래프트
 	V2 half_pos[PLAYERS];   // 경기 시작 대형 — 골 뒤 돌아간다
@@ -147,6 +150,7 @@ extern thread_local std::vector<Event> *g_events;
 extern thread_local const std::vector<V2> *g_path;   // 유저가 그린 길 · 스레드마다 따로 (nullptr = 엔진이 고른다)
 
 void enumerate_actions(const State &s, std::vector<Action> &out);
+bool in_box(int team, V2 t);   // 그 팀 박스 칸인가 (골대 칸 포함)
 int shot_tiles(const State &s, const Player &p, V2 out[GOAL_N]);   // 슛이 이기는 길로 닿는 골대 칸 (화면 · 열거)
 bool path_can_continue(const State &s, int t, int uid, const std::vector<V2> &p);   // 그리는 중인 길(화면): 이어진 칸 · 범위 안 · 가장 센 힘으로 이어 갈 수 있나
 bool apply_action(State &s, const Action &a);
@@ -156,7 +160,7 @@ void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>>
 // 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」 — 셈은 열거·apply 와 같은 함수):
 //   ok = 그 수가 합법 수인가 (길 없음 = enumerate_actions 에 있음 · 길 있음 = 그 길로 apply 됨) · reason = 처음 걸리는 것 (ok 면 "")
 //   힘: "zone"(존 — 이동·드리블·땅볼 길·받는 칸·공중볼 떨어지는 칸) · "body"(몸 통과) — need = 이기려면 있어야 하는 처음 힘 · have = 그 길 처음 힘 · at = 처음 지는 칸 · block = 그 길에서 겨룬 존·몸 칸 · by = 처음 지는 칸에서 겨룬 상대
-//   규칙: "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "키퍼" · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · "기타"(시험 0)
+//   규칙: "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "골키퍼 먼저"(공 임자가 자기 박스 안 = 그 선수의 공 행동만) · "쓴 행동"(그 종류를 이번 차례에 이미 씀) · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · "기타"(시험 0)
 //   path = 기준 길 (주어진 길 · 없으면 처음 힘 − need 가 가장 큰 길 = 가장 덜 지는 길)
 struct WhyNot {
 	bool ok = false;

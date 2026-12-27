@@ -6,13 +6,14 @@
 //     CF_PLACE_SEARCH(기본 1 — 12-13 판 중간 시작 빼고 모든 판 · 판당 시간 +6 %) 몫의 판은 배치 단계도 탐색해 기록 · 나머지 판의 CF_GAME_FORM(기본 0.5) 몫 = 게임 대형(전술 포메이션) 킥오프 · CF_TAC(기본 0.3) = 팀마다 전술 대본 확률
 //     전술 팀 수는 탐색이 팀 모양(마디 값)·임무 덤(가지 보상)을 더한 개선 정책을 정책 목표로 남긴다 — 망 입력의 전술·임무 칸과 함께 망이 전술·임무를 직접 배운다 (12-13)
 //   gen3 --tables <파일> = 거울·판 입력 표를 써 두고 끝 (tools/az/train.py 가 읽는다)
-//   점수: 승 +1 · 무 0 · 패 −1 (엔진 규칙 — 2골 먼저 또는 TURN_CAP 차례에 골 많은 팀 · 같으면 무승부 — 자가학습 판은 golden 0)
+//   점수: 승 +1 · 무 0 · 패 −1 (엔진 규칙 — 2골 먼저 또는 TURN_CAP 차례에 골 많은 팀 · 같으면 골든골 = 실제 게임과 같음 · 단 CF_GOLD_CAP(기본 500) 차례에도 같으면 무승부 — 한 판이 끝없이 길어지지 않게 · CF_GOLD_CAP 0 = 옛 규칙(300차례 같으면 무승부))
 //   학습 방법: 위아래 거울은 학습기가 한다(국면마다 정확한지 표시 — game 맨 위 비트) · 표본 무게 = 정책 놀람(풀탐색만) · 판 중간 시작 CF_BRANCH(기본 0.15) · 앞 12수 정책 표본 · 가치 목표 λ 0.7 · 보조 목표(공 얻음·잃음·골)
 //   stderr 끝 줄 #gen3 …
 #include "../src/card_az.h"
 #include "../src/card_tactic.h"
 #include "puzzle.h"
 static const long long PUZ_CAP = 300000;   // 다 세기 한 번 셈 상한 (넘치면 문제로 안 씀)
+static const int SCAN_GOAL = 3, SCAN_THREAT = 1;   // 깊이 = 팀 차례 (12-27 두 행동): 골 = 이번·상대·다음 우리 차례 · 위협 = 상대의 그 차례
 
 #include <algorithm>
 #include <cmath>
@@ -187,6 +188,7 @@ int main(int argc, char **argv) {
 	constexpr double LAMBDA = 0.7, MISS_V = 1.0;   // 가치 목표 λ · 「가치가 크게 틀림」 문턱
 	std::vector<az::Rec> fout;
 	long long snap_n[5] = {}, br_games = 0, br_kind[5] = {}, place_games = 0;
+	const int gold_cap = int(envf("CF_GOLD_CAP", 500));   // 골든골 상한 차례 (12-27 A안 — 0 = 골든골 끔)
 	const double place_frac = envf("CF_PLACE_SEARCH", 1.0);   // 배치를 탐색해 배우는 판 몫 (12-13 대표님 「배치도 마스터」 — 모든 판)
 	const double gform_frac = envf("CF_GAME_FORM", 0.5);   // 배치 탐색이 아닌 판 가운데 게임 대형(전술 포메이션) 킥오프 몫 (12-14) — 나머지 = random_prematch
 	const double tac_pick = fnet.loaded() ? envf("CF_TAC_PICK", 0.0) : 0.0;   // (망 없음 = 손평가 판이면 안 고름 — 빈 망을 읽어 죽던 것 12-27) 전술 켠 팀이 망 가치로 전술을 고르는 몫 (12-23)
@@ -201,6 +203,7 @@ int main(int argc, char **argv) {
 		az::g_branch_pick = pick_k<1>;
 	const double draft_frac = envf("CF_DRAFT", 0.01);   // 배치 탐색 판 가운데 드래프트(선수 고르기 = 조합도 수로) 몫 (12-23 「전부 마스터」)
 	long long gform_games = 0;
+	long long gold_n = 0, gold_turns = 0, gold_max = 0, gold_cut = 0;   // 골든골 판 수·더 간 차례 합·최대·상한 비김
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
 	// 판 중간 시작 후보 — 0 가치가 크게 틀림 · 1 골 직전 · 2 공 뺏긴 직후 · 3 이번 차례 안 반드시 골(다 셈) · 4 상대 다음 차례 반드시 골 위협(다 셈) (갈래마다 저수지 표본 하나)
@@ -260,6 +263,7 @@ int main(int argc, char **argv) {
 			s = pool[bsrc];   // 판 중간 시작
 			br_games++, br_kind[bsrc]++;
 		}
+		s.golden = gold_cap > TURN_CAP;   // 골든골 (판 중간 시작 판도 같은 규칙)
 		lg_games += vs_league;
 		rest_in_goal(s);
 		// 전술 고르기도 배움 (12-23 「전부 마스터」): 전술 켠 팀은 tac_pick 몫만큼 망 가치가 가장 높은 전술을 고른다
@@ -300,13 +304,17 @@ int main(int argc, char **argv) {
 		int lost[2] = { -99, -99 }, won[2] = { -99, -99 }, lured[2] = {};
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
 		const int crit_until = bsrc >= 3 ? s.turn_count + 2 : -1;   // 문제 국면 시작 판 = 처음 두 차례는 깊게
+		bool went_gold = false;
 		int scan_turn = -1, scan_team = -1;   // 다 센 차례 (끝나면 상대 위협도 셈)
 		State scan_s;
-		while (s.phase != GAME_OVER && guard++ < 4000) {   // 300차례 × (행동 하나 + 한 번 더) 넉넉히   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
-			if (scan_turn >= 0) {   // 다 센 수를 둔 뒤 (12-27 한 수 = 행동 하나): 상대가 3수 안 반드시 넣으면 막기 문제 = 그 수 앞 판
+		while (s.phase != GAME_OVER && guard++ < 4000) {
+			went_gold |= s.turn_count >= TURN_CAP;   // 300차례에 같아 골든골로 이어짐 (같지 않으면 그 차례 clock 이 이미 끝냈다)
+			if (s.golden && s.turn_count >= gold_cap)
+				s.golden = 0;   // 골든골 상한 — 이 차례가 끝나면 엔진 clock 이 비김으로 끝낸다   // 300차례 × (행동 하나 + 한 번 더) 넉넉히   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
+			if (scan_turn >= 0 && (s.turn_count != scan_turn || s.phase != cf::PLAY)) {   // 다 센 판의 차례가 끝난 뒤 (12-27 두 행동 — 깊이는 팀 차례): 상대가 그 차례에 반드시 넣으면 막기 문제 = 다 센 판
 				puz::Count c;
 				c.cap = PUZ_CAP;
-				if (s.phase == cf::PLAY && s.turn_team == 1 - scan_team && puz::threat(s, scan_team, 3, c) && !c.over()) {
+				if (s.phase == cf::PLAY && s.turn_team == 1 - scan_team && puz::threat(s, scan_team, SCAN_THREAT, c) && !c.over()) {
 					puz_hit[1]++;
 					if (rb.next() % (unsigned long long)(++snap_n[4]) == 0)
 						pool[4] = scan_s;
@@ -314,12 +322,12 @@ int main(int argc, char **argv) {
 				puz_nodes += c.nodes;
 				scan_turn = -1;
 			}
-			if (puz_scan > 0.0 && s.phase == cf::PLAY && rb.unit() < puz_scan) {   // 수 하나 다 세기: 3수 안 강제 골
+			if (scan_turn < 0 && puz_scan > 0.0 && s.phase == cf::PLAY && rb.unit() < puz_scan) {   // 판 하나 다 세기: 다음 우리 차례까지(SCAN_GOAL 차례) 강제 골
 				puz_scans++;
 				scan_turn = s.turn_count, scan_team = s.turn_team, scan_s = s;
 				puz::Count c;
 				c.cap = PUZ_CAP;
-				if (puz::forced_goal(s, s.turn_team, 3, c)) {
+				if (puz::forced_goal(s, s.turn_team, SCAN_GOAL, c)) {
 					puz_hit[0]++;
 					if (rb.next() % (unsigned long long)(++snap_n[3]) == 0)
 						pool[3] = s;
@@ -432,7 +440,9 @@ int main(int argc, char **argv) {
 		for (int k = 0; k < 2; k++)
 			if (tac[k] >= 0 && tac[1 - k] < 0 && !vs_league)   // 전술 팀 대 전술 없는 팀 (같은 망) 성적
 				tac_games[tac[k]]++, tac_win[tac[k]] += win == k, tac_loss[tac[k]] += win == 1 - k;
-		capped += s.turn_count >= TURN_CAP;   // 차례 상한으로 끝난 판
+		capped += s.turn_count >= TURN_CAP;   // TURN_CAP 차례까지 간 판 (골든골 판 포함)
+		if (went_gold)
+			gold_n++, gold_turns += s.turn_count - TURN_CAP, gold_max = std::max<long long>(gold_max, s.turn_count - TURN_CAP), gold_cut += win == -1;
 		(win == HOME ? home : win == AWAY ? away : draws)++;
 		if (vs_league)
 			lg_win += win == learner, lg_loss += win != -1 && win != learner;
@@ -458,8 +468,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld bpuz=%lld bthreat=%lld pscan=%lld phit=%lld pthreat=%lld crit=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld bpuz=%lld bthreat=%lld pscan=%lld phit=%lld pthreat=%lld crit=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld gold=%lld gturns=%lld gmax=%lld gcut=%lld\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2], br_kind[3], br_kind[4], puz_scans, puz_hit[0], puz_hit[1], crit_moves,
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1]);
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1], gold_n, gold_turns, gold_max, gold_cut);
 	return 0;
 }

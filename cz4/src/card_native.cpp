@@ -91,7 +91,7 @@ void CardNative::note() {
 		return;
 	const int g = state.goals[0] + state.goals[1];
 	if (g != goal_sum)
-		goal_sum = g, goal_mark = seen.size();
+		goal_sum = g, goal_mark = state.turn_count;
 	seen.push_back(ck::az::pos_key(state));
 }
 
@@ -192,7 +192,7 @@ Dictionary CardNative::get_state() const {
 	d["ball_owner"] = s.ball_owner;
 	d["role_phase"] = Array::make(ck::az::phase_of(s, cf::HOME), ck::az::phase_of(s, cf::AWAY));   // 팀마다 임무 국면 (0 공격 · 1 수비 · 2 공격 전환 · 3 수비 전환) — 바뀌면 임무가 새로 정해짐 (12-12 「국면 바뀔 때만」)
 	d["turn_count"] = s.turn_count;
-	d["extra"] = s.extra;   // 뺏은 선수 한 번 더 — 지금 이 uid 만 둘 수 있다 (제자리 = 그만 · −1 = 없음)
+	d["used"] = s.used;   // 이번 차례에 쓴 행동 (1 공 없는 행동 | 2 공 행동)
 	d["half_turn"] = s.turn_count;   // 경기 차례 수 (turn_count 와 같은 값)
 	d["winner"] = s.winner;
 	d["half"] = 1;   // 늘 1
@@ -621,8 +621,8 @@ PackedInt32Array CardNative::roles(int team, int phase) const {
 
 // exclude_uid >= 0 (선수 모드 동료): 그 선수(유저)의 수는 두지 않는다 —
 // 뿌리 후보에서 그 선수 수를 빼고 탐색한다 · only_uid >= 0 (유저가 동료 하나를 짚음): 그 선수의 수만 (az::Params uid_mask — 같은 탐색 · 같은 망)
-// 막힘 문턱: 골 없이 이만큼 수(두 팀 합 · 약 60차례)가 지나면 AI 탐색에 Gumbel 무작위 — 되풀이 피하기만으로는 600차례 넘게 골 없는 판이 남는다
-static constexpr size_t STALL_PLIES = 120;
+// 막힘 문턱: 골 없이 이만큼 차례(두 팀 합)가 지나면 AI 탐색에 Gumbel 무작위 — 되풀이 피하기만으로는 600차례 넘게 골 없는 판이 남는다
+static constexpr int STALL_TURNS = 120;
 
 // 선수 모드 동료가 유저(user)에게 주는 패스:
 // ① 유저가 방금 준 공을 받은 선수는 곧바로 되돌려주지 않는다 (같은 자리 왔다 갔다) — 다른 수가 있으면 그 가운데 개선 정책이 가장 높은 수
@@ -664,7 +664,7 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 	p.root_all = sims >= 64;   // 자가학습과 같은 탐색 (합법 수를 모두 한 번 본 뒤 후보를 고름) · 시험의 얕은 탐색은 빠르게
 	p.max_ms = ck::az::SEARCH_MS;
 	const ck::az::MoveClock clock(ck::az::MOVE_MS);   // 대표님 「1초까지」 — 다시 찾기·의미 있는 수 고르기까지 한 수 전체
-	p.gumbel = seen.size() - goal_mark >= STALL_PLIES;   // 골 없이 오래(막힘) = Gumbel 탐색 (시드로 결정 — 온라인도 같은 결과)
+	p.gumbel = state.turn_count - goal_mark >= STALL_TURNS;   // 골 없이 오래(막힘) = Gumbel 탐색 (시드로 결정 — 온라인도 같은 결과)
 	if (!g_card_net.loaded())
 		p.top_m = 1 << 20;   // 망 없음(손평가): 수 점수가 모두 0 이라 상위 16 = 목록 앞 16개뿐 — 뿌리 수를 모두 본다
 	p.style_team = state.turn_team;   // 두는 팀의 전술 (두 팀 따로)
@@ -737,7 +737,7 @@ PackedInt32Array CardNative::ai_order(int sims, int seed) const {
 
 static_assert(std::is_trivially_copyable<ck::State>::value, "자동 저장은 State 를 바이트로 옮긴다");
 static_assert(std::has_unique_object_representations_v<ck::State>, "State 에 채움 바이트가 없어야 한다 (탐색이 바이트로 견준다)");
-static constexpr uint32_t SAVE_MAGIC = 0x53564333u;   // "3CVS" (12-27 한 차례 행동 하나 · 버팀 닳음 — 옛 판은 규칙이 달라 안 연다) — State 꼴이 바뀌면 크기로 걸러진다
+static constexpr uint32_t SAVE_MAGIC = 0x53564334u;   // "4CVS" (12-27 공 없는 행동 1 + 공 행동 1 · 버팀 닳음 — 옛 판은 규칙이 달라 안 연다) — State 꼴이 바뀌면 크기로 걸러진다
 
 PackedByteArray CardNative::save_state() const {
 	PackedByteArray b;
@@ -760,7 +760,7 @@ bool CardNative::load_state(const PackedByteArray &b) {
 	keeper_tally = ck::az::KeeperJobs();
 	last_events.clear();
 	seen.clear();   // 불러온 판부터 다시 센다
-	goal_mark = 0, goal_sum = state.goals[0] + state.goals[1];
+	goal_mark = state.turn_count, goal_sum = state.goals[0] + state.goals[1];
 	fed_from = fed_to = -1;
 	note();
 	return true;
@@ -789,7 +789,7 @@ void CardNative::dev_ball(int owner, int x, int y, int turn_team) {
 	keeper_tally.reset();
 	s.phase = cf::PLAY;
 	s.turn_team = turn_team;
-	s.extra = -1;
+	s.used = 0;
 	for (ck::Player &q : s.players)
 		q.acted = 0;   // 판을 새로 짬 = 새 차례
 	(void)x, (void)y;   // 화면이 넘기는 칸 자리 — 안 씀

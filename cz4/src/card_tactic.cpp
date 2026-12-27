@@ -241,7 +241,7 @@ static bool shot_scores(const State &s, int team) {
 		return false;
 	const int opp = 1 - team, bo = s.ball_owner;
 	State t = s;
-	t.turn_team = opp, t.keeper = t.extra = -1;
+	t.turn_team = opp, t.keeper = -1, t.used = 0;
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
 	g_events = nullptr, g_path = nullptr;
@@ -391,7 +391,7 @@ bool keeper_out(const State &s, int uid, V2 d, bool strong) {
 	ok = ok && u.phase == PLAY && u.ball_owner == uid;
 	if (ok) {
 		std::vector<Action> v;
-		u.turn_team = team, u.extra = -1;   // 패스는 한 번 더나 다음 차례 — 그 판에 앞 동료에게 패스 길이 있나만 본다
+		u.turn_team = team, u.used = 0;   // 패스는 이번이나 다음 차례 — 그 판에 앞 동료에게 패스 길이 있나만 본다
 		enumerate_actions(u, v);
 		ok = std::any_of(v.begin(), v.end(), [&](const Action &a) { return a.t == A_PASS && a.uid == uid && depth(team, a.dest) > bd; });
 	}
@@ -421,12 +421,14 @@ static bool keeper_finish(const State &s, Action &a, unsigned uid_mask) {
 	return ok;
 }
 int keeper_meaning(const State &s, const Action &a) {
-	if (a.uid < 0 || a.uid >= PLAYERS || g_slot1[a.uid] != 1 || s.phase != PLAY)
+	if (a.t == A_END || a.uid < 0 || a.uid >= PLAYERS || g_slot1[a.uid] != 1 || s.phase != PLAY)
 		return -1;   // 키퍼 수 아님
 	const Player &p = s.players[a.uid];
 	const int team = p.team;
-	if (s.ball_owner == a.uid)
-		return a.t == A_PASS ? 3 : 0;
+	if (s.ball_owner == a.uid) {   // 골키퍼 먼저 (12-27) — 박스 안에서는 킥이든 드리블이든 공을 박스 밖으로 내보내는 수면 뜻 있음
+		const bool boxed = in_box(team, p.pos);
+		return a.t == A_PASS || (boxed && (a.t == A_SHOT || (a.t == A_DRIBBLE && !in_box(team, a.dest)))) ? 3 : 0;
+	}
 	if (a.t == A_STANCE && is_goal_of(team, p.pos))
 		return p.tai ? 0 : 4;   // 골대 태세 = 뜻 있는 수
 	if (a.t == A_MOVE) {
@@ -521,7 +523,7 @@ MFeat meaning_feat(const State &s, int T) {
 	for (int t = 0; t < 2; t++) {
 		memset(seen, 0, sizeof(seen));
 		State o = s;
-		o.turn_team = t, o.extra = -1;
+		o.turn_team = t, o.used = 0;
 		enumerate_actions(o, v);
 		for (const Action &a : v) {
 			if (a.t == A_SHOT)
@@ -645,7 +647,7 @@ static bool meaning_null_cached(const State &s, const Action &a) {
 }
 static bool m_real(int cls) { return cls == MN_SHOTG || cls == MN_GAIN || cls == MN_REAL; }
 bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask) {
-	if (!g_meaning_rule || s.phase != PLAY)
+	if (!g_meaning_rule || s.phase != PLAY || a.t == A_END)   // 그만 = 체력을 아끼는 선택
 		return false;
 	const int T = s.turn_team;
 	const int km = keeper_meaning(s, a);
@@ -1260,12 +1262,6 @@ bool role_act_ok(const State &s, int tac, int role, const Action &a) {
 }
 
 // ---------- 키퍼 임무를 해냈나 (12-16 대표님 — 모든 전술 같은 판정) ----------
-static bool foe_near(const State &s, int k) {
-	for (const Player &q : s.players)
-		if (q.placed() && q.team != s.players[k].team && manhattan(q.pos, s.players[k].pos) == 1)
-			return true;
-	return false;
-}
 void KeeperJobs::reset() {
 	for (Man &m : man)
 		m = Man();
@@ -1274,15 +1270,8 @@ void KeeperJobs::reset() {
 void KeeperJobs::close(int team) {
 	for (int u = team * PER_TEAM; u < (team + 1) * PER_TEAM; u++) {
 		had[u] += man[u].had, done[u] += man[u].done;
-		man[u].had = man[u].done = man[u].held = false;
+		man[u].had = man[u].done = false;
 	}
-}
-void KeeperJobs::near_ball(const State &s) {
-	const int k = s.ball_owner;
-	if (s.phase != PLAY || k < 0 || s.goalie(s.players[k].team) != k || !foe_near(s, k))
-		return;
-	man[k].had = man[k].lure = true;
-	man[k].held = man[k].held || s.turn_team != s.players[k].team;
 }
 void KeeperJobs::see(const State &s) {
 	if (s.phase == GAME_OVER) {
@@ -1293,12 +1282,9 @@ void KeeperJobs::see(const State &s) {
 	if (s.phase != PLAY || s.turn_count == tc)
 		return;
 	tc = s.turn_count;
-	const int T = s.turn_team, k = s.goalie(T);
-	if (k >= 0 && s.ball_owner == k && man[k].held)   // ④ 곁에 온 상대에게서 상대 차례 내내 공을 지킴
-		man[k].done = true;
+	const int T = s.turn_team;
 	close(T);
-	out0[T] = k;
-	near_ball(s);
+	out0[T] = s.goalie(T);
 }
 void KeeperJobs::act(const State &s, const Action &a, const State &t) {
 	const int T = s.players[a.uid].team, b = s.ball_owner, n = t.ball_owner, g = s.goalie(1 - T);
@@ -1308,7 +1294,7 @@ void KeeperJobs::act(const State &s, const Action &a, const State &t) {
 		man[g].done = man[g].done || !goal;
 	}
 	if (a.t == A_PASS && b == a.uid && n >= 0 && n != b && t.players[n].team == T) {
-		if (s.goalie(T) == b && (man[b].fed || man[b].lure))   // ② 백패스를 이어 줌 · ④ 끌어들인 뒤 패스로 벗어남
+		if (s.goalie(T) == b && man[b].fed)   // ② 백패스를 이어 줌
 			man[b].done = true;
 		if (t.goalie(T) == n)
 			man[n].had = man[n].fed = true;
@@ -1319,9 +1305,7 @@ void KeeperJobs::act(const State &s, const Action &a, const State &t) {
 		man[a.uid].done = man[a.uid].done || n == a.uid;
 	}
 	if (b >= 0 && n != b)
-		man[b].fed = man[b].lure = false;
-	if (!goal)
-		near_ball(t);
+		man[b].fed = false;
 }
 
 // 임무 묶음 — spec 9.1 전술별 이름 표(사용자 승인 「그 표대로 ㄱ」)의 수비 / 미드 / 공격 칸을 따르고, 표에 없는 임무는 근거 문서(전술근거 2-2)로:
@@ -1695,7 +1679,7 @@ void set_tac_slider(int tac, int i, float v) {
 
 uint32_t pos_key(const State &s) {
 	Fnv f;
-	f.i(s.phase); f.i(s.turn_team); f.i(s.extra); f.i(s.ball_owner); f.i(s.keeper);
+	f.i(s.phase); f.i(s.turn_team); f.i(s.used); f.i(s.ball_owner); f.i(s.keeper);
 	for (int t = 0; t < 2; t++)
 		f.i(s.goals[t]);
 	for (const Player &p : s.players)   // 칸만 (체력·태세·버티는 힘은 뺌 — 그것만 다른 판을 돌아도 같은 판으로 본다)

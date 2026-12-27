@@ -60,7 +60,7 @@ static void add_hints(const State &s, int team, NetInput &in, const std::vector<
 		} else {
 			State o = s;
 			if (t != s.turn_team)
-				o.turn_team = t, o.extra = -1;
+				o.turn_team = t, o.used = 0;
 			enumerate_actions(o, v);
 			a = &v;
 		}
@@ -138,7 +138,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_MARKED + rel * NF, q, team);
 		if (q.acted)   // 팀의 지난 차례에 행동함 = 다음 회복 없음 (행동 수 2번 자리는 늘 0)
 			addp(in, OFF_ACTED + (rel * 2) * NF, q, team);
-		if (s.extra == q.uid)   // 뺏은 선수 한 번 더 (지금 이 선수만 둘 수 있음)
+		if (s.used == USED_FREE && s.ball_owner == q.uid && q.team == s.turn_team)   // 공 없는 행동을 쓰고 공 행동이 남은 공 임자 (이 선수만 둘 수 있음)
 			addp(in, OFF_AUT + rel * NF, q, team);
 		for (int t = 0; t < std::min(WEAR_N, q.wear / std::max(1, HOLD_WEAR)); t++)   // 버팀 닳음 눈금 (CFZI)
 			addp(in, OFF_WEAR + (rel * WEAR_N + t) * NF, q, team);
@@ -200,6 +200,12 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 		for (int t = 0; t < 2; t++)
 			if (s.tturn[t] == 0)
 				add(in, OFF_GLOB2 + 4 + (t == team ? 0 : 1), 0);
+	if (s.phase == PLAY && team == s.turn_team) {   // 이번 차례에 쓴 행동 (CFZJ · 두 행동 규칙)
+		if (s.used & 1)
+			add(in, OFF_USED, 0);
+		if (s.used & 2)
+			add(in, OFF_USED + 1, 0);
+	}
 	add_hints(s, team, in, team == s.turn_team ? acts : nullptr);
 	float *d = in.dense;
 	d[0] = s.phase == PLACEMENT;
@@ -269,6 +275,8 @@ int action_index(const State &s, const Action &a) {
 		return OFF_SHOT + (a.strong ? NT : 0) + src;
 	if (a.t == A_STANCE)   // 태세 = 제자리 (공 없는 팀만)
 		return a.dest == at ? OFF_STANCE_A + src : -1;
+	if (a.t == A_END)   // 그만 = 공 임자의 제자리 태세 칸 · 공이 우리 것이 아니면 그 선수의 슛 칸 (둘 다 그때는 없는 수)
+		return (s.ball_owner == a.uid ? OFF_STANCE_A : OFF_SHOT) + src;
 	const int dst = canon(a.dest, team);
 	if (dst < 0 || (a.t != A_MOVE && a.t != A_DRIBBLE && a.t != A_PASS))
 		return -1;
@@ -396,7 +404,9 @@ static const Mirror g_mirror = [] {
 		m.glob[i] = int16_t(g++);
 	for (int i = OFF_COMBO; i < G_SPARSE; i++)
 		m.glob[i] = int16_t(g++);
-	for (int i = OFF_UPL; i < H_SPARSE; i++)   // CFZH 안 놓인 선수 성장 — 맨 뒤
+	for (int i = OFF_UPL; i < H_SPARSE; i++)   // CFZH 안 놓인 선수 성장
+		m.glob[i] = int16_t(g++);
+	for (int i = OFF_USED; i < SPARSE; i++)   // CFZJ 쓴 행동 — 맨 뒤
 		m.glob[i] = int16_t(g++);
 	m.globs = g;
 	for (int i = 0; i < SPARSE; i++)
@@ -480,8 +490,9 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	const bool mid = CAGE_HINT && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
 	const bool gfm = CAGE_HINT && head[0] == G_MAGIC;   // CFZG: 안 놓인 선수 성장 칸만 없음 = 무게 0
 	const bool hfm = CAGE_HINT && head[0] == H_MAGIC;   // CFZH: 버팀 닳음 판만 없음 = 무게 0 (+ 옛 규칙 칸 고침 — 아래)
+	const bool ifm = CAGE_HINT && head[0] == I_MAGIC;   // CFZI: 쓴 행동 칸 넷만 없음 = 무게 0 (OFF_AUT 판 뜻 = 「공 없는 행동 뒤 공 행동이 남은 공 임자」 — 옛 「뺏고 한 번 더」와 같은 꼴이라 무게 그대로)
 	const int na_f = legacy ? old::NA : prev ? PREV_ROWS : ROWS, na_old = OFF_PLACE + NPOS * NPL;
-	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : gfm ? G_MAGIC : hfm ? H_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : gfm ? G_SPARSE : hfm ? H_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
+	if (head[0] != (legacy ? old::MAGIC : prev ? PREV_MAGIC : mid ? MID_MAGIC : gfm ? G_MAGIC : hfm ? H_MAGIC : ifm ? I_MAGIC : MAGIC) || head[2] != (legacy ? old::SPARSE : prev ? PREV_SPARSE : mid ? MID_SPARSE : gfm ? G_SPARSE : hfm ? H_SPARSE : ifm ? I_SPARSE : SPARSE) || head[1] != 1 || head[3] != DENSE || head[6] != (legacy ? old::NA : prev ? na_old : NA) ||
 			head[5] <= 0 || head[5] > 1024 || head[7] != 1 || head[8] < 1 || head[8] > 16 || head[9] < 4 || head[9] > 128)
 		return false;
 	h2 = head[5];
@@ -489,7 +500,7 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	blocks = head[8];
 	ch = head[9];
 	const Mirror &m = mirror();
-	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : mid ? size_t(m.globs - 2 * COMBO_N - UPL_N) : gfm ? size_t(m.globs - UPL_N) : size_t(m.globs);
+	const size_t C = size_t(ch), G0 = size_t(OFF_MARKED - OFF_UNPLACED), G = legacy || prev ? G0 : mid ? size_t(m.globs - 2 * COMBO_N - UPL_N - USED_N) : gfm ? size_t(m.globs - UPL_N - USED_N) : hfm || ifm ? size_t(m.globs - USED_N) : size_t(m.globs);
 	bool good = takev(ws, (legacy ? old::SPARSE - G0 : prev ? PREV_SPARSE - G0 : (size_t(m.planes) - (mid ? 4 : 0) - (mid || gfm || hfm ? 2 * WEAR_N : 0)) * NF) / NF * 9 * C) && takev(wg, (G + DENSE) * C) && takev(bs, C);
 	if (good)
 		wg.insert(wg.begin() + long(G * C), (size_t(m.globs) - G) * C, 0.0f);   // 새 칸 없는 입력은 숫자 입력 앞

@@ -78,10 +78,10 @@ bool role_ok(const State &s, int tac, int role, int uid, V2 dest);
 bool role_act_ok(const State &s, int tac, int role, const Action &a);
 // 자리 임무를 지금 칸에서 해내고 있나 (12-12 — 퀘스트는 우리 차례가 끝날 때 이것으로 셈 · 가만히 지킨 것도 1) · 공 임자 임무 = false
 bool role_hold_ok(const State &s, int tac, int role, int uid);
-// **키퍼 임무 셈** (12-16 대표님 「키퍼 임무는 니 추천대로 해라」 — 모든 전술 같은 판정): 골대 칸 선수가 넷 중 하나를 하면 해냄 —
-//   ① 골대에 닿은 슛을 막음 ② 동료에게 받은 공(백패스)을 동료에게 이음 ③ 골대에서 나가 상대 공을 뺏음 ④ 골대 칸에서 공을 쥔 채 상대가 곁(1칸)에 온 뒤 상대 차례를 넘겨 지키거나 패스로 벗어남
-//   세는 단위 = 우리 차례 + 다음 상대 차례 (선방은 상대 차례에 나온다) · 네 길 중 할 일이 하나도 없던 바퀴 = 안 셈 (had 그대로)
-//   할 일 있음 = 슛이 골대에 닿음 · 백패스를 받음 · 골대에서 공 임자 곁까지 나감 (뺏을 수 있었는데 안 나간 것은 안 셈 — 골대를 지키는 것도 옳은 선택) · 공을 쥐었는데 상대가 곁에 옴
+// **키퍼 임무 셈** (12-16 대표님 「키퍼 임무는 니 추천대로 해라」 — 모든 전술 같은 판정): 골대 칸 선수가 셋 중 하나를 하면 해냄 —
+//   ① 골대에 닿은 슛을 막음 ② 동료에게 받은 공(백패스)을 동료에게 이음 ③ 골대에서 나가 상대 공을 뺏음
+//   세는 단위 = 우리 차례 + 다음 상대 차례 (선방은 상대 차례에 나온다) · 세 길 중 할 일이 하나도 없던 바퀴 = 안 셈 (had 그대로)
+//   할 일 있음 = 슛이 골대에 닿음 · 백패스를 받음 · 골대에서 공 임자 곁까지 나감 (뺏을 수 있었는데 안 나간 것은 안 셈 — 골대를 지키는 것도 옳은 선택)
 // 쓰는 법 (CardNative): 판이 바뀔 때마다 see · 둔 수마다 act(앞 판, 수, 뒤 판)
 struct KeeperJobs {
 	int had[PLAYERS] = {}, done[PLAYERS] = {};   // 경기 누적 — 할 일 있던 바퀴 · 해낸 바퀴
@@ -90,11 +90,10 @@ struct KeeperJobs {
 	void act(const State &s, const Action &a, const State &t);
 
 private:
-	struct Man { bool had = false, done = false, fed = false, lure = false, held = false; };   // 이번 바퀴 할 일 · 해냄 · 백패스 받아 쥔 중 · 쥔 동안 상대가 곁에 옴 · 상대 차례에도 곁
+	struct Man { bool had = false, done = false, fed = false; };   // 이번 바퀴 할 일 · 해냄 · 백패스 받아 쥔 중
 	Man man[PLAYERS];
 	int out0[2] = { -1, -1 }, tc = -1;   // 우리 차례 시작 때 골대 선수 · 본 차례
 	void close(int team);
-	void near_ball(const State &s);
 };
 // 실점 위기 막기 (12-12 「실제 축구처럼」): team 이 수비일 때 위기를 막을 선수 0~2명 (uid · 위기 칸) — 대본은 그 선수만 임무 대신 막기 · 퀘스트는 그 차례 임무 셈에서 뺌
 int crisis_guards(const State &s, int team, int uid_out[2], V2 at_out[2]);
@@ -104,7 +103,7 @@ bool crisis_guard(const State &s, int uid);
 constexpr float GUARD_EPS = 0.15f;
 bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 // 키퍼는 의미 있는 수만 (12-12 사용자 「키퍼가 의미 없이 나가는 게 이상한 거임. 의미 있이 나가는 건 완전 좋지」 · AI 행동 — 규칙 아님 · 잠그지 않음):
-//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 4 골대로 돌아옴 · 5 나가 뺏기 (keeper_out)
+//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 자기 박스 안에서 슛·박스 밖으로 드리블 · 4 골대로 돌아옴 · 5 나가 뺏기 (keeper_out)
 //   keeper_pick = 고른 수가 0 이면 키퍼 수 아닌 것·의미 있는 키퍼 수 가운데 1수 값(망) 최선으로 바꿈 · 게임 ai_pick · gen3 · 측정 모두 crisis_pick 다음
 int keeper_of(const State &s, int team);   // 그 팀 키퍼 자리 선수 uid (자리 없음 = −1)
 // 키퍼 전진 = 나가 뺏기 (12-15 대표님 · 전술 막대 11 = 공 깊이 한도 · 0 = 안 나감): 키퍼 자리 선수 uid 가 칸 d 로 나가는 것이 뜻 있는 자리인가 — 조건·근거 = card_tactic.cpp
