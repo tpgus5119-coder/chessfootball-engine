@@ -18,7 +18,7 @@ namespace {
 
 // ---------- 전술 = 덤 하나씩 (12-27 대표님 · 카테만 둘) ----------
 //          뺏기면                                   가지면
-// 게겐     전원 태세를 켜고 공으로 달려들어 뺏기         (망만)
+// 게겐     전원 상대 진영 높은 줄에서 공으로 달려들어 뺏기        (망만)
 // 티키     (망만)                                   짧은 패스 · 공 없는 선수는 짧은 패스를 받을 수 있는 자리로
 // 카테     전원 뒤로 내려서 수비                       가장 빨리 슛
 // 균형     (망만)                                   (망만)
@@ -476,8 +476,8 @@ float phi(const State &s, int team, int tac) {
 		if (!field_of(q, team))
 			continue;
 		const int d = manhattan(q.pos, ball);
-		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 공으로 · 달려가 닿는 거리면 태세
-			v += (q.tai && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - float(d);
+		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 높은 줄(상대 진영까지 모자란 칸) + 공으로 · 달려가 닿는 거리면 태세
+			v += (q.tai && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - float(d) - float(std::max(0, W / 2 - depth(team, q.pos)));
 		else if (tac == 1 && ours)   // 티키 · 가지면: 짧은 패스(2칸 안)를 받을 수 있는 자리에 선 동료 — 위협적인 자리인지 안전한 자리인지는 망이 고른다
 			v += q.uid != s.ball_owner && d <= 2 && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
 		else if (tac == 2)   // 카테 · 뺏기면: 전원 뒤 1/3 로
@@ -567,7 +567,7 @@ bool ball_can_reach(const State &s, int uid, V2 d) {
 // 자리 표 (한 곳): [전술 + 1][자리] = 기본 묶음 · 홈 좌표 칸 (원정은 x 거울) · 자리 0 = 골대 칸 (키퍼 전용 규칙 없음) [4대4 임시 · 12-27 — 6대6 식이 내던 칸 그대로]
 constexpr Slot SLOTS[TAC_N + 1][PER_TEAM] = {
 	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 2, 2 } }, { RG_DEF, { 2, 4 } }, { RG_ATK, { 4, 3 } } },   // 없음
-	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 3, 2 } }, { RG_MID, { 3, 3 } }, { RG_ATK, { 4, 3 } } },   // 게겐
+	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 4, 1 } }, { RG_MID, { 4, 5 } }, { RG_ATK, { 4, 3 } } },   // 게겐 — 전원 가운데 줄
 	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 2, 2 } }, { RG_MID, { 3, 2 } }, { RG_ATK, { 4, 3 } } },   // 티키
 	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 1, 2 } }, { RG_DEF, { 2, 2 } }, { RG_ATK, { 2, 4 } } },   // 카테
 };
@@ -643,11 +643,21 @@ void assign_slots(const State &s, int team, int tac, int slot_of_[PER_TEAM]) {
 	}
 	for (int i = 0; i < PER_TEAM; i++) {
 		const int g = g_pref1[team * PER_TEAM + i] - 1;
-		for (int k = 0; forced[i] < 0 && g >= RG_ATK && k < PER_TEAM; k++)
-			if (f[k].group == g && !taken[k]) {
-				forced[i] = k, taken[k] = true;
-				break;
-			}
+		if (forced[i] >= 0 || g < RG_ATK)
+			continue;
+		// 고른 묶음의 첫 자리 · 없으면 골대 자리를 뺀 필드 자리 중 줄 높이가 그 묶음에 가장 가까운 자리 (공격 = 맨 앞줄 · 수비 = 맨 뒷줄 · 미드 = 그 가운데 · 같으면 앞 번호)
+		int lo = W, hi = 0, best = 1 << 20;
+		for (int k = 0; k < PER_TEAM; k++)
+			if (f[k].group >= RG_ATK)
+				lo = std::min(lo, f[k].t.x), hi = std::max(hi, f[k].t.x);
+		const int want = g == RG_ATK ? 2 * hi : g == RG_DEF ? 2 * lo : lo + hi;
+		for (int k = 0; k < PER_TEAM; k++) {
+			const int c = f[k].group == g ? 0 : 1 + std::abs(2 * f[k].t.x - want);
+			if (f[k].group >= RG_ATK && !taken[k] && c < best)
+				best = c, forced[i] = k;
+		}
+		if (forced[i] >= 0)
+			taken[forced[i]] = true;
 	}
 	int ix[PER_TEAM], best_sc = -(1 << 30);
 	for (int i = 0; i < PER_TEAM; i++)
