@@ -749,7 +749,7 @@ static void reach(V2 from, int max_steps, const bool *blocked, V2 goal_dest, Rea
 // 길의 경합 셈 (몸 통과 · 이기는 길만) — run_zones 와 같은 판정을 상태를 바꾸지 않고 센다.
 // 칸마다 ① 존(공 길만 — 칸의 존 수비수마다 한 번 · 스크린이 선 칸은 존 아님 · 길 끝 받는 칸은 존) ② 적의 몸(골대 칸 빼고 — 지금 디펜스 def_now).
 // 경합은 처음 힘과 상관없이 정해지므로(겨룰 상대·상대 값이 길로만 정해짐) 길마다 「이기려면 있어야 하는 처음 힘」(need)과
-// 「깎인 힘 합」(spent)만 센다: 처음 힘 ≥ need 면 모두 이김 · 남은 힘 = 처음 힘 − spent (하한 0). 존 하나 = 1 · 몸 = body_cost.
+// 「깎인 힘 합」(spent)만 센다: 처음 힘 ≥ need 면 모두 이김 · 남은 힘 = 처음 힘 − spent (하한 0). 존 하나 · 몸 하나 = 1.
 // 동점 = 공 가진 팀 (존은 늘 공 쪽 · 공 없는 팀 선수가 공 가진 팀 몸을 지나면 더 커야 함)
 struct Foe {
 	const State *s;
@@ -771,8 +771,6 @@ struct Run {
 	int pk = 0;         // 1 = 픽 앤 롤 칸을 지남 (그 행동 힘 +1 · Tiles.pr)
 };
 
-// 몸 통과를 이기고 쓰는 힘 (한 곳 — BODY_FLAT 이면 존과 같은 1)
-static inline int body_cost(int def) { return BODY_FLAT ? HOLD_WEAR : def; }
 static bool body_wins(const State &s, int team, int val, int ph) { return val > ph || (val == ph && s.ball_team() == team); }
 
 // 칸 표 (한 번 만들어 길마다 쓴다): 적의 몸 · 그 칸 존 수비수(겨루는 순서) · 선수마다 지금 디펜스
@@ -881,7 +879,7 @@ static void run_tile(const Tiles &T, V2 t, bool last, Run &r) {
 	if (q >= 0 && !(r.met >> q & 1u)) {   // 한 길에서 같은 수비수와는 한 번만 (존에서 이미 만났으면 몸은 그냥 지남)
 		if (T.dn[q] + T.strict > 0)
 			r.need = std::max(r.need, r.spent + T.dn[q] + T.strict);   // body_wins
-		r.spent += body_cost(T.dn[q]);
+		r.spent += HOLD_WEAR;
 		r.met |= 1u << q;
 	}
 }
@@ -1193,7 +1191,7 @@ static void titan_walk(State &s, int uid, const std::vector<V2> &path, V2 end) {
 }
 
 // 길의 경합 (run_tile 과 같은 판정): 칸마다 ① 존(공 길만 · 그 칸 존 수비수와 차례로(zone_list) · 수비수마다 한 번)
-// ② 적의 몸 = 남은 힘 : 그 적 지금 디펜스 (동점 = 공 가진 팀) — 이기면 body_cost 만큼 쓰고 지나간다 (존은 디펜스가 얼마든 1) · 진 쪽(지나가게 둔 적)은 태세가 풀린다.
+// ② 적의 몸 = 남은 힘 : 그 적 지금 디펜스 (동점 = 공 가진 팀) — 이기면 −1 로 지나간다 (디펜스가 얼마든 — 존과 같음). 태세 켠 적은 존 경합 한 번만: 존에서 이미 겨뤘으면 몸은 그냥 지나고, 곁에서 바로 몸으로 들어서면 그 칸에서 존 경합 · 진 쪽(지나가게 둔 적)은 태세가 풀린다.
 // 남은 힘으로 다음과 겨룬다(val). 지는 길은 수가 아니므로(route) 지는 일은 상대 차례 경합뿐이지만, 지면 그 적이 공을 갖고(이긴 차이로 버팀) 끝 — 뺏긴 칸을 돌려준다 (끝까지 가면 UNSET).
 // 사건 7 = 몸 통과 (a 지나간 선수 · b 몸 · at 칸 · va 내 힘 · vb 그 적 지금 디펜스 · win)
 static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bool zone = true) {
@@ -1223,6 +1221,14 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 		if (q && q->team != team && !met[q->uid]) {   // 한 길에서 같은 수비수와는 한 번만
 			const int qu = q->uid, ph = def_now(s, *q);
 			met[qu] = true;
+			if (zone && q->tai) {   // 태세 켠 적 = 존 경합
+				if (!zone_contest(s, s.players[uid], val, qu, t, ph)) {
+					take_ball(s, qu, true, ph - val);
+					return t;
+				}
+				val = std::max(0, val - HOLD_WEAR);
+				continue;
+			}
 			const bool win = body_wins(s, team, val, ph);
 			emit({ 7, uid, qu, t, val, ph, win ? 1 : 0, {} });
 			combo_win(s, win ? team : q->team, win ? uid : qu, win ? qu : uid);
@@ -1232,7 +1238,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 				}
 				return t;
 			}
-			val = std::max(0, val - body_cost(ph));
+			val = std::max(0, val - HOLD_WEAR);
 			release(s.players[qu]);
 		}
 	}
