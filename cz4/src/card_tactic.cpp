@@ -113,6 +113,8 @@ static bool block_move(const State &s, const Action &a, const int g[2], const V2
 static float g_guard_eps = GUARD_EPS;
 void set_guard_eps(float e) { g_guard_eps = e; }
 bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask) {
+	if (goal_path(s, a))   // 넣을 골은 넣는다 (12-27)
+		return false;
 	if (s.phase != PLAY || s.ball_owner < 0)
 		return false;
 	const int team = s.turn_team;
@@ -233,6 +235,8 @@ bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask) 
 }
 // 의미 없는 키퍼 수를 골랐으면 키퍼를 빼고 다시 탐색 (같은 탐색 · 같은 망 — 한 수 값보다 강함) → 위기 막기 → 그래도 안 되면 keeper_pick
 bool keeper_research(const State &s, const Net &net, const Params &p0, Action &a) {
+	if (goal_path(s, a))   // 넣을 골은 넣는다 (12-27)
+		return false;
 	if (!g_keeper_rule || s.phase != PLAY || keeper_meaning(s, a) != 0)
 		return false;
 	Params p = p0;
@@ -350,6 +354,8 @@ Meaning act_meaning(const State &s, const Action &a) {
 void set_meaning_rule(int m) { g_meaning_rule = m; }
 static bool m_real(int cls) { return cls == MN_SHOTG || cls == MN_GAIN || cls == MN_REAL; }
 bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask) {
+	if (goal_path(s, a))   // 넣을 골은 넣는다 (12-27)
+		return false;
 	if (!g_meaning_rule || s.phase != PLAY || a.t == A_END)   // 그만 = 체력을 아끼는 선택
 		return false;
 	const int T = s.turn_team;

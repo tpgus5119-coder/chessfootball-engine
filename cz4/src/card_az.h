@@ -212,6 +212,8 @@ struct Result {
 	float surprise = 0.0f;       // KL(π' ‖ 망 정책) — 표본 무게 (KataGo 정책 놀람)
 };
 Result search(const State &s, const Net &net, const Params &p);
+// 그 수가 골이거나, 두면 같은 차례에 바로 넣는 슛이 있다 (12-27 — 넣을 골은 넣는다): 뒤에 수를 바꾸는 함수(crisis_pick·keeper_research·meaning_pick)는 이런 수를 안 건드린다
+bool goal_path(const State &s, const Action &a);
 
 // ---------- 기보 ----------
 constexpr int PI_K = 32;

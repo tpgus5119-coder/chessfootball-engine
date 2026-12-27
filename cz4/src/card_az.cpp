@@ -1111,6 +1111,34 @@ bool MoveClock::late(double keep_ms) {
 	return wall + keep_ms * (g_clock_wall / MOVE_MS) >= g_clock_wall;   // 남길 몫도 벽시계 비율로
 }
 
+// 두는 팀이 이 판에서 바로 넣는 슛이 있나 (강하게 포함)
+static bool shot_scores_now(const State &s) {
+	const int t = s.turn_team;
+	if (s.phase != PLAY || s.ball_owner < 0 || s.players[s.ball_owner].team != t)
+		return false;
+	std::vector<Action> v;
+	enumerate_actions(s, v);
+	for (const Action &a : v) {
+		State u = s;
+		if (a.t == A_SHOT && apply_action(u, a) && u.goals[t] > s.goals[t])
+			return true;
+	}
+	return false;
+}
+bool goal_path(const State &s, const Action &a) {
+	if (s.phase != PLAY || a.t == A_END)
+		return false;
+	std::vector<Event> *ev = g_events;
+	const std::vector<V2> *gp = g_path;
+	g_events = nullptr, g_path = nullptr;
+	const int t = s.turn_team;
+	State u = s;
+	const bool ok = apply_action(u, a);
+	const bool r = ok && (u.goals[t] > s.goals[t] || (u.phase == PLAY && u.turn_team == t && u.turn_count == s.turn_count && shot_scores_now(u)));
+	g_events = ev, g_path = gp;
+	return r;
+}
+
 Result search(const State &s0, const Net &net, const Params &p) {
 	Result res;
 	const unsigned long long w0 = g_work;
@@ -1131,6 +1159,21 @@ Result search(const State &s0, const Net &net, const Params &p) {
 		return res;
 	}
 	const size_t k = r0.acts.size();
+	std::vector<Event> *ev0 = g_events;
+	const std::vector<V2> *gp0 = g_path;
+	g_events = nullptr, g_path = nullptr;
+	for (size_t i = 0; i < k; i++) {   // 두면 바로 이기는 수(2골째 · 골든골) = 셈으로 확실 — 탐색 없이 고른다 (12-27)
+		if (!p.may(r0.acts[i].uid))
+			continue;
+		State c = s0;
+		if (apply_action(c, r0.acts[i]) && c.phase == GAME_OVER && c.winner == s0.turn_team) {
+			res.found = true, res.action = r0.acts[i], res.root_v = 1.0f;
+			res.policy.assign(k, 0.0f), res.policy[i] = 1.0f;
+			g_events = ev0, g_path = gp0;
+			return res;
+		}
+	}
+	g_events = ev0, g_path = gp0;
 	const auto look = [&](int a) {
 		if (p.max_ms <= 0.0) {
 			tree.simulate(root, a);
