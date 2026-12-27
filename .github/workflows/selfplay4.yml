@@ -53,7 +53,7 @@ jobs:
           ./gen3 --eval champion4.bin /dev/null 0 || NET=flat:-   # 옛 판 망 = 못 읽음 → 손평가 탐색
           echo "NET=$NET"
           for i in $(seq 0 $((N-1))); do
-            ./gen3 "rec_${{ matrix.k }}_$i.bin" "${{ github.event.inputs.games }}" "${{ github.event.inputs.sims }}" "${{ github.event.inputs.fast }}" "${{ github.event.inputs.frac }}" "$(( ${{ github.run_number }} * 10000 + ${{ matrix.k }} * 100 + i + 9000000 ))" $NET $NET 0 2> "log_${{ matrix.k }}_$i.txt" &
+            ( timeout 1800 ./gen3 "rec_${{ matrix.k }}_$i.bin" "${{ github.event.inputs.games }}" "${{ github.event.inputs.sims }}" "${{ github.event.inputs.fast }}" "${{ github.event.inputs.frac }}" "$(( ${{ github.run_number }} * 10000 + ${{ matrix.k }} * 100 + i + 9000000 ))" $NET $NET 0 2> "log_${{ matrix.k }}_$i.txt" || { echo "gen3 $i 시간 넘김·실패 — 이 기보만 버림"; rm -f "rec_${{ matrix.k }}_$i.bin"; } ) &   # 12-28: 엔진 끝없는 고리 하나가 작업 전체를 50분 끊김으로 버리지 않게
           done
           wait
           tail -n 1 log_*.txt
