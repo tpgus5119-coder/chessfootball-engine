@@ -1236,7 +1236,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 }
 
 // ---------- 태클 (태세 선수가 상대 공 임자 곁에 서면 — 태세 걸고 다가감 · 곁에서 태세) ----------
-// 태클 힘 = 그 선수의 태세 남은 수치. 힘 > 버티는 힘이면 뺏음(이긴 차이로 버팀) · 아니면 태클한 선수만 풀리고 공 임자는 차이만 남음
+// 태클 힘 = 그 선수의 태세 남은 수치. 힘 > 버티는 힘이면 뺏음(이긴 차이로 버팀) · 아니면 태클한 선수만 풀리고 공 임자 버팀 −1
 static void tackle_do(State &s, int tuid, int tv) {
 	const Player &h = s.players[s.ball_owner];
 	const int hv = hold_now(s);
@@ -1246,7 +1246,7 @@ static void tackle_do(State &s, int tuid, int tv) {
 	if (win) {
 		take_ball(s, tuid, true, tv - hv);   // 남은 힘 = 태클 힘 − 버티는 힘
 	} else {
-		s.hold = std::max(0, s.hold - tv);
+		s.hold = std::max(0, s.hold - HOLD_WEAR);   // 지킬 때마다 버팀 −1 — 지금 버팀과 다음에 얻는 버팀(wear) 모두 같은 1
 		s.players[s.ball_owner].wear += HOLD_WEAR;
 		release(s.players[tuid]);
 	}
@@ -1543,7 +1543,7 @@ static bool do_stance(State &s, int uid, V2 dest) {
 }
 
 // 존과 공이 겹치면 무조건 경합: 수가 끝났을 때 공 임자가 상대 존 칸에 있으면(받은 칸·뺏은 칸·밀린 칸·드리블해 멈춘 칸 — 어떻게 곁이 됐든) 그 칸 수비수와 경합.
-// 공 쪽 힘 = 버티는 힘 · 동점 = 공. 이 수에서 이미 겨룬 선수는 다시 안 겨룸. 이기면 버티는 힘이 그만큼 깎이고 수비수 태세가 풀림 · 지면 수비수가 공을 갖는다(이긴 차이)
+// 공 쪽 힘 = 버티는 힘 · 동점 = 공. 이 수에서 이미 겨룬 선수는 다시 안 겨룸. 이기면 버티는 힘 −1 · 수비수 태세가 풀림 · 지면 수비수가 공을 갖는다(이긴 차이)
 static void zone_ball(State &s) {
 	while (s.phase == PLAY && s.ball_owner >= 0) {
 		const Player &h = s.players[s.ball_owner];
@@ -1560,7 +1560,7 @@ static void zone_ball(State &s) {
 			take_ball(s, du, true, dv - av);   // 남은 힘 = 존 수치 − 버티는 힘
 			continue;   // 뺏은 선수가 다시 상대 존 칸이면 또 겨룸
 		}
-		s.hold -= dv;
+		s.hold = std::max(0, s.hold - HOLD_WEAR);   // 태클과 같음 (닳음은 zone_contest 가 셈)
 	}
 }
 
