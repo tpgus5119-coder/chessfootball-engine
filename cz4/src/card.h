@@ -78,7 +78,7 @@ struct State {
 	Player players[PLAYERS];
 	unsigned char rep[PLAYERS][REP_N] = {};   // 대표 행동 수 (기록 — 커리어 화면이 센다 · 칸 = Rep)
 	unsigned char golden = 0;     // 1 = 실제 게임: TURN_CAP 끝에 같으면 골든골(다음 골이 이김) · 0 = 자가학습: 무승부
-	unsigned char pad_[3] = {};   // 채움 (바이트로 견주므로 빈 바이트가 없어야 한다: rep 12×7 + golden 1 + 3 = 88)
+	unsigned char mk[3] = {};     // 마커가 잡고 있는 적 — 선수마다 3비트 (0 = 없음 · 1~4 = 상대 팀 몇째) · 마커 하나 = 한 명만 (mark_target)
 	int tturn[2] = { 0, 0 };      // 팀마다 시작한 차례 수 (경기 첫 차례 = 회복 없음)
 	int team_n = PER_TEAM;        // 팀당 출전 선수 (시험판은 줄인다)
 	// 임무 국면 셈 (12-12 — 화면 player_mode._note_poss 와 같은 기준): 마지막으로 공을 가진 팀 · 그 팀으로 바뀐 수 뒤 turn_count (−100 = 전환 아님 — 경기 시작·골 뒤 킥오프)
@@ -176,6 +176,7 @@ typedef float (*PathValue)(const State &s, int team, const void *ctx);
 bool value_path(const State &s, const Action &a, PathValue val, const void *ctx, std::vector<V2> &out);
 int assist_value(const State &s, int team);
 void end_turn(State &s);
+int mark_target(const State &s, const Player &m);   // 마커 m 이 지금 잡는 적 uid (−1 = 없음) — 잡던 적이 곁에 있으면 그대로 · 없으면 공 임자 · 그 밖엔 마커 골대에 가장 가까운 적
 bool marked(const State &s, const Player &p);
 int mark_lv(const State &s, const Player &p);   // 곁 상대 마커 잡기 (0 = 안 잡힘 · 1·2 = 킥·무브 힘과 범위 −1·−2 — 2단계 ① 만 −2 · 여러 마커면 가장 큰 것 하나)
 int pool_slot(int position);

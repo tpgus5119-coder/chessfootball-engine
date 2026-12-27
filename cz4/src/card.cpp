@@ -220,9 +220,51 @@ static bool next_to(const Player &a, const Player &b) {
 	return false;
 }
 
-static bool grabs(const State &s, const Player &m, const Player &p) {   // 마커 m 이 곁 적 p 를 잡는다 — 겨루기 없이 무조건 · 공을 쥔 마커만 안 잡음
+static bool can_grab(const State &s, const Player &m, const Player &p) {   // 마커 m 이 잡을 수 있는 곁 적 — 겨루기 없이 무조건 · 공을 쥔 마커만 안 잡음
 	return m.team != p.team && has_job(m, MARKER) && m.placed() && p.placed() && s.ball_owner != m.uid && next_to(m, p);
 }
+// 마커 하나 = 한 명만 (1단계 · ① · ② 모두): 잡던 적이 곁에 있으면 계속 → 공 임자 → 마커의 골대에 가장 가까운 적
+//   같은 거리 = 마커 골대 줄에 가까운 쪽 → 공에 가까운 쪽 → 놓인 차례 (판을 좌우·위아래로 뒤집어도 같은 선수)
+static bool grab_before(const State &s, const Player &m, const Player &a, const Player &b) {
+	if ((a.uid == s.ball_owner) != (b.uid == s.ball_owner))
+		return a.uid == s.ball_owner;
+	const int g = goal_dist(m.team, a.pos) - goal_dist(m.team, b.pos), x = std::abs(a.pos.x - goal_of(m.team).x) - std::abs(b.pos.x - goal_of(m.team).x);
+	if (g || x)
+		return g ? g < 0 : x < 0;
+	if (s.ball_owner >= 0) {
+		const V2 o = s.players[s.ball_owner].pos;
+		const int d = manhattan(a.pos, o) - manhattan(b.pos, o);
+		if (d)
+			return d < 0;
+	}
+	return a.placed_order < b.placed_order;
+}
+int mark_target(const State &s, const Player &m) {
+	if (!has_job(m, MARKER) || !m.placed() || s.ball_owner == m.uid)
+		return -1;
+	const int bits = (s.mk[0] | s.mk[1] << 8 | s.mk[2] << 16) >> (3 * m.uid) & 7;
+	const int foe = opponent(m.team) * PER_TEAM;
+	if (bits && can_grab(s, m, s.players[foe + bits - 1]))
+		return foe + bits - 1;
+	const Player *best = nullptr;
+	for (int i = 0; i < PER_TEAM; i++) {
+		const Player &q = s.players[foe + i];
+		if (can_grab(s, m, q) && (!best || grab_before(s, m, q, *best)))
+			best = &q;
+	}
+	return best ? best->uid : -1;
+}
+static void sync_marks(State &s) {   // 행동 하나가 끝난 판의 잡은 적을 적어 둔다 — 다음 수에서 다른 적이 붙어도 잡던 적 그대로
+	int v = 0;
+	for (const Player &m : s.players) {
+		const int u = mark_target(s, m);
+		if (u >= 0)
+			v |= (u % PER_TEAM + 1) << (3 * m.uid);
+	}
+	s.mk[0] = (unsigned char)v, s.mk[1] = (unsigned char)(v >> 8), s.mk[2] = (unsigned char)(v >> 16);
+}
+static_assert(PLAYERS * 3 <= 24 && PER_TEAM <= 7, "mk 비트");
+static bool grabs(const State &s, const Player &m, const Player &p) { return can_grab(s, m, p) && mark_target(s, m) == p.uid; }
 
 int mark_lv(const State &s, const Player &p) {   // 곁 상대 마커에게 잡힘 (겨루기 없음) — 킥·무브 힘과 범위 −1 · 2단계 ① −2 (여러 마커여도 가장 큰 것 하나)
 	int lv = 0;
@@ -435,6 +477,7 @@ static bool do_place(State &s, int slot, V2 t) {
 }
 
 static void refresh_if_stuck(State &s);
+constexpr int STUCK_MAX = 24;   // 두 팀이 잇달아 못 둔 차례 — 이만큼이면 체력은 이미 다 참 (안전장치)
 
 // 골 뒤: 두 팀 모두 경기 시작 대형 · 공·가담을 비우고 경기 시작처럼 — 넣은 팀이 공 없이 먼저, 실점한 팀이 그다음 차례에 킥오프 (먼저 두면 바로 득점)
 static void restart_half(State &s, int scorer) {
@@ -455,6 +498,8 @@ static void restart_half(State &s, int scorer) {
 	s.role[scorer] = R_DEF;
 	s.role[opponent(scorer)] = R_ATK;
 	s.turn_team = scorer;
+	s.mk[0] = s.mk[1] = s.mk[2] = 0;
+	sync_marks(s);
 	turn_start(s, s.turn_team);
 	refresh_if_stuck(s);
 }
@@ -510,15 +555,18 @@ static bool clock(State &s) {
 	return true;
 }
 
-void end_turn(State &s) {
-	if (s.phase != PLAY)
-		return;
+static void next_turn(State &s) {
 	s.used = 0;
 	s.turn_count += 1;
 	if (clock(s))
 		return;
 	s.turn_team = opponent(s.turn_team);
 	turn_start(s, s.turn_team);
+}
+void end_turn(State &s) {
+	if (s.phase != PLAY)
+		return;
+	next_turn(s);
 	refresh_if_stuck(s);
 }
 
@@ -526,6 +574,7 @@ static void enumerate_raw(const State &s, std::vector<Action> &out, bool any = f
 static bool can_act(const State &s, const Player &p);
 
 // 둘 수가 하나라도 있나 — 거의 늘 있다(빈 곁 칸으로 한 걸음). 빠른 길 먼저 보고, 애매하면 수 목록을 다 만든다
+static void add_strong(const State &s, std::vector<Action> &out);
 static bool any_action(const State &s) {
 	const bool ko = kickoff_turn(s);
 	for (const Player &p : s.players) {
@@ -541,16 +590,26 @@ static bool any_action(const State &s) {
 	}
 	std::vector<Action> v;
 	enumerate_raw(s, v, true);   // 비어 있나만
+	if (v.empty())
+		add_strong(s, v);   // 강하게로만 되는 수도 둘 수다
 	return !v.empty();
 }
 
 // 둘 수가 없으면 그 차례는 저절로 끝 (차례 끝 수는 없다)
 static void refresh_if_stuck(State &s) {
-	if (s.phase != PLAY)
-		return;
-	if (any_action(s))
-		return;
-	end_turn(s);
+	for (int empty = 0; s.phase == PLAY && !any_action(s); next_turn(s)) {
+		if (s.used) {   // 이미 하나 두고 남은 것이 없음 = 보통 차례 끝
+			empty = 0;
+			continue;
+		}
+		if (++empty > STUCK_MAX) {   // 안전장치 — 아무도 못 두는 채로 끝없이 돌지 않게 지금 끝낸다. 골 많은 팀 승 · 같으면 골든골 판(실제 경기 = 무승부 없음)은 공 가진 팀 승 [임시] · 아니면 비김
+			s.phase = GAME_OVER;
+			s.winner = s.goals[HOME] != s.goals[AWAY] ? (s.goals[HOME] > s.goals[AWAY] ? HOME : AWAY)
+					: !s.golden ? -1
+					: s.ball_owner >= 0 ? s.ball_team() : opponent(s.first_team);   // 킥오프 전 = 찰 팀
+			return;
+		}
+	}
 }
 
 static void zone_ball(State &s);
@@ -563,7 +622,12 @@ static void after_action(State &s) {
 		return;
 	zone_ball(s);
 	sync_roles(s);
+	sync_marks(s);
+	g_full = -1;   // 엔진 ② 「가득」 +1 · 강하게 +1 은 이 행동만 — 남은 수가 있나는 보통 힘으로 본다 (아니면 둘 수 없는 차례가 안 넘어간다)
+	const int st = g_strong;
+	g_strong = -1;
 	refresh_if_stuck(s);
+	g_strong = st;
 }
 
 // ---------- 존 · 경합 ----------

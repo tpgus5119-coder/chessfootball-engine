@@ -468,7 +468,7 @@ int main(int argc, char **argv) {
 			if (!scored && gain >= 0 && mag == 0.5f && s.phase == cf::PLAY)
 				keep(s, 2);
 		}
-		const int win = s.phase == GAME_OVER ? s.winner : -1;   // 상한에 걸려 안 끝난 판은 비김
+		const int win = s.phase == GAME_OVER && s.goals[0] != s.goals[1] ? s.winner : -1;   // 상한에 걸려 안 끝난 판은 비김 · 골이 같은 채 끝난 판(12-28 엔진 안전장치 — 골든골이면 엔진은 공 가진 팀 승으로 적음) = 자가학습은 비김 (main 지시)
 		for (size_t k = 0; k < pg_val.size(); k++)
 		{
 			const double zk = win == -1 ? 0.0 : win == pg_team[k] ? 1.0 : -1.0;
