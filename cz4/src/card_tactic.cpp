@@ -466,25 +466,33 @@ constexpr float GOAL_ACT = 9.0f;
 // 우리 필드 선수 = 놓였고 골대 칸·키퍼 자리가 아님
 bool field_of(const Player &q, int team) { return q.placed() && q.team == team && !is_goal(q.pos) && g_slot1[q.uid] != 1; }
 
-// 공 가진 상대가 다음에 땅볼로 안전하게 줄 수 있는 길 수 — 곧은 길 칸마다 킥 힘이 우리 몸·켠 태세(곁 네 칸)에 안 지는 받을 선수
+// 공 가진 상대가 다음에 땅볼로 안전하게 줄 수 있는 선수 수 — 킥 힘이 우리 몸·켠 태세(곁 네 칸)에 안 지는 칸만 밟아 범위 안에 닿는 받을 선수
 int safe_lanes(const State &s, int team) {
 	const Player &o = s.players[s.ball_owner];
-	const int range = std::min(act_range(s, o, C_KICK), LONG_PASS_MIN - 1), pow = act_power(o, U_PASS);
-	int n = 0;
-	for (const Player &q : s.players) {
-		const int d = manhattan(q.pos, o.pos);
-		if (!q.placed() || q.team == team || q.uid == o.uid || d > range || (q.pos.x != o.pos.x && q.pos.y != o.pos.y))
-			continue;
-		const V2 st{ (q.pos.x > o.pos.x) - (q.pos.x < o.pos.x), (q.pos.y > o.pos.y) - (q.pos.y < o.pos.y) };
-		bool open = true;
-		V2 t = o.pos + st;
-		for (int k = 1; k <= d && open; k++, t = t + st) {
-			for (const Player &m : s.players)
-				if (m.placed() && m.team == team)
-					open = open && !(m.pos == t && def_now(s, m) > pow) && !(m.tai && manhattan(m.pos, t) == 1 && m.stance > pow);
+	const int range = std::min(act_range(s, o, C_KICK), LONG_PASS_MIN - 1), pow = act_power(s, o, U_PASS);
+	bool shut[W * H] = {}, seen[W * H] = {};
+	for (const Player &m : s.players)
+		if (m.placed() && m.team == team) {
+			shut[m.pos.y * W + m.pos.x] |= def_now(s, m) > pow;
+			for (const V2 &d : DIRS) {
+				const V2 t = m.pos + d;
+				if (in_bounds(t) && m.tai && m.stance > pow)
+					shut[t.y * W + t.x] = true;
+			}
 		}
-		n += open;
-	}
+	V2 q[W * H] = { o.pos };   // 넓이 우선 (걸음 수 = 거리)
+	int step[W * H] = {}, n = 0;
+	seen[o.pos.y * W + o.pos.x] = true;
+	for (int i = 0, e = 1; i < e; i++)
+		for (const V2 &d : DIRS) {
+			const V2 t = q[i] + d;
+			const int k = t.y * W + t.x, from = q[i].y * W + q[i].x;
+			if (!in_bounds(t) || seen[k] || shut[k] || step[from] >= range)
+				continue;
+			seen[k] = true, step[k] = step[from] + 1, q[e++] = t;
+			for (const Player &m : s.players)
+				n += m.placed() && m.team != team && m.uid != o.uid && m.pos == t;
+		}
 	return n;
 }
 
@@ -587,13 +595,17 @@ bool ball_can_reach(const State &s, int uid, V2 d) {
 			foe[q.pos.y * W + q.pos.x] = true;
 	if (foe[d.y * W + d.x])
 		return false;
-	if (d.x != o.pos.x && d.y != o.pos.y)
-		return false;   // 땅볼 = 곧은 길 (12-27)
-	const V2 st{ (d.x > o.pos.x) - (d.x < o.pos.x), (d.y > o.pos.y) - (d.y < o.pos.y) };
-	for (V2 t = o.pos + st; t != d; t = t + st)
-		if (foe[t.y * W + t.x] || is_goal(t))
-			return false;
-	return true;
+	bool ok[W * H] = {};
+	ok[o.pos.y * W + o.pos.x] = true;
+	const int sx = d.x > o.pos.x ? 1 : -1, sy = d.y > o.pos.y ? 1 : -1;
+	for (int ix = 0; ix <= std::abs(d.x - o.pos.x); ix++)
+		for (int iy = 0; iy <= std::abs(d.y - o.pos.y); iy++) {
+			const V2 t{ o.pos.x + sx * ix, o.pos.y + sy * iy };
+			if ((!ix && !iy) || foe[t.y * W + t.x] || is_goal(t))
+				continue;
+			ok[t.y * W + t.x] = (ix && ok[t.y * W + t.x - sx]) || (iy && ok[(t.y - sy) * W + t.x]);
+		}
+	return ok[d.y * W + d.x];
 }
 
 // ---------- 포메이션 · 자리 ----------
@@ -646,20 +658,20 @@ int job_fit(int tac, int slot, int position) {
 	return slot >= 0 && slot < PER_TEAM && position >= 0 && position <= 16 ? JOB_FIT[k][slot][position] : 1;
 }
 
-// 직업 계열 → 묶음 (화면 선호 첫 값과 같은 규칙 — family_of): 킥 계열 = 공격 · 디펜스 계열 = 수비 · 무브·체력 계열·신입생 = 미드
+// 직업 계열 → 묶음 (화면 선호 첫 값과 같은 규칙 — family_of): 킥·홀드 계열 = 공격 · 디펜스 계열 = 수비 · 무브·체력 계열·신입생 = 미드
 int family_group(int position) {
 	const int fam = family_of(position);
-	return fam == ST_KICK ? RG_ATK : fam == ST_DEF ? RG_DEF : RG_MID;
+	return fam == ST_KICK || fam == ST_HOLD ? RG_ATK : fam == ST_DEF ? RG_DEF : RG_MID;
 }
-// 스탯 점수 (자리 묶음별): 키퍼 = 디펜스 · 수비 = 디펜스 · 미드 = 체력 + 킥 + 무브 · 공격 = 킥 + 무브 — 성장 + 그 계열 직업 단계
+// 스탯 점수 (자리 묶음별): 키퍼 = 디펜스 · 수비 = 디펜스 · 미드 = 체력 + 킥 + 무브 + 홀드 · 공격 = 킥 + 무브 + 홀드 — 성장 + 그 계열 직업 단계
 static int slot_stat(const Player &p, int group) {
 	const int fam = family_of(p.position), lv = spec_lv(p);
 	const int kick = p.bonus[ST_KICK] + (fam == ST_KICK ? lv : 0), def = p.bonus[ST_DEF] + (fam == ST_DEF ? lv : 0);
-	const int mv = p.bonus[ST_DRIBBLE] + (fam == ST_DRIBBLE ? lv : 0), sta = p.bonus[ST_STAM] + (fam == ST_STAM ? lv : 0);
+	const int mv = p.bonus[ST_DRIBBLE] + (fam == ST_DRIBBLE ? lv : 0), sta = p.bonus[ST_STAM] + (fam == ST_STAM ? lv : 0), hold = p.bonus[ST_HOLD] + (fam == ST_HOLD ? lv : 0);
 	switch (group) {
 		case RG_NONE: case RG_DEF: return 2 * def;
-		case RG_MID: return sta + kick + mv;
-		default: return kick + mv;
+		case RG_MID: return sta + kick + mv + hold;
+		default: return kick + mv + hold;
 	}
 }
 
@@ -893,6 +905,23 @@ int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &see
 		if (fresh(r.acts[size_t(i)]))
 			return i;
 	return first;
+}
+
+void post_pick(const State &s, const Net &net, const Params &p, Result &r, const std::vector<uint32_t> *seen) {
+	if (!r.found || s.phase != cf::PLAY)
+		return;
+	const Net *pn = net.loaded() ? &net : nullptr;
+	if (seen) {   // 이번 경기에 나온 판으로 돌아가는 수는 다른 수가 있으면 피함 (같은 판을 돌면 안 끝남)
+		const int k = fresh_pick(s, r, *seen, &net, p.uid_mask);
+		if (k >= 0)
+			r.action = r.acts[size_t(k)];
+	}
+	if (p.style.tac >= 0)   // 실점 위기 막기 (12-12 — 막는 선수 1~2명은 허용 폭 GUARD_EPS)
+		crisis_pick(s, pn, r.action, p.uid_mask);
+	keeper_research(s, net, p, r.action);   // 키퍼는 의미 있는 수만 (12-12) — 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
+	meaning_pick(s, pn, r.action, p.uid_mask);   // 의미 없이 두지 않기 (12-12)
+	if (p.style.tac >= 0)   // 넣을 골·막을 골이 전술과 위 뒤처리보다 먼저 (12-27)
+		must_first(s, pn, p.style, r.action, p.uid_mask);
 }
 
 } // namespace az

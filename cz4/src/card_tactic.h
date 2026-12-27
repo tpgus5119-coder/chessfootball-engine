@@ -89,6 +89,12 @@ uint32_t pos_key(const State &s);
 int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &seen, const Net *net, uint32_t uid_mask);   // uid_mask = 둘 수 있는 선수 (az::Params 와 같은 꼴 · 0 = 모두)
 bool fresh_action(const State &s, const Action &a, const std::vector<uint32_t> &seen, const Net *net);   // 이 수를 두면 처음 나오는 판인가 (길은 게임과 같게)
 
+// **게임 AI 수 고르기 뒤처리 — 순서 한 곳** (12-27): 탐색 결과 r.action 을 다듬는다. 게임 ai_pick · arena3(CF_PICK) · puzzle · gamestat 가 모두 이것만 부른다
+//   (gen3 자가학습은 뒤처리 없이 배운다 — 부르지 않음). 경기 중(PLAY)만:
+//   되풀이 피하기(fresh_pick — seen 이 있을 때만) → [전술 팀] 실점 위기 막기(crisis_pick) → 키퍼 다시 찾기(keeper_research) → 의미 있는 수(meaning_pick) → [전술 팀] 넣을 골·막을 골(must_first)
+//   전술 팀 = p.style.tac ≥ 0 · 둘 수 있는 선수 = p.uid_mask (선수 모드 동료 몫)
+void post_pick(const State &s, const Net &net, const Params &p, Result &r, const std::vector<uint32_t> *seen);
+
 } // namespace az
 } // namespace card
 } // namespace cf

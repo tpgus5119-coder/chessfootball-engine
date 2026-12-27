@@ -108,13 +108,15 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			add(in, sl < NPOS ? OFF_UNPLACED + rel * NPOS : OFF_GLOB2 + rel, sl < NPOS ? sl : 0);
 			if (sl < NPOS) {   // 성장 (CFZH) — 놓인 선수 칸(OFF_PSTAT · OFF_PLV · OFF_STEAL)과 같은 뜻
 				const int b = OFF_UPL + (rel * NPOS + sl) * UPL_F;
-				for (int k = 0; k < GROW_K; k++)
+				for (int k = 0; k < NET_ST; k++)
 					for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)
 						add(in, b, k * PST_N + t);
+				if (q.bonus[ST_HOLD] >= 1)   // 홀드 +1 (무브 +3 자리)
+					add(in, b, HOLD_K * PST_N + HOLD_EYE);
 				if (spec_lv(q) >= 2)
-					add(in, b, GROW_K * PST_N);
+					add(in, b, NET_ST * PST_N);
 				if (branch_of(q) == 2)
-					add(in, b, GROW_K * PST_N + 1);
+					add(in, b, NET_ST * PST_N + 1);
 			}
 			continue;
 		}
@@ -142,9 +144,11 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_AUT + rel * NF, q, team);
 		for (int t = 0; t < std::min(WEAR_N, q.wear / std::max(1, HOLD_WEAR)); t++)   // 버팀 닳음 눈금 (CFZI)
 			addp(in, OFF_WEAR + (rel * WEAR_N + t) * NF, q, team);
-		for (int k = 0; k < GROW_K; k++)   // 스탯 성장 눈금 +1·+2·+3 이상
+		for (int k = 0; k < NET_ST; k++)   // 스탯 성장 눈금 +1·+2·+3 이상
 			for (int t = 0; t < std::min(PST_N, q.bonus[k] - (k == ST_DEF ? q.dmg : 0)); t++)   // 디펜스 = 깎인 양 뺀 값
-				addp(in, OFF_PSTAT + ((rel * GROW_K + k) * PST_N + t) * NF, q, team);
+				addp(in, OFF_PSTAT + ((rel * NET_ST + k) * PST_N + t) * NF, q, team);
+		if (q.bonus[ST_HOLD] >= 1)   // 홀드 +1 (무브 +3 자리)
+			addp(in, OFF_PSTAT + ((rel * NET_ST + HOLD_K) * PST_N + HOLD_EYE) * NF, q, team);
 		if (spec_lv(q) >= 2)   // 직업 능력 2단계
 			addp(in, OFF_PLV + rel * NF, q, team);
 		if (branch_of(q) == 2)   // 2단계 ②
@@ -370,7 +374,7 @@ static const Mirror g_mirror = [] {
 	struct Blk {
 		int off, n;
 	};
-	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * GROW_K * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
+	const Blk tile_blocks[] = { { OFF_PIECE, 2 * NPOS }, { OFF_STANCE, 8 }, { OFF_BALL, 2 }, { OFF_MARKED, 2 }, { OFF_PSTAT, 2 * NET_ST * PST_N }, { OFF_PLV, 2 }, { OFF_PBACK, 2 }, { OFF_TAI, 2 },
 		{ OFF_ZONE, 2 }, { OFF_STAM, 8 }, { OFF_AUT, 2 }, { OFF_HREACH, 2 }, { OFF_HPASS, 2 }, { OFF_HSHOT, 2 }, { OFF_BLOCK, CAGE_HINT ? 10 : 0 },
 		{ OFF_DCUT, 10 }, { OFF_STEAL, 2 }, { OFF_STAM3, 2 },
 		{ OFF_STANCE5, 2 * MORE_N }, { OFF_STAM4, 2 * MORE_N }, { OFF_HALF, 2 * NET_SLOTS }, { OFF_JOB13, 2 }, { OFF_ACTED, 4 }, { OFF_WEAR, 2 * WEAR_N } };
@@ -1410,22 +1414,26 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-// 성장 단계(steps 0~GROW_STEPS)가 정해진 6명 → 선수단: 모두 서로 다른 직업 (커리어와 같음 · 12-25 직업 8 — 처음부터 직업) · ③ 갈래·자유 스탯 = 무작위
+// 성장 단계(steps 0~GROW_STEPS)가 정해진 선수단: 0 = 신입생(직업 없음 · 12-27) · 1 부터 서로 다른 직업 (커리어와 같음) · 갈래·스탯업 차례 = 무작위
 static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned long long &r) {
 	auto next = [&]() { return xs(r); };
 	int pos[PER_TEAM], bonus[PER_TEAM][GROW_W] = {};
 	int used = 0;
 	for (int i = 0; i < PER_TEAM; i++) {
+		if (steps[i] == 0) {   // 12-27 대표님: 신입생 = 직업 없음 (성장 1차로 직업을 고른다) — 같은 직업 둘 금지는 안 걸림 · 스탯 덤 없음
+			pos[i] = PROSPECT;
+			continue;
+		}
 		int k;
 		do
 			k = int(next() % POOL_N);
 		while ((used >> k) & 1);
 		used |= 1 << k;
 		pos[i] = DRAFT_POOL[k];
-		int free_k[4];   // ①②④⑤ 자유 +1 = 아무 스탯 (같은 것 여러 번도)
-		for (int &f : free_k)
-			f = int(next() % STAT_N);
-		grow_steps(steps[i], free_k, 1 + int(next() % 2), bonus[i]);
+		int order[STAT_N] = { 0, 1, 2, 3, 4 };   // 스탯업 차례 = 무작위 (메인은 grow_steps 가 건너뜀)
+		for (int x = STAT_N - 1; x > 0; x--)
+			std::swap(order[x], order[next() % (x + 1)]);
+		grow_steps(pos[i], steps[i], order, 1 + int(next() % 2), bonus[i]);
 	}
 	set_lineup(s, team, pos, bonus);
 	// 경기 시작 체력 = 지난 경기 끝 + 1 (두 팀 같은 규칙 — core/career.gd next_stam). 모자란 칸 = END_SHORT 표(엔진 AI 589경기)에서 1 을 뺀 것:
@@ -1456,7 +1464,7 @@ static void shuffle_steps(int steps[PER_TEAM], unsigned long long &r) {
 }
 
 void random_lineup(State &s, int team, unsigned long long r) {
-	const int prospects = int(xs(r) % (PER_TEAM + 1)), level = int(xs(r) % 4);   // 신입생 0~전원 · 팀 성장 정도 0~3
+	const int prospects = int(xs(r) % (PER_TEAM + 1)), level = int(xs(r) % (GROW_STEPS - 1));   // 신입생 0~전원 · 팀 성장 정도 0~4 (나머지 선수 = 2 ~ 2 + 정도 단계)
 	const int ace = xs(r) % 10 < 3 && prospects < PER_TEAM ? prospects : -1;      // 몰아 키운 에이스: 30 % 팀은 한 명이 만랩
 	int steps[PER_TEAM];
 	for (int i = 0; i < PER_TEAM; i++)
@@ -1514,7 +1522,7 @@ int value_best(const Net &net, const std::vector<State> &cand, int team) {
 	return best;
 }
 
-// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다 (엔진 ① 은 최대 체력 +1 — 쓴 체력 fat 그대로)
+// 2단계 갈래 (12-26): 팀의 2단계 선수마다 앞에서부터 [지금 갈래, 다른 갈래] 판을 견줘 고른다
 int (*g_branch_pick)(const std::vector<State> &cand, int team) = nullptr;
 static void branch_pick_teams(State &s) {
 	if (!g_branch_pick)
@@ -1531,7 +1539,7 @@ static void branch_pick_teams(State &s) {
 		}
 }
 
-// 팀 성장 합 g 를 6명에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
+// 팀 성장 합 g 를 선수들에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
 static void spread_steps(int g, int steps[PER_TEAM], unsigned long long &r) {
 	std::fill(steps, steps + PER_TEAM, 0);
 	if (xs(r) % 2)
@@ -1561,13 +1569,22 @@ void random_lineups(State &s, unsigned long long r) {
 			return;
 	}
 	int g[2] = { PER_TEAM * GROW_STEPS, PER_TEAM * GROW_STEPS };   // 20 % 만랩 대 만랩 (세계대회)
-	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~29 (12-16 전엔 21 까지라 22~29 를 거의 안 겪었다) · 상대는 조금 아래 (career_mc 실측 151경기: 합 3~11 이면 2~4 · 12 이상이면 1~2 차이)
+	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~만랩 바로 아래 · 상대는 조금 아래 (career_mc 실측 151경기: 합 3~11 이면 2~4 · 12 이상이면 1~2 차이)
 		const int hi = int(xs(r) % (PER_TEAM * GROW_STEPS)), gap = hi < 3 ? 0 : hi < 12 ? 2 + int(xs(r) % 3) : 1 + int(xs(r) % 2), t = int(xs(r) % 2);
 		g[t] = hi, g[1 - t] = std::max(0, hi - gap);
 	}
 	for (int t = 0; t < 2; t++) {
 		int steps[PER_TEAM];
 		spread_steps(g[t], steps, r);
+		if (kind >= 2) {   // 커리어 짝 (12-27 신입생 = 직업 없음): 팀마다 신입생 0~4명 고르게 — 덜 큰 선수부터 0 · 나머지는 1 이상 (만랩 대 만랩은 그대로)
+			const int nf = int(xs(r) % (PER_TEAM + 1));
+			int ix[PER_TEAM];
+			for (int i = 0; i < PER_TEAM; i++)
+				ix[i] = i;
+			std::stable_sort(ix, ix + PER_TEAM, [&](int a, int b) { return steps[a] < steps[b]; });
+			for (int j = 0; j < PER_TEAM; j++)
+				steps[ix[j]] = j < nf ? 0 : std::max(1, steps[ix[j]]);
+		}
 		lineup_of(s, t, steps, r);
 		std::copy(steps, steps + PER_TEAM, g_last_steps[t]);
 	}

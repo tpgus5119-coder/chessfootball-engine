@@ -32,9 +32,12 @@ constexpr int OFF_BALL = OFF_STANCE + 2 * 4 * NF;      // 공 임자: rel·NF + 
 constexpr int OFF_UNPLACED = OFF_BALL + 2 * NF;        // 안 놓인 선수: rel·NPOS + slot
 constexpr int OFF_BENCH = OFF_UNPLACED + 2 * NPOS;     // 드래프트에 남은 직업: rel·POOL_N + slot
 constexpr int OFF_MARKED = OFF_BENCH + 2 * NET_JOBS;     // 마커에게 붙은 선수
-constexpr int PST_N = 3;                               // 스탯 성장 눈금 — +1 이상 · +2 이상 · +3 이상 (① + 자유 ④⑤ 로 한 스탯 최대 +3)
-constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: ((rel·GROW_K + 스탯)·PST_N + 눈금)·NF + 칸 (킥·무브·디펜스·체력)
-constexpr int OFF_PLV = OFF_PSTAT + 2 * GROW_K * PST_N * NF;   // 직업 능력 2단계: rel·NF + 칸 (1단계는 직업 칸 OFF_PIECE 가 이미 말함)
+constexpr int NET_ST = 4;                              // 망이 보는 성장 스탯 = 킥·무브·디펜스·체력 (홀드 ST_HOLD 는 아직 안 봄 — 망 형식 그대로 · 12-27)
+constexpr int PST_N = 3;                               // 스탯 성장 눈금 — +1 이상 · +2 이상 · +3 이상 (12-27 사다리는 한 스탯 최대 +1 — 둘째·셋째 눈금은 늘 0 · 망 형식 그대로)
+// 홀드 성장 (12-27 새 규칙): 스탯업이 한 스탯 +1 까지라 성장 눈금 +2·+3 자리는 늘 0 → 무브 +3 자리 하나를 「홀드 +1」로 쓴다 (형식 그대로 · 옛 망은 train.py --hold-graft 로 그 무게 0)
+constexpr int HOLD_K = 1, HOLD_EYE = 2;                 // 무브 · +3 눈금
+constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: ((rel·NET_ST + 스탯)·PST_N + 눈금)·NF + 칸 (킥·무브·디펜스·체력)
+constexpr int OFF_PLV = OFF_PSTAT + 2 * NET_ST * PST_N * NF;   // 직업 능력 2단계: rel·NF + 칸 (1단계는 직업 칸 OFF_PIECE 가 이미 말함)
 constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌려 줄 수 없는 선수 (바로 주고받기 금지 — State.pass_from): rel·NF + 칸
 constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 태세(존) 중인 선수: rel·NF + 칸
 constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
@@ -65,8 +68,8 @@ constexpr int OFF_ACTED = MID_SPARSE;                           // 팀의 지난
 constexpr int COMBO_N = 5;                                      // 콤보 눈금 1·2·3·4·5 이상 (5 = 강하게 열림 COMBO_STRONG)
 constexpr int OFF_COMBO = OFF_ACTED + 4 * NF;                   // 팀 콤보 (칸 없는 입력): rel·COMBO_N + 눈금
 constexpr int G_SPARSE = OFF_COMBO + 2 * COMBO_N;                // 앞 형식 CFZG 의 입력 수
-// 12-26 (CFZH): 안 놓인 선수의 성장 — 칸 없는 입력 (rel·NPOS + 망 번호)·UPL_F + 눈금: 스탯 눈금 GROW_K×PST_N · 능력 2단계 · 2단계 ② (배치·성장·갈래 고르기 때 망에 안 보이던 것)
-constexpr int UPL_F = GROW_K * PST_N + 2;
+// 12-26 (CFZH): 안 놓인 선수의 성장 — 칸 없는 입력 (rel·NPOS + 망 번호)·UPL_F + 눈금: 스탯 눈금 NET_ST×PST_N · 능력 2단계 · 2단계 ② (배치·성장·갈래 고르기 때 망에 안 보이던 것)
+constexpr int UPL_F = NET_ST * PST_N + 2;
 constexpr int OFF_UPL = G_SPARSE;
 constexpr int UPL_N = 2 * NPOS * UPL_F;                          // 364
 constexpr int H_SPARSE = OFF_UPL + UPL_N;                       // 앞 형식 CFZH 의 입력 수
