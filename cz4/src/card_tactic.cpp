@@ -1,4 +1,4 @@
-// 전술 대본 — 전술마다 두 줄 (아래 표) + 망의 이 팀 전술 입력(g_team_tac). 규칙은 하나도 바꾸지 않는다(AI 버릇만). card_az.cpp search() 뿌리가 g_tac_score 로 부른다:
+// 전술 대본 — 전술마다 덤 하나 (아래 표) + 망의 이 팀 전술 입력(g_team_tac). 규칙은 하나도 바꾸지 않는다(AI 버릇만). card_az.cpp search() 뿌리가 g_tac_score 로 부른다:
 // 대본 점수가 높은 수 넷은 꼭 탐색 · 값이 최선 − TAC_EPS 안인 수 중 점수가 가장 높은 수를 둔다 · 이기는 쪽 슛은 가로채지 않는다(보이면 슛).
 #include <algorithm>
 #include <cmath>
@@ -16,12 +16,13 @@ static int g_meaning_rule = 5;   // 의미 없이 두지 않기 비트 (1 A · 4
 
 namespace {
 
-// ---------- 전술마다 두 줄 (12-27 대표님 「간단하고 심플하게 · 작은 경기장, 적은 인원에 특화」) ----------
-//          뺏기면                                        가지면
-// 게겐     필드 셋 다 태세를 켜고 달려들어 태클             곧장 앞으로 (패스·드리블·따라가기)
-// 티키     공에 가장 가까운 한 명만 태클                    한 명이 공 앞 곁(2칸 안 · 곧은 길)으로 받으러 → 짧은 패스를 앞으로 (옆·뒤 패스는 덤 없음)
-// 카테     우리 진영에서 기다리고 들어온 공에만 태클         앞에 남은 한 명에게 곧게 → 바로 슛
-// 점수 = 수 하나를 둔 앞뒤 판을 견준 값 (score) — 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수 가운데만 고른다. 그 밖(자리·키퍼·때)은 망이 배운다
+// ---------- 전술 = 덤 하나씩 (12-27 대표님 · 카테만 둘) ----------
+//          뺏기면                                   가지면
+// 게겐     전원 태세를 켜고 공으로 달려들어 뺏기         (망만)
+// 티키     (망만)                                   짧은 패스 · 공 없는 선수는 짧은 패스를 받을 수 있는 자리로
+// 카테     전원 뒤로 내려서 수비                       가장 빨리 슛
+// 균형     (망만)                                   (망만)
+// 점수 = 그 수로 그 전술다워진 만큼 (phi 앞뒤 차 · score). 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수 가운데만 고른다. 그 밖(자리·키퍼·때)은 망이 배운다
 inline int depth(int team, V2 t) { return team == HOME ? t.x : W - 1 - t.x; }   // 우리 골대 쪽 끝 0 → 상대 끝 W − 1
 int g_slot1[PLAYERS] = {};   // 자리 + 1 (0 = 없음 · set_slot — 게임만)
 int g_pref1[PLAYERS] = {};   // 선호 묶음 + 1 (0 = 없음 · set_pos_pref — 선수 모드만)
@@ -454,37 +455,48 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 }
 namespace {
 
+constexpr float GOAL_ACT = 9.0f;
+
 // 우리 필드 선수 = 놓였고 골대 칸·키퍼 자리가 아님
 bool field_of(const Player &q, int team) { return q.placed() && q.team == team && !is_goal(q.pos) && g_slot1[q.uid] != 1; }
 
-// 카테 앞에 남은 한 명 = 가장 앞 필드 선수
-int front_of(const State &s, int team) {
-	int f = -1;
-	for (const Player &q : s.players)
-		if (field_of(q, team) && (f < 0 || depth(team, q.pos) > depth(team, s.players[f].pos)))
-			f = q.uid;
-	return f;
+// 그 전술다운 정도 (클수록 그 전술) — 머리 표 네 칸이 여기 한 곳. 티키의 뺏기면 · 게겐의 가지면 · 균형 = 늘 0 (망만)
+float phi(const State &s, int team, int tac) {
+	const V2 ball = s.players[s.ball_owner].pos;
+	const bool ours = s.ball_team() == team;
+	float v = 0.0f;
+	if (tac == 2 && ours) {   // 카테 · 가지면: 가장 빨리 슛 — 공 임자나 바로 받을 동료(한 번 더 걸림)가 킥이 골대에 닿기까지 남은 칸
+		int best = 99;
+		for (const Player &q : s.players)
+			if (q.placed() && q.team == team && (q.uid == s.ball_owner || ball_can_reach(s, q.uid, q.pos)))
+				best = std::min(best, std::max(0, goal_dist(opponent(team), q.pos) - act_range(s, q, C_KICK)) + (q.uid != s.ball_owner));
+		return -float(best);
+	}
+	for (const Player &q : s.players) {
+		if (!field_of(q, team))
+			continue;
+		const int d = manhattan(q.pos, ball);
+		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 공으로 · 달려가 닿는 거리면 태세
+			v += (q.tai && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - float(d);
+		else if (tac == 1 && ours)   // 티키 · 가지면: 짧은 패스(2칸 안)를 받을 수 있는 자리에 선 동료 — 위협적인 자리인지 안전한 자리인지는 망이 고른다
+			v += q.uid != s.ball_owner && d <= 2 && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
+		else if (tac == 2)   // 카테 · 뺏기면: 전원 뒤 1/3 로
+			v -= float(std::max(0, depth(team, q.pos) - (W / 3 - 1)));
+	}
+	return v;
 }
 
-// 티키 앞쪽 짧은 패스 길: 공보다 앞 · 2칸 안 · 곧은 길이 열린 동료 수
-int short_lanes(const State &s, int team) {
-	const Player &o = s.players[s.ball_owner];
-	int n = 0;
-	for (const Player &q : s.players)
-		n += q.uid != o.uid && field_of(q, team) && depth(team, q.pos) > depth(team, o.pos) && manhattan(q.pos, o.pos) <= 2 && ball_can_reach(s, q.uid, q.pos);
-	return n;
-}
-
-// 수 하나의 전술 점수 — 머리 표 두 줄 그대로 (0 = 상관없음)
+// 수 하나의 전술 점수 = 그 수로 그 전술다워진 만큼. 전술의 목표 행동(게겐 뺏음 · 티키 짧은 패스 · 카테 슛)은 가장 높게 (0 = 상관없음)
 float score(const State &s, const Action &a, const Style &st) {
 	if (s.phase != PLAY || s.ball_owner < 0 || a.uid < 0 || a.uid >= PLAYERS || a.t == A_END || st.tac < 0 || st.tac >= TAC_N)
 		return 0.0f;
 	const Player &p = s.players[a.uid];
 	const int team = s.turn_team, tac = st.tac;
-	const V2 ball = s.players[s.ball_owner].pos;
-	if (p.team != team || !p.placed())
-		return 0.0f;
-	const int gain = depth(team, a.dest) - depth(team, p.pos);
+	const bool had = s.ball_team() == team;
+	if (p.team != team || !p.placed() || (!had && !field_of(p, team)))
+		return 0.0f;   // 골대에 선 선수가 나가는 것은 망이 정한다
+	if (tac == 2 && a.t == A_SHOT)
+		return GOAL_ACT;
 	State u = s;
 	std::vector<Event> *ev = g_events;
 	const std::vector<V2> *gp = g_path;
@@ -493,52 +505,15 @@ float score(const State &s, const Action &a, const Style &st) {
 	g_events = ev, g_path = gp;
 	if (!ok || u.phase != PLAY || u.ball_owner < 0)
 		return 0.0f;
-	const bool ours = u.ball_team() == team;
-	if (s.ball_team() != team) {   // 뺏기면
-		if (!field_of(p, team))
-			return 0.0f;
-		const int d0 = manhattan(p.pos, ball), d1 = manhattan(a.dest, ball);
-		if (tac == 2 && depth(team, ball) >= W / 2) {   // 카테: 공이 우리 진영에 올 때까지 안 붙는다 — 앞 한 명은 가운데 줄 너머 골대 줄에, 나머지는 뒤 1/3 에
-			if (a.t != A_MOVE)
-				return -1.0f;
-			const auto off = [&](V2 t) {
-				return a.uid == front_of(s, team) ? std::abs(depth(team, t) - W / 2) + (t.y == GOAL_Y0 || t.y == GOAL_Y0 + 1 ? 0 : 1) : std::max(0, depth(team, t) - (W / 3 - 1));
-			};
-			return float(off(p.pos) - off(a.dest)) - (d1 == 1 ? 1.0f : 0.0f);
-		}
-		if (tac == 1)
-			for (const Player &q : s.players)
-				if (q.uid != p.uid && field_of(q, team) && (manhattan(q.pos, ball) < d0 || (manhattan(q.pos, ball) == d0 && q.uid < p.uid)))
-					return 0.0f;   // 티키: 더 가까운 동료가 붙는다
-		if (ours)
-			return 6.0f;   // 태클로 뺏음
-		const float cut = 2.0f * float(s.hold - u.hold);   // 못 뺏은 태클도 버티는 힘을 깎는다 (다음 동료가 뺏게)
-		const int reach = act_range(s, p, C_MOVE) + 1;   // 태세를 켠 채 이만큼 안이면 다음 수에 달려가 태클
-		if (a.t == A_STANCE)
-			return !p.tai && d0 <= reach ? 3.0f + cut : 0.0f;
-		return a.t == A_MOVE ? (p.tai ? 1.0f : 0.5f) * float(d0 - d1) + cut : 0.0f;
-	}
-	if (!ours)
+	const bool has = u.ball_team() == team;
+	if (had != has)
+		return has && tac == 0 ? GOAL_ACT : 0.0f;
+	if (tac == 1 && a.t == A_PASS)
+		return manhattan(p.pos, a.dest) <= 2 ? GOAL_ACT : 0.0f;
+	if (tac == 1 && a.t != A_MOVE)
 		return 0.0f;
-	// 가지면
-	if (tac == 0)
-		return a.t == A_PASS || a.t == A_DRIBBLE ? float(gain) : a.t == A_MOVE && manhattan(a.dest, ball) <= 3 ? 0.5f * float(gain) : 0.0f;
-	if (tac == 1) {
-		if (a.t == A_PASS)
-			return gain > 0 ? (manhattan(p.pos, a.dest) <= 2 ? 4.0f : 1.0f) + 0.5f * float(gain) : 0.0f;
-		return a.t == A_MOVE ? 2.0f * float(short_lanes(u, team) - short_lanes(s, team)) : 0.0f;
-	}
-	if (a.t == A_SHOT)
-		return 6.0f;
-	const int f = front_of(s, team);
-	if (f == s.ball_owner)
-		return a.uid == f ? float(gain) : 0.0f;   // 앞 한 명이 쥐었으면 골대로
-	if (f < 0 || is_goal(s.players[f].pos))
-		return 0.0f;
-	if (a.t == A_PASS && a.dest == s.players[f].pos)
-		return 5.0f;
-	const int open = int(ball_can_reach(u, f, u.players[f].pos)) - int(ball_can_reach(s, f, s.players[f].pos));   // 앞 한 명에게 곧은 길을 열었나
-	return 3.0f * float(open) + (a.t != A_MOVE ? 0.5f : a.uid == f ? 0.3f : 0.0f) * float(gain);
+	// 못 뺏은 태클도 버티는 힘을 깎는다 (게겐 — 다음 동료가 뺏게)
+	return phi(u, team, tac) - phi(s, team, tac) + (tac == 0 && !had ? 2.0f * float(s.hold - u.hold) : 0.0f);
 }
 
 // 시작 대형 점수: 그 전술 자리 칸(formation_of)에서 벗어난 칸 수
@@ -594,7 +569,7 @@ constexpr Slot SLOTS[TAC_N + 1][PER_TEAM] = {
 	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 2, 2 } }, { RG_DEF, { 2, 4 } }, { RG_ATK, { 4, 3 } } },   // 없음
 	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 3, 2 } }, { RG_MID, { 3, 3 } }, { RG_ATK, { 4, 3 } } },   // 게겐
 	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 2, 2 } }, { RG_MID, { 3, 2 } }, { RG_ATK, { 4, 3 } } },   // 티키
-	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 1, 2 } }, { RG_DEF, { 2, 2 } }, { RG_ATK, { 4, 3 } } },   // 카테
+	{ { RG_NONE, { 0, 2 } }, { RG_DEF, { 1, 2 } }, { RG_DEF, { 2, 2 } }, { RG_ATK, { 2, 4 } } },   // 카테
 };
 // [4대4 임시: 6대6 때 잰 값에서 키퍼·최후방·둘째·공격 자리만 남김 — 새 판에서 다시 잰다]
 // 자리 맞는 직업 [전술 + 1][자리][직업 번호 0~15] — 0 안 맞음 · 1 보통 · 2 잘 맞음. 12-14 측정으로 채움 (docs/전술_1213.md 직업×자리 180칸 — 64탐색 6,000판 ·
