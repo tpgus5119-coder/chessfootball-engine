@@ -121,10 +121,10 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			continue;
 		}
 		addp(in, sl < NPOS ? OFF_PIECE + (rel * NPOS + sl) * NF : OFF_JOB13 + rel * NF, q, team);
-		if (q.tai && s.ball_owner != q.uid)
-			addp(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, q.stance - 1))) * NF, q, team);   // 태세 수치 0~1·2·3·4+
-		if (q.tai && s.ball_owner != q.uid)
-			for (int t = 0; t < std::min(MORE_N, q.stance - 4); t++)   // 5·6·7 이상
+		if (zone_on(s, q))
+			addp(in, OFF_STANCE + (rel * 4 + std::max(0, std::min(3, def_now(q) - 1))) * NF, q, team);   // 존 힘(디펜스) 0~1·2·3·4+
+		if (zone_on(s, q))
+			for (int t = 0; t < std::min(MORE_N, def_now(q) - 4); t++)   // 5·6·7 이상
 				addp(in, OFF_STANCE5 + (rel * MORE_N + t) * NF, q, team);
 		for (int t = 0; t < std::min(MORE_N, stam(q) - 3); t++)   // 남은 체력 4·5·6 이상
 			addp(in, OFF_STAM4 + (rel * MORE_N + t) * NF, q, team);
@@ -163,15 +163,15 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_DCUT + (rel * 5 + 4) * NF, q, team);
 		if (stam(q) >= 3 && stam(q) < stam_max(q))
 			addp(in, OFF_STAM3 + rel * NF, q, team);
-		if (q.tai)   // 태세(존) 중
+		if (zone_on(s, q))
 			addp(in, OFF_TAI + rel * NF, q, team);
 	}
-	for (int r = 0; r < 2; r++) {   // 태세 존 칸 — 팀마다 겹친 칸은 한 번
+	for (int r = 0; r < 2; r++) {   // 존 칸 — 팀마다 겹친 칸은 한 번
 		bool on[NT] = {};
 		for (const Player &q : s.players) {
 			if ((q.team == team ? 0 : 1) != r)
 				continue;
-			V2 z[4];
+			V2 z[ZONE_N];
 			const int nz = zone_tiles(s, q, z);
 			for (int k = 0; k < nz; k++) {
 				const int t = flip_tile(z[k], team);
@@ -266,9 +266,9 @@ int action_index(const State &s, const Action &a) {
 		return -1;
 	if (a.t == A_SHOT)
 		return OFF_SHOT + (a.strong ? NT : 0) + src;
-	if (a.t == A_STANCE)   // 태세 = 제자리 (공 없는 팀만)
+	if (a.t == A_TACKLE)   // 제자리 태클
 		return a.dest == at ? OFF_STANCE_A + src : -1;
-	if (a.t == A_END)   // 그만 = 공 임자의 제자리 태세 칸 · 공이 우리 것이 아니면 그 선수의 슛 칸 (둘 다 그때는 없는 수)
+	if (a.t == A_END)   // 그만 = 공 임자의 제자리 태클 칸 · 공이 우리 것이 아니면 그 선수의 슛 칸 (둘 다 그때는 없는 수)
 		return (s.ball_owner == a.uid ? OFF_STANCE_A : OFF_SHOT) + src;
 	const int dst = canon(a.dest, team);
 	if (dst < 0 || (a.t != A_MOVE && a.t != A_DRIBBLE && a.t != A_PASS))
@@ -345,7 +345,7 @@ static int action_index_old(const State &s, const Action &a) {
 		}
 		case A_SHOT:
 			return mine ? (a.strong ? old::OFF_S_SHOT : old::OFF_SHOT) + me : -1;
-		case A_STANCE:   // 태세 = 제자리 (공 없는 팀만)
+		case A_TACKLE:   // 제자리 태클
 			return mine && a.dest == s.players[a.uid].pos ? old::OFF_STANCE_A + me : -1;
 		case A_PLACE: {
 			if (a.uid < 0 || a.uid > POOL_N || !in_bounds(a.dest))
@@ -1171,7 +1171,7 @@ bool lets_goal(const State &s, const Action &a) {
 	for (const Action &b : v) {
 		State w = u;
 		if (!apply_action(w, b) || (w.phase == PLAY && w.turn_team == t && w.turn_count == u.turn_count))
-			continue;   // 태세 끄기처럼 차례가 안 끝나는 수
+			continue;   // 차례가 안 끝나는 수
 		if (w.phase != PLAY || w.goals[t] > u.goals[t] || !can_goal(w))
 			return false;
 	}

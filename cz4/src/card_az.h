@@ -39,8 +39,8 @@ constexpr int HOLD_K = 1, HOLD_EYE = 2;                 // 무브 · +3 눈금
 constexpr int OFF_PSTAT = OFF_MARKED + 2 * NF;         // 성장: ((rel·NET_ST + 스탯)·PST_N + 눈금)·NF + 칸 (킥·무브·디펜스·체력)
 constexpr int OFF_PLV = OFF_PSTAT + 2 * NET_ST * PST_N * NF;   // 직업 능력 2단계: rel·NF + 칸 (1단계는 직업 칸 OFF_PIECE 가 이미 말함)
 constexpr int OFF_PBACK = OFF_PLV + 2 * NF;            // 공 임자가 되돌려 줄 수 없는 선수 (바로 주고받기 금지 — State.pass_from): rel·NF + 칸
-constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 태세(존) 중인 선수: rel·NF + 칸
-constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 태세 존 칸: rel·NF + 칸
+constexpr int OFF_TAI = OFF_PBACK + 2 * NF;            // 존이 켜진 선수: rel·NF + 칸
+constexpr int OFF_ZONE = OFF_TAI + 2 * NF;              // 존 칸: rel·NF + 칸
 constexpr int OFF_STAM = OFF_ZONE + 2 * NF;              // 남은 체력: (rel·4 + min(체력, 3))·NF + 칸
 constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 공 없는 행동을 쓰고 공 행동이 남은 공 임자 (State.used — 이 선수만 둘 수 있음 · 12-27, 옛 묶임 자리): rel·NF + 칸
 // 힌트 (자가학습 쉽게): 엔진이 열거로 이미 아는 「이기는 길로 닿는 칸」 — 팀마다 (두는 팀 = 지금 수 · 다른 팀 = 그 팀 차례였다면)
@@ -57,7 +57,7 @@ constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;               // 직업 능력 
 constexpr int OFF_STAM3 = OFF_STEAL + 2 * NF;
 // 12-16 둘째 (CFZF): 망에 안 보이던 상태 + 열셋째 직업 자리 — 모두 맨 뒤 (옛 번호 그대로 → 망·기보를 0 으로 늘려 잇는다)
 constexpr int MORE_N = 3;
-constexpr int OFF_STANCE5 = OFF_STAM3 + 2 * NF;                 // 태세 힘 5·6·7 이상: (rel·3 + 눈금)·NF + 칸 (앞 칸은 4+ 를 한데 묶었다)
+constexpr int OFF_STANCE5 = OFF_STAM3 + 2 * NF;                 // 존 힘(디펜스) 5·6·7 이상: (rel·3 + 눈금)·NF + 칸 (앞 칸은 4+ 를 한데 묶었다)
 constexpr int OFF_STAM4 = OFF_STANCE5 + 2 * MORE_N * NF;        // 남은 체력 4·5·6 이상 (앞 칸은 가득 아닌 3 과 4 가 같았다)
 constexpr int OFF_HALF = OFF_STAM4 + 2 * MORE_N * NF;           // 골 뒤 돌아갈 자리: (rel·NET_SLOTS + 망 번호)·NF + 칸
 constexpr int OFF_JOB13 = OFF_HALF + 2 * NET_SLOTS * NF;        // 열셋째 직업 선수: rel·NF + 칸
@@ -93,12 +93,12 @@ struct NetInput {
 void net_input(const State &s, int team, NetInput &in, const std::vector<Action> *acts = nullptr);
 
 // ---------- 수 번호 = 무엇을 · **선 칸** · 도착 칸 (AlphaZero 체스의 from·to) ----------
-// 선수 번호(uid)는 어디에도 없다 (12-16): 옛 번호는 「몇 번 선수」였는데 망 입력엔 그 번호가 없어, 공 없는 이동·태세의 확률이 누구 것인지 구별되지 않았다.
+// 선수 번호(uid)는 어디에도 없다 (12-16): 옛 번호는 「몇 번 선수」였는데 망 입력엔 그 번호가 없어, 공 없는 이동·제자리 수의 확률이 누구 것인지 구별되지 않았다.
 // 칸 = 공격 +x 로 뒤집은 판 칸 · 골대 두 칸은 대표 칸 하나. 이동·드리블·패스 = ((종류 + 3·강하게)·NT + 선 칸)·NT + 도착 칸
-constexpr int KIND_N = 9;                                     // 종류: 이동·드리블·패스 · 강하게 셋 · 슛 · 강하게 슛 · 태세
+constexpr int KIND_N = 9;                                     // 종류: 이동·드리블·패스 · 강하게 셋 · 슛 · 강하게 슛 · 제자리 태클 (번호는 옛 태세 그대로)
 constexpr int OFF_TILE = 0;
 constexpr int OFF_SHOT = OFF_TILE + 6 * NT * NT;              // 슛: 강하게·NT + 선 칸
-constexpr int OFF_STANCE_A = OFF_SHOT + 2 * NT;               // 제자리 태세: 선 칸
+constexpr int OFF_STANCE_A = OFF_SHOT + 2 * NT;               // 제자리 태클: 선 칸
 constexpr int OFF_PLACE = OFF_STANCE_A + NT;                  // 배치: slot·NPL + 자기 진영 칸 (자가학습은 무작위 대형 — 칸만 남겨 둠)
 constexpr int NA = OFF_PLACE + NET_SLOTS * NPL;   // 맨 뒤 47칸 = 열셋째 직업 배치
 int action_index(const State &s, const Action &a);

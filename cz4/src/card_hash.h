@@ -25,7 +25,7 @@ inline void hash_state(Fnv &f, const State &s) {
 	f.i(s.phase); f.i(s.first_team); f.i(s.placement_index); f.i(s.turn_team); f.i(s.ball_owner);
 	f.i(s.turn_count); f.i(s.used); f.i(s.winner);
 	f.i(s.redeploy); f.i(s.opener); f.i(s.hold); f.i(s.keeper); f.i(s.pass_from);
-	f.i(s.touch_team); f.i(s.touch_mask); f.i(s.st_seq);
+	f.i(s.touch_team); f.i(s.touch_mask);
 	for (int t = 0; t < 2; t++) {
 		f.i(s.goals[t]); f.i(s.role[t]);
 		f.i(s.tturn[t]);
@@ -37,10 +37,10 @@ inline void hash_state(Fnv &f, const State &s) {
 	for (int u = 0; u < PLAYERS; u++) {
 		const Player &p = s.players[u];
 		f.v(p.pos); f.i(p.placed_order); f.i(p.position); f.i(p.uid); f.i(p.team);
-		f.i(p.stance); f.i(p.wear); f.i(p.tai); f.i(p.st_ord); f.i(p.fat); f.i(p.dmg); f.i(p.acted);
+		f.i(p.wear); f.i(p.fat); f.i(p.dmg); f.i(p.acted);
 		for (int k = 0; k < GROW_K; k++) f.i(p.bonus[k]);
 		f.i(p.lv);
-		f.v(s.half_pos[u]); f.i(s.half_order[u]); f.i(s.st_turn[u]);
+		f.v(s.half_pos[u]); f.i(s.half_order[u]);
 	}
 }
 

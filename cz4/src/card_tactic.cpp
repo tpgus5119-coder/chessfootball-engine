@@ -103,11 +103,11 @@ int crisis_guards(const State &s, int team, int uid_out[2], V2 at_out[2]) {
 	}
 	return g_cr_n;
 }
-// 막는 수인가: 막는 선수가 위기 칸으로 다가가는 이동 · 곁에서 태세
+// 막는 수인가: 막는 선수가 위기 칸으로 다가가는 이동 · 곁에서 태클
 static bool block_move(const State &s, const Action &a, const int g[2], const V2 at[2], int n) {
 	for (int i = 0; i < n; i++)
 		if (a.uid == g[i])
-			return (a.t == A_MOVE && manhattan(a.dest, at[i]) < manhattan(s.players[a.uid].pos, at[i])) || (a.t == A_STANCE && manhattan(s.players[a.uid].pos, at[i]) <= 1);
+			return (a.t == A_MOVE && manhattan(a.dest, at[i]) < manhattan(s.players[a.uid].pos, at[i])) || (a.t == A_TACKLE && manhattan(s.players[a.uid].pos, at[i]) <= 1);
 	return false;
 }
 static float g_guard_eps = GUARD_EPS;
@@ -175,8 +175,8 @@ int keeper_meaning(const State &s, const Action &a) {
 		const bool boxed = is_goal_of(team, p.pos);
 		return a.t == A_PASS || (boxed && (a.t == A_SHOT || (a.t == A_DRIBBLE && !is_goal_of(team, a.dest)))) ? 3 : 0;
 	}
-	if (a.t == A_STANCE && is_goal_of(team, p.pos))
-		return p.tai ? 0 : 4;   // 골대 태세 = 뜻 있는 수
+	if (a.t == A_TACKLE && is_goal_of(team, p.pos))
+		return 4;   // 골대에서 태클 = 뜻 있는 수
 	if (a.t == A_MOVE) {
 		if (is_goal_of(team, a.dest))
 			return is_goal_of(team, p.pos) ? 0 : 4;
@@ -466,19 +466,17 @@ constexpr float GOAL_ACT = 9.0f;
 // 우리 필드 선수 = 놓였고 골대 칸·키퍼 자리가 아님
 bool field_of(const Player &q, int team) { return q.placed() && q.team == team && !is_goal(q.pos) && g_slot1[q.uid] != 1; }
 
-// 공 가진 상대가 다음에 땅볼로 안전하게 줄 수 있는 선수 수 — 킥 힘이 우리 몸·켠 태세(곁 네 칸)에 안 지는 칸만 밟아 범위 안에 닿는 받을 선수
+// 공 가진 상대가 다음에 땅볼로 안전하게 줄 수 있는 선수 수 — 킥 힘이 우리 몸·존에 안 지는 칸만 밟아 범위 안에 닿는 받을 선수
 int safe_lanes(const State &s, int team) {
 	const Player &o = s.players[s.ball_owner];
 	const int range = std::min(act_range(s, o, C_KICK), LONG_PASS_MIN - 1), pow = act_power(s, o, U_PASS);
 	bool shut[W * H] = {}, seen[W * H] = {};
 	for (const Player &m : s.players)
 		if (m.placed() && m.team == team) {
-			shut[m.pos.y * W + m.pos.x] |= def_now(s, m) > pow;
-			for (const V2 &d : DIRS) {
-				const V2 t = m.pos + d;
-				if (in_bounds(t) && m.tai && m.stance > pow)
-					shut[t.y * W + t.x] = true;
-			}
+			shut[m.pos.y * W + m.pos.x] |= def_now(m) > pow;
+			V2 z[ZONE_N];
+			for (int k = def_now(m) > pow ? zone_tiles(s, m, z) : 0; k-- > 0;)
+				shut[z[k].y * W + z[k].x] = true;
 		}
 	V2 q[W * H] = { o.pos };   // 넓이 우선 (걸음 수 = 거리)
 	int step[W * H] = {}, n = 0;
@@ -515,8 +513,8 @@ float phi(const State &s, int team, int tac) {
 			continue;
 		const int d = manhattan(q.pos, ball);
 		near = std::min(near, d);
-		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 높은 줄(상대 진영까지 모자란 칸) · 가장 가까운 한 명은 공으로(닿는 거리면 태세) · 나머지는 줄 길 막기
-			v -= float(std::max(0, W / 2 - depth(team, q.pos))), press = std::max(press, (q.tai && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - 4.0f * float(d));   // 4 × 거리 = 더 먼 선수의 태세는 안 침
+		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 높은 줄(상대 진영까지 모자란 칸) · 가장 가까운 한 명은 공으로(닿는 거리 · 체력 남음 = 존·태클 가능) · 나머지는 줄 길 막기
+			v -= float(std::max(0, W / 2 - depth(team, q.pos))), press = std::max(press, (zone_on(s, q) && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - 4.0f * float(d));   // 4 × 거리 = 더 먼 선수의 존은 안 침
 		else if (tac == 1 && ours)   // 티키 · 가지면: 짧은 패스(2칸 안)를 받을 수 있는 자리에 선 동료 — 위협적인 자리인지 안전한 자리인지는 망이 고른다
 			v += q.uid != s.ball_owner && d <= 2 && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
 		else if (tac == 2)   // 카테 · 뺏기면: 전원 뒤 1/3 로
@@ -867,7 +865,7 @@ uint32_t pos_key(const State &s) {
 	f.i(s.phase); f.i(s.turn_team); f.i(s.used); f.i(s.ball_owner); f.i(s.keeper);
 	for (int t = 0; t < 2; t++)
 		f.i(s.goals[t]);
-	for (const Player &p : s.players)   // 칸만 (체력·태세·버티는 힘은 뺌 — 그것만 다른 판을 돌아도 같은 판으로 본다)
+	for (const Player &p : s.players)   // 칸만 (체력·버티는 힘은 뺌 — 그것만 다른 판을 돌아도 같은 판으로 본다)
 		f.v(p.pos);
 	return f.h;
 }
