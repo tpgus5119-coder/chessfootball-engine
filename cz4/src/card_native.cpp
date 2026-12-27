@@ -58,7 +58,6 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("ai_feed", "rank"), &CardNative::ai_feed);
 	ClassDB::bind_method(D_METHOD("ai_feed_shot", "on"), &CardNative::ai_feed_shot);
 	ClassDB::bind_method(D_METHOD("ai_tactic", "team", "tac"), &CardNative::ai_tactic);
-	ClassDB::bind_method(D_METHOD("tac_slider", "tac", "i"), &CardNative::tac_slider);
 	ClassDB::bind_method(D_METHOD("why_not", "t", "uid", "dx", "dy", "path", "sk"), &CardNative::why_not, DEFVAL(Array()), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("formation", "team"), &CardNative::formation);
 	ClassDB::bind_method(D_METHOD("board_info"), &CardNative::board_info);
@@ -427,7 +426,6 @@ ck::az::Style CardNative::team_style(int team) const {
 	return st;
 }
 
-float CardNative::tac_slider(int tac, int i) const { return ck::az::tac_slider(tac, i); }
 
 
 

@@ -63,8 +63,7 @@ public:
 	void ai_feed(int rank) { feed = rank; }
 	bool feed_shot = false;   // 선수 모드 동료: 동료가 슛을 골랐으면 유저 패스로 안 바꿈 (12-24 · 감독 모드·자가학습은 feed_user 를 안 거침)
 	void ai_feed_shot(bool on) { feed_shot = on; }
-	void ai_tactic(int team, int tac);                     // 전술 대본 — 막대 11개 = card_tactic.cpp
-	float tac_slider(int tac, int i) const;
+	void ai_tactic(int team, int tac);                     // 전술 대본 = card_tactic.cpp
 	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)
 	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록 → [[uid, x, y, 묶음, 자리 번호] × PER_TEAM] (판 좌표 · 원정 거울)
 	// set_lineup 뒤 배치 단계에서 · 선수 모드 정해 준 자리(fix_slot)·내 선수 선호(set_pref)를 먼저 · new_match 가 자리를 지운다

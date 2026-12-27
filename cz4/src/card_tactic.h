@@ -1,6 +1,6 @@
 #pragma once
-// 전술 대본 막대 11개 — 값과 뜻 = card_tactic.cpp 머리
-// 막대 표는 여기 한 곳뿐 — 커리어(core/career.gd)는 전술 번호만 넘긴다. 허용 폭 = card_az.h TAC_EPS 하나 (게임·자가학습 같음)
+// 전술 대본 — 전술마다 두 줄 (뺏기면·가지면) = card_tactic.cpp 머리 표
+// 커리어(core/career.gd)는 전술 번호만 넘긴다. 허용 폭 = card_az.h TAC_EPS 하나 (게임·자가학습 같음)
 #include <cstdint>
 #include <vector>
 
@@ -11,7 +11,6 @@ namespace card {
 namespace az {
 
 constexpr int TAC_N = 3;    // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오
-constexpr int SL_N = 11;    // 막대 수 (번호 1~11 = 칸 0~10 · 11 = 키퍼 나가 뺏기)
 // 자리 묶음 (선호 포지션 — 12-12 사용자 「선호 포지션 그대로 넣어」): 0 공격 · 1 미드 · 2 수비 · −1 = 묶음 없음(키퍼)
 enum PosGroup { RG_NONE = -1, RG_ATK = 0, RG_MID = 1, RG_DEF = 2 };
 // 선수 모드 내 선수 선호 묶음 (uid 마다 · 기본 −1 = 없음 — 자가학습·감독 모드는 안 씀): assign_slots 가 그 묶음 첫 자리에 먼저 둔다
@@ -20,9 +19,9 @@ int pos_pref(int uid);
 void clear_prefs();   // 선호 모두 지움 — new_match 가 부름 (화면이 경기마다 다시 넣는다 · 12-12)
 // ---------- 포메이션 (12-12 사용자 「선호 포지션과 팀 전술에 따라 포메이션과 위치가 다 정해져야」) ----------
 // 전술(−1 없음 · 0 게겐 · 1 티키 · 2 카테)마다 자리 PER_TEAM 개 (0 = 키퍼 · 1 = 수비 첫째 = 최후방 · 그 뒤 수비 → 미드 → 공격 순 — 기본 묶음)
-// 좌표 = 막대(8 라인 · 3 폭 · 9 간격)에서 식으로 (홈 = 공격 +x · 원정은 x 거울) · 기본 묶음 인원 = 막대 4(뒤에 남는 수) − 1 을 1~2 로 · 공격 1 · 나머지 미드
+// 칸 = card_tactic.cpp SLOTS 표 (홈 = 공격 +x · 원정은 x 거울)
 struct Slot {
-	int group = RG_NONE;       // 기본 묶음 (선호가 고르는 자리) 0 공격 · 1 미드 · 2 수비 · 키퍼 = −1 — 표 = card_tactic.cpp SLOT_GROUP
+	int group = RG_NONE;       // 기본 묶음 (선호가 고르는 자리) 0 공격 · 1 미드 · 2 수비 · 키퍼 = −1 — 표 = card_tactic.cpp SLOTS
 	V2 t{};                    // 시작·골 뒤 재시작 칸 (홈 좌표)
 };
 void formation_of(int tac, Slot out[PER_TEAM]);
@@ -51,13 +50,9 @@ int crisis_guards(const State &s, int team, int uid_out[2], V2 at_out[2]);
 constexpr float GUARD_EPS = 0.15f;
 bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 // 키퍼는 의미 있는 수만 (12-12 사용자 「키퍼가 의미 없이 나가는 게 이상한 거임. 의미 있이 나가는 건 완전 좋지」 · AI 행동 — 규칙 아님 · 잠그지 않음):
-//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 자기 박스 안에서 슛·박스 밖으로 드리블 · 4 골대로 돌아옴 · 5 나가 뺏기 (keeper_out)
+//   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 자기 박스 안에서 슛·박스 밖으로 드리블 · 4 골대로 돌아옴
 //   keeper_pick = 고른 수가 0 이면 키퍼 수 아닌 것·의미 있는 키퍼 수 가운데 1수 값(망) 최선으로 바꿈 · 게임 ai_pick · gen3 · 측정 모두 crisis_pick 다음
 int keeper_of(const State &s, int team);   // 그 팀 키퍼 자리 선수 uid (자리 없음 = −1)
-// 키퍼 전진 = 나가 뺏기 (12-15 대표님 · 전술 막대 11 = 공 깊이 한도 · 0 = 안 나감): 키퍼 자리 선수 uid 가 칸 d 로 나가는 것이 뜻 있는 자리인가 — 조건·근거 = card_tactic.cpp
-//   keeper_meaning 5 · 게임 AI·자가학습·측정 같음
-bool keeper_out(const State &s, int uid, V2 d, bool strong = false);
-void set_keeper_out(bool on);   // 측정 도구만 (기본 켬)
 int keeper_meaning(const State &s, const Action &a);
 void set_keeper_rule(bool on);   // 측정 도구만 (기본 켬 — 끄면 키퍼 위기 후보·keeper_pick 모두 끔)
 bool keeper_research(const State &s, const Net &net, const Params &p, Action &a);   // 의미 없는 키퍼 수 = 키퍼 빼고 다시 탐색 (게임 ai_pick · gen3 · 측정 — crisis_pick 다음)
@@ -85,8 +80,6 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask 
 void set_meaning_rule(int mask);   // 측정 도구만 (기본 5 = A·C · 0 끔)
 // 월 곁 주의 (12-12 사용자 확정 — 꺼진 상시 존 월 곁에 멈추는 수는 둘 수 있음 · 화면은 주의 표시만): uid 의 상대 팀 월 가운데 능력 2단계 · 상시 존이 지금 꺼짐 ·
 //   다음 상대 차례 시작에 다시 서는 월(엔진 turn_start 를 판 사본에 그대로 돌려 봄 — 골대 칸·체력 0·회복 포함) 중 t 가 곁(1칸)인 월 uid
-float tac_slider(int tac, int i);              // 0~10 (2 = 1~6칸 · 4 = 0~4명 · 6 = 0~6칸 · 10 = 0·1명 · 11 = 0~6칸 · 12 = 0~2칸)
-void set_tac_slider(int tac, int i, float v);  // 측정 도구가 고친다
 
 // 게임 AI 되풀이 피하기 (규칙 아님 — 같은 판을 돌며 차례만 쓰지 않게):
 // 판 열쇠 = 선수 칸 · 공 임자 · 차례 팀 · 골 · 골대 공 (차례 수·체력·태세·버티는 힘은 뺌 — 그것만 달라도 같은 판) — 차례 수가 늘 달라 state_hash 로는 되풀이가 안 잡힌다

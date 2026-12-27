@@ -161,7 +161,7 @@ struct Net {
 // 망 한 번 (입력 그대로) — 가치(tanh) · 수 칸 logits (ai 칸들 · 범위 밖 0). 시험·학습기 대조용
 float net_eval(const Net &net, const NetInput &in, const int *ai, int n, float *logits, float *style = nullptr);
 
-// 전술 (card_tactic.cpp 막대 11개 대본). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
+// 전술 (card_tactic.cpp — 전술마다 두 줄). 규칙(card.cpp)은 안 바꾼다: 뿌리에서 탐색 값이 최선 − TAC_EPS 안인 수들 가운데 대본 점수가 가장 높은 수를 둔다
 constexpr float TAC_EPS = 0.06f;   // 허용 폭 하나 — 게임·자가학습 같음 (온 경기 실측: 0.15 면 뺏김 1.10 → 1.95 · 0.06 이면 승률 그대로)
 struct Style {
 	int tac = -1;           // 0 게겐프레싱 · 1 티키타카 · 2 카테나치오 · −1 없음
@@ -172,10 +172,6 @@ extern int g_team_tac[2];   // 팀마다 지금 두는 전술 (−1 없음 · 0 
 extern float (*g_tac_score)(const State &s, const Action &a, const Style &st);   // card_tactic.cpp 가 채운다 (링크 안 하면 대본 없음)
 // 시작 대형이 그 전술에 맞는 정도 (card_tactic.cpp — 없으면 대본 없음). f 의 칸 i = team 의 i 번째 선수 자리(공격 +x 좌표)
 extern float (*g_tac_form)(const State &tmpl, int team, const V2 tiles[PER_TEAM], const Style &st);
-// 팀 모양 점수 (card_tactic.cpp shape_score — 12-13 · 없으면 끔): team 의 지금 배치가 그 전술 목표 모양에 가까운 정도 (전술별 무게 포함).
-//   탐색이 마디 값에 더하고(뿌리 전술 팀 관점) · 뿌리 후보에 모양을 가장 많이 올리는 수 SHAPE_CAND 개를 꼭 넣는다
-extern float (*g_tac_shape)(const State &s, int team, const Style &st);
-extern float g_shape_w;   // 더하는 배율 (기본 1 · 0 = 끔 — 측정 도구용)
 
 struct Params {
 	int style_team = -1;   // 이 팀 뿌리에만 전술 대본 (−1 = 없음)
