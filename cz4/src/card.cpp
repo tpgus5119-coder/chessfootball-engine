@@ -749,7 +749,7 @@ static void reach(V2 from, int max_steps, const bool *blocked, V2 goal_dest, Rea
 // 길의 경합 셈 (몸 통과 · 이기는 길만) — run_zones 와 같은 판정을 상태를 바꾸지 않고 센다.
 // 칸마다 ① 존(공 길만 — 칸의 존 수비수마다 한 번 · 스크린이 선 칸은 존 아님 · 길 끝 받는 칸은 존) ② 적의 몸(골대 칸 빼고 — 지금 디펜스 def_now).
 // 경합은 처음 힘과 상관없이 정해지므로(겨룰 상대·상대 값이 길로만 정해짐) 길마다 「이기려면 있어야 하는 처음 힘」(need)과
-// 「깎인 힘 합」(spent)만 센다: 처음 힘 ≥ need 면 모두 이김 · 남은 힘 = 처음 힘 − spent.
+// 「깎인 힘 합」(spent)만 센다: 처음 힘 ≥ need 면 모두 이김 · 남은 힘 = 처음 힘 − spent (하한 0). 존 하나 = 1 · 몸 = body_cost.
 // 동점 = 공 가진 팀 (존은 늘 공 쪽 · 공 없는 팀 선수가 공 가진 팀 몸을 지나면 더 커야 함)
 struct Foe {
 	const State *s;
@@ -771,6 +771,8 @@ struct Run {
 	int pk = 0;         // 1 = 픽 앤 롤 칸을 지남 (그 행동 힘 +1 · Tiles.pr)
 };
 
+// 몸 통과를 이기고 쓰는 힘 (한 곳 — BODY_FLAT 이면 존과 같은 1)
+static inline int body_cost(int def) { return BODY_FLAT ? HOLD_WEAR : def; }
 static bool body_wins(const State &s, int team, int val, int ph) { return val > ph || (val == ph && s.ball_team() == team); }
 
 // 칸 표 (한 번 만들어 길마다 쓴다): 적의 몸 · 그 칸 존 수비수(겨루는 순서) · 선수마다 지금 디펜스
@@ -813,7 +815,7 @@ static int pick_bonus(const State &s, int uid, int use, const std::vector<V2> &p
 
 // 골대 칸 = 공·사람이 지나가는 보통 칸 · 하나뿐인 예외 = 슛의 길 (상대 골대는 슛의 끝으로만 · 대표님 확정 12-16)
 static bool thru_of(const Foe &f) { return f.use >= 0 && f.use != U_SHOT; }
-// 슛은 골대 선수와 골대에서 한 번만 겨룬다 — 그 선수의 존에서 막든 골대에서 막든 같은 결과 (디펜스가 슛 힘만큼 깎임 · 막은 선수만 움직임)
+// 슛은 골대 선수와 골대에서 한 번만 겨룬다 — 그 선수의 존에서 막든 골대에서 막든 같은 결과 (디펜스 −1 · 막은 선수만 움직임)
 static bool own_goal_save(const Foe &f) { return f.use == U_SHOT; }
 static void make_tiles(const State &s, const Player &me, bool zone, Tiles &T, bool thru = false, bool save = false, int use = -1) {
 	T.anypr = pick_tiles(s, me.uid, use, T.pr) > 0;
@@ -870,14 +872,16 @@ static void run_tile(const Tiles &T, V2 t, bool last, Run &r) {
 				continue;
 			r.met |= 1u << du;
 			const int dv = T.dn[du];
-			r.need = std::max(r.need, r.spent + dv);   // 동점 = 공 (ball_wins)
-			r.spent += dv;
+			if (dv > 0)   // 디펜스 0 은 늘 이김 (남은 힘은 0 아래로 안 감)
+				r.need = std::max(r.need, r.spent + dv);   // 동점 = 공 (ball_wins)
+			r.spent += HOLD_WEAR;
 		}
 	}
 	const int q = T.body[i];
 	if (q >= 0 && !(r.met >> q & 1u)) {   // 한 길에서 같은 수비수와는 한 번만 (존에서 이미 만났으면 몸은 그냥 지남)
-		r.need = std::max(r.need, r.spent + T.dn[q] + T.strict);   // body_wins
-		r.spent += T.dn[q];
+		if (T.dn[q] + T.strict > 0)
+			r.need = std::max(r.need, r.spent + T.dn[q] + T.strict);   // body_wins
+		r.spent += body_cost(T.dn[q]);
 		r.met |= 1u << q;
 	}
 }
@@ -909,7 +913,7 @@ static PathKey path_key(const Foe *f, const std::vector<V2> &p, const Tiles *T =
 	const Run r = run_path(*T, p);
 	const int v = fval(*f, int(p.size())) + r.pk;
 	k.lose = r.need > v;
-	k.left = k.lose ? 0 : -(v - r.spent);
+	k.left = k.lose ? 0 : -std::max(0, v - r.spent);
 	return k;
 }
 
@@ -1189,8 +1193,8 @@ static void titan_walk(State &s, int uid, const std::vector<V2> &path, V2 end) {
 }
 
 // 길의 경합 (run_tile 과 같은 판정): 칸마다 ① 존(공 길만 · 그 칸 존 수비수와 차례로(zone_list) · 수비수마다 한 번)
-// ② 적의 몸 = 남은 힘 : 그 적 지금 디펜스 (동점 = 공 가진 팀) — 이기면 그만큼 깎이고 지나간다 · 진 쪽(지나가게 둔 적)은 태세가 풀린다.
-// 이긴 만큼 힘이 남아 다음과 겨룬다(val). 지는 길은 수가 아니므로(route) 지는 일은 상대 차례 경합뿐이지만, 지면 그 적이 공을 갖고(이긴 차이로 버팀) 끝 — 뺏긴 칸을 돌려준다 (끝까지 가면 UNSET).
+// ② 적의 몸 = 남은 힘 : 그 적 지금 디펜스 (동점 = 공 가진 팀) — 이기면 body_cost 만큼 쓰고 지나간다 (존은 디펜스가 얼마든 1) · 진 쪽(지나가게 둔 적)은 태세가 풀린다.
+// 남은 힘으로 다음과 겨룬다(val). 지는 길은 수가 아니므로(route) 지는 일은 상대 차례 경합뿐이지만, 지면 그 적이 공을 갖고(이긴 차이로 버팀) 끝 — 뺏긴 칸을 돌려준다 (끝까지 가면 UNSET).
 // 사건 7 = 몸 통과 (a 지나간 선수 · b 몸 · at 칸 · va 내 힘 · vb 그 적 지금 디펜스 · win)
 static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bool zone = true) {
 	bool met[PLAYERS] = {};
@@ -1212,7 +1216,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 				take_ball(s, du, true, dv - val);   // 수비수가 제 칸에서 공을 갖는다 (남은 힘 = 존 수치 − 공 힘)
 				return t;
 			}
-			val -= dv;
+			val = std::max(0, val - HOLD_WEAR);
 		}
 		const bool shot = is_goal_of(opp, path.back());
 		const Player *q = is_goal(t) && shot ? nullptr : player_at(s, spot(t));
@@ -1228,7 +1232,7 @@ static V2 run_zones(State &s, int uid, int &val, const std::vector<V2> &path, bo
 				}
 				return t;
 			}
-			val -= ph;
+			val = std::max(0, val - body_cost(ph));
 			release(s.players[qu]);
 		}
 	}
@@ -1486,13 +1490,14 @@ static bool do_shot(State &s, int uid) {
 		after_action(s);
 		return true;
 	}
-	// 슛 길의 경합을 뚫고 골대에 닿았다 — 남은 힘 ≥ 골대 체력이면 골 (골대가 비면 체력 0 = 늘 골) · 아니면 슛 힘만큼 그 선수 디펜스를 깎고 막힘
+	// 슛 길의 경합을 뚫고 골대에 닿았다 — 남은 힘 ≥ 골대 체력이면 골 (골대가 비면 체력 0 = 늘 골) · 아니면 그 선수 디펜스 −1 · 막힘
 	const int keeper = opponent(team);
 	const int gu = s.goalie(keeper);
 	const int ghp = goal_hp(s, keeper);   // 엔진 ② 골대 칸 선수 가득 = 판정 +1
 	const bool scored = ball_wins(pow, ghp) || (gu >= 0 && (g_met >> gu & 1u));   // 이 슛이 이미 존에서 이긴 키퍼와는 다시 안 겨룸
 	if (!scored) {   // 막힘 = 골대 칸 선수가 공을 쥔다 → 손에서 뗄 때까지 그 팀은 그 선수만 (킥·드리블)
-		s.players[gu].dmg += std::max(0, pow - full_bonus(s.players[gu]));   // 남은 체력 = 판정 체력 − 슛 힘 (엔진 ② 보탬도 막는 데 쓰임 · 원래 체력보다 늘지는 않음)
+		if (ghp > full_bonus(s.players[gu]))   // 하한 0
+			s.players[gu].dmg += HOLD_WEAR;
 		take_ball(s, gu, false);
 		s.keeper = keeper;
 		emit({ 9, keeper, gu, goal, goal_hp(s, keeper), pow, 0, {} });

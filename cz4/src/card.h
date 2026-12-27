@@ -106,7 +106,8 @@ struct Action {
 	V2 dest{ 0, 0 };
 	int strong = 0;    // 강하게 (12-15 대표님 「2체력 소모해서 강하게」) — 이동·드리블·패스·슛만 · 힘·범위 +1 · 체력 +1 (card.cpp strong_ok)
 };
-constexpr int HOLD_WEAR = 1;     // 견딘 경합 하나에 쌓이는 버팀 닳음
+constexpr int HOLD_WEAR = 1;     // 겨뤄서 지킬 때마다 −1 (12-27 대표님 「둘 다 −1로」): 길 위 존 = 남은 힘 −1 · 태클·존 칸에 선 채 = 버티는 힘 −1 · 둘 다 그 선수 닳음 +1 · 못 넣은 슛 = 막은 선수 디펜스 −1
+constexpr bool BODY_FLAT = false;   // 몸 통과(태세 안 켠 적을 지나감)도 −1 로 — 거짓 = 그 적 디펜스만큼 (대표님 답 기다림)
 constexpr int STRONG_STAM = 1;   // 강하게 = 그 행동 체력 +1 (보통 1 → 2)
 bool strong_kind(int t);   // 강하게를 고를 수 있는 수 종류 (이동·드리블·패스·슛 — 태세·배치 아님 [임시])
 bool strong_ok(const State &s, const Action &a);

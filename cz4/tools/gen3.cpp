@@ -193,6 +193,9 @@ int main(int argc, char **argv) {
 	const double gform_frac = envf("CF_GAME_FORM", 0.5);   // 배치 탐색이 아닌 판 가운데 게임 대형(전술 포메이션) 킥오프 몫 (12-14) — 나머지 = random_prematch
 	const double tac_pick = fnet.loaded() ? envf("CF_TAC_PICK", 0.0) : 0.0;   // (망 없음 = 손평가 판이면 안 고름 — 빈 망을 읽어 죽던 것 12-27) 전술 켠 팀이 망 가치로 전술을 고르는 몫 (12-23)
 	long long tac_picked = 0;
+	const double goal_force = envf("CF_GOAL_FORCE", 0.5);   // 넣는 슛이 있는데 탐색이 다른 수를 고르면 이 몫은 골을 넣고 이어 둔다 (12-27 — 망이 골 뒤 판을 낮게 봐 안 넣으면 그 판을 겪지 못해 못 고친다 · 정책 표적은 탐색 결과 그대로)
+	long long g_chance = 0, g_forced = 0, pg_n = 0;   // 넣는 슛이 있던 수 · 그 가운데 탐색이 안 넣은 수 · 억지로 넣은 수 · 골 뒤 판 수
+	double pg_v = 0.0, pg_z = 0.0;   // 골 뒤 판(넣은 팀 차례)의 망 값 합 · 실제 결과 합 (넣은 팀 쪽)
 	// 성장·전직 고르기도 배움 (12-23): grow_pick 몫의 팀은 같은 성장 단계 후보 GROW_CAND 벌 가운데 망 가치가 가장 높은 직업·스탯을 고른다 (나머지 = 처음 뽑은 것 · 탐험)
 	// 2단계 갈래(CF_BR_PICK · 12-26)도 같은 꼴 — 몫만큼 망 가치 최고 · 나머지 = 탐험(갈래 = 처음 뽑은 무작위)
 	s_pick[0] = envf("CF_GROW_PICK", 0.0), s_pick[1] = envf("CF_BR_PICK", 0.0);
@@ -301,6 +304,8 @@ int main(int argc, char **argv) {
 			int turn, team, kind;
 		};
 		std::vector<Sev> sev;
+		std::vector<float> pg_val;
+		std::vector<int> pg_team;
 		int lost[2] = { -99, -99 }, won[2] = { -99, -99 }, lured[2] = {};
 		const uint32_t gid = uint32_t(seed * 100003ull + g);
 		const int crit_until = bsrc >= 3 ? s.turn_count + 2 : -1;   // 문제 국면 시작 판 = 처음 두 차례는 깊게
@@ -373,6 +378,25 @@ int main(int argc, char **argv) {
 				az::keeper_research(s, mine ? fnet : fonet, p, a);
 			if (pick && s.phase == cf::PLAY)   // 의미 없이 두지 않기 (게임 ai_pick 과 같음 · 12-12)
 				az::meaning_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
+			if (mine && s.phase == cf::PLAY && goal_force > 0.0) {
+				const int t = s.turn_team;
+				int gi = -1;
+				bool now = false;
+				for (size_t i = 0; i < r.acts.size(); i++) {
+					if (r.acts[i].t != A_SHOT)
+						continue;
+					State u = s;
+					if (apply_action(u, r.acts[i]) && u.goals[t] > s.goals[t]) {
+						gi = gi < 0 ? int(i) : gi;
+						now |= r.acts[i].t == a.t && r.acts[i].uid == a.uid && r.acts[i].dest == a.dest && r.acts[i].strong == a.strong;
+					}
+				}
+				if (gi >= 0) {
+					g_chance++;
+					if (!now && rng.unit() < goal_force)
+						a = r.acts[size_t(gi)], g_forced++;
+				}
+			}
 			if (mine && (s.phase == cf::PLAY || s.phase == cf::PLACEMENT)) {
 				const bool exact = az::mirror_exact(s);
 				az::Rec frec;
@@ -398,6 +422,10 @@ int main(int argc, char **argv) {
 				break;
 			}
 			const bool scored = s.goals[HOME] != gh0 || s.goals[AWAY] != ga0;
+			if (scored && s.phase == cf::PLAY && fnet.loaded()) {   // 골 뒤 판의 망 값 (넣은 팀 쪽) — 끝에 실제 결과와 견줌
+				const int sc = s.goals[HOME] != gh0 ? HOME : AWAY;
+				pg_val.push_back(az::state_value(s, sc, &fnet)), pg_team.push_back(sc);
+			}
 			int gain = -1;
 			float mag = 0.5f;
 			if (scored)
@@ -437,6 +465,8 @@ int main(int argc, char **argv) {
 				keep(s, 2);
 		}
 		const int win = s.phase == GAME_OVER ? s.winner : -1;   // 상한에 걸려 안 끝난 판은 비김
+		for (size_t k = 0; k < pg_val.size(); k++)
+			pg_n++, pg_v += pg_val[k], pg_z += win == -1 ? 0.0 : win == pg_team[k] ? 1.0 : -1.0;
 		for (int k = 0; k < 2; k++)
 			if (tac[k] >= 0 && tac[1 - k] < 0 && !vs_league)   // 전술 팀 대 전술 없는 팀 (같은 망) 성적
 				tac_games[tac[k]]++, tac_win[tac[k]] += win == k, tac_loss[tac[k]] += win == 1 - k;
@@ -468,8 +498,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld bpuz=%lld bthreat=%lld pscan=%lld phit=%lld pthreat=%lld crit=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld gold=%lld gturns=%lld gmax=%lld gcut=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld bpuz=%lld bthreat=%lld pscan=%lld phit=%lld pthreat=%lld crit=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld gold=%lld gturns=%lld gmax=%lld gcut=%lld gchance=%lld gforced=%lld pgn=%lld pgv=%lld pgz=%lld\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2], br_kind[3], br_kind[4], puz_scans, puz_hit[0], puz_hit[1], crit_moves,
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1], gold_n, gold_turns, gold_max, gold_cut);
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1], gold_n, gold_turns, gold_max, gold_cut, g_chance, g_forced, pg_n, (long long)std::llround(pg_v * 1000.0), (long long)std::llround(pg_z * 1000.0));
 	return 0;
 }
