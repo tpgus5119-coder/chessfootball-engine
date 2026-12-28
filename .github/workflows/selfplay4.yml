@@ -47,6 +47,7 @@ jobs:
           CF_TAC_PICK: "0.5"
           CF_BR_PICK: "0.5"
           CF_GROW_PICK: "0.5"
+          CF_MIX_FORM: "0.65"
         run: |
           N=$(nproc)
           NET=flat:champion4.bin

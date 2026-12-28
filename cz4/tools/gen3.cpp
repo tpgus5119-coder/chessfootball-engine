@@ -115,10 +115,13 @@ static double s_pick[2];
 static const az::Net *s_pnet;
 static unsigned long long s_pr;
 static long long s_pick_n[2];
+static int s_picked[2];   // 이번 판 성장 고르기를 망이 한 팀 (선수구성 잣대 · 12-28)
 template <int K> static int pick_k(const std::vector<State> &cand, int team) {
 	if (!s_pnet || double(az::xs(s_pr) % 10000) >= s_pick[K] * 10000.0)
 		return 0;
 	s_pick_n[K]++;
+	if (K == 0)
+		s_picked[team] = 1;
 	return az::value_best(*s_pnet, cand, team);
 }
 
@@ -210,6 +213,9 @@ int main(int argc, char **argv) {
 	long long gold_n = 0, gold_turns = 0, gold_max = 0, gold_cut = 0;   // 골든골 판 수·더 간 차례 합·최대·상한 비김
 	long long moves = 0, nodes = 0, goals = 0, shots = 0, capped = 0, lg_games = 0, lg_win = 0, lg_loss = 0, flipped = 0;
 	int home = 0, away = 0, draws = 0;
+	// 한 팀만 전술 대형 (12-28 main — 게임은 유저 팀 = 전술 대형(formation_of · assign_slots) · 상대 AI = 망 배치): 배치 탐색 판(드래프트 빼고) 가운데 이 몫은 한 팀을 대형으로 놓고 다른 팀만 탐색으로 둔다
+	const double mix_frac = envf("CF_MIX_FORM", 0.0);
+	long long mix_games = 0, mix_fw = 0, mix_fl = 0, lu_games = 0, lu_pw = 0, lu_pl = 0;   // 대형 팀 승패 (대 망 배치) · 망이 고른 선수단 승패 (대 무작위 · 같은 단계 합)
 	// 판 중간 시작 후보 — 0 가치가 크게 틀림 · 1 골 직전 · 2 공 뺏긴 직후 · 3 이번 차례 안 반드시 골(다 셈) · 4 상대 다음 차례 반드시 골 위협(다 셈) (갈래마다 저수지 표본 하나)
 	//   3·4 = 수읽기 문제 국면 (12-26 대표님 「완벽하게 마스터」): 차례 시작 CF_PUZ_SCAN 몫을 다 세어 찾는다 · 평가용 문제집(puzzle.cpp gen)과 따로 — 학습 판은 문제집을 안 읽는다
 	State pool[5];
@@ -242,9 +248,14 @@ int main(int argc, char **argv) {
 		// 배치도 탐색으로 배움: CF_PLACE_SEARCH 몫의 판은
 		//   선수단만 정하고(99 % 무작위 선수단 · 1 % 드래프트 = 직업도 배치 수로) 배치 단계를 경기 수처럼 탐색해 두고 기록한다 (정책 = 어느 선수를 어느 칸에)
 		const bool place_search = bsrc < 0 && rng.unit() < place_frac;
+		s_picked[0] = s_picked[1] = 0;
+		int mix_team = -1;
 		if (place_search) {
-			if (!(rng.unit() < draft_frac))
+			if (!(rng.unit() < draft_frac)) {
 				az::random_lineups(s, rng.next());
+				if (mix_frac > 0.0 && rng.unit() < mix_frac)
+					mix_team = rng.next() % 2 ? AWAY : HOME;
+			}
 			place_games++;
 		} else if (bsrc >= 0) {   // 판 중간 시작 = 바로 아래에서 통째로 덮는다 (배치를 짜지 않음)
 		} else if (rng.unit() < gform_frac) {   // 게임 대형 (12-14): 게임은 킥오프를 전술 포메이션 칸(formation_of · assign_slots — card_native formation)에서 시작한다 → 그 킥오프도 배운다
@@ -287,13 +298,21 @@ int main(int argc, char **argv) {
 				az::g_team_tac[t] = tac[t];
 				tac_picked++;
 			}
+		az::Form mix_f[2];
 		az::clear_slots();   // 포메이션 자리 = 게임과 같음 (12-12 — 두 팀 모두 assign_slots · 자리 × 국면 임무 표 · 대본 role_term 이 씀)
 		for (int t = 0; t < 2; t++) {
 			int so[PER_TEAM];
 			az::assign_slots(s, t, tac[t], so);
 			for (int i = 0; i < PER_TEAM; i++)
 				az::set_slot(t * PER_TEAM + i, so[i]);
+			if (t == mix_team) {
+				az::Slot sl[PER_TEAM];
+				az::formation_of(tac[t], sl);
+				for (int i = 0; i < PER_TEAM; i++)
+					mix_f[t].t[i] = sl[so[i]].t;
+			}
 		}
+		mix_games += mix_team >= 0;
 		const size_t r0 = fout.size();
 		std::vector<int> mover;
 		std::vector<float> trk, qv;
@@ -315,6 +334,12 @@ int main(int argc, char **argv) {
 		int scan_turn = -1, scan_team = -1;   // 다 센 차례 (끝나면 상대 위협도 셈)
 		State scan_s;
 		while (s.phase != GAME_OVER && guard++ < 4000) {
+			if (mix_team >= 0 && s.phase == cf::PLACEMENT && s.turn_team == mix_team) {   // 대형 팀 배치 = 게임 유저 기본 배치 (기록 안 함)
+				Action fa;
+				if (az::form_action(s, mix_f, fa) && apply_action(s, fa))
+					continue;
+				mix_team = -1;   // 못 놓으면 그 판은 탐색으로
+			}
 			went_gold |= s.turn_count >= TURN_CAP;   // 300차례에 같아 골든골로 이어짐 (같지 않으면 그 차례 clock 이 이미 끝냈다)
 			if (s.golden && s.turn_count >= gold_cap)
 				s.golden = 0;   // 골든골 상한 — 이 차례가 끝나면 엔진 clock 이 비김으로 끝낸다   // 300차례 × (행동 하나 + 한 번 더) 넉넉히   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
@@ -475,6 +500,17 @@ int main(int argc, char **argv) {
 			if (pg_forced[k])
 				pf_n++, pf_v += pg_val[k], pf_z += zk;
 		}
+		if (mix_team >= 0 && !vs_league)
+			mix_fw += win == mix_team, mix_fl += win == 1 - mix_team;
+		if (s_picked[0] != s_picked[1] && bsrc < 0 && !vs_league) {   // 한 팀만 망이 고른 선수단 · 두 팀 단계 합이 같을 때
+			int g0 = 0, g1 = 0;
+			for (int i = 0; i < PER_TEAM; i++)
+				g0 += az::g_last_steps[0][i], g1 += az::g_last_steps[1][i];
+			if (g0 == g1) {
+				const int pt = s_picked[0] ? 0 : 1;
+				lu_games++, lu_pw += win == pt, lu_pl += win == 1 - pt;
+			}
+		}
 		for (int k = 0; k < 2; k++)
 			if (tac[k] >= 0 && tac[1 - k] < 0 && !vs_league)   // 전술 팀 대 전술 없는 팀 (같은 망) 성적
 				tac_games[tac[k]]++, tac_win[tac[k]] += win == k, tac_loss[tac[k]] += win == 1 - k;
@@ -506,8 +542,8 @@ int main(int argc, char **argv) {
 	fwrite(fout.data(), sizeof(az::Rec), fout.size(), f);
 	fclose(f);
 	fprintf(stderr, "#gen3 games=%d home=%d away=%d draw=%d goals=%lld moves=%lld sims=%lld shots=%lld capped=%lld league=%lld lwin=%lld lloss=%lld "
-			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld bpuz=%lld bthreat=%lld pscan=%lld phit=%lld pthreat=%lld crit=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld gold=%lld gturns=%lld gmax=%lld gcut=%lld gchance=%lld gforced=%lld pgn=%lld pgv=%lld pgz=%lld pfn=%lld pfv=%lld pfz=%lld\n",
+			"inexact=%lld branch=%lld bmiss=%lld bgoal=%lld bsteal=%lld bpuz=%lld bthreat=%lld pscan=%lld phit=%lld pthreat=%lld crit=%lld tg0=%lld tw0=%lld tl0=%lld tg1=%lld tw1=%lld tl1=%lld tg2=%lld tw2=%lld tl2=%lld place=%lld gform=%lld tpick=%lld gpick=%lld brpick=%lld gold=%lld gturns=%lld gmax=%lld gcut=%lld gchance=%lld gforced=%lld pgn=%lld pgv=%lld pgz=%lld pfn=%lld pfv=%lld pfz=%lld mixg=%lld mixw=%lld mixl=%lld lug=%lld luw=%lld lul=%lld\n",
 			games, home, away, draws, goals, moves, nodes, shots, capped, lg_games, lg_win, lg_loss, flipped, br_games, br_kind[0], br_kind[1], br_kind[2], br_kind[3], br_kind[4], puz_scans, puz_hit[0], puz_hit[1], crit_moves,
-			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1], gold_n, gold_turns, gold_max, gold_cut, g_chance, g_forced, pg_n, (long long)std::llround(pg_v * 1000.0), (long long)std::llround(pg_z * 1000.0), pf_n, (long long)std::llround(pf_v * 1000.0), (long long)std::llround(pf_z * 1000.0));
+			tac_games[0], tac_win[0], tac_loss[0], tac_games[1], tac_win[1], tac_loss[1], tac_games[2], tac_win[2], tac_loss[2], place_games, gform_games, tac_picked, s_pick_n[0], s_pick_n[1], gold_n, gold_turns, gold_max, gold_cut, g_chance, g_forced, pg_n, (long long)std::llround(pg_v * 1000.0), (long long)std::llround(pg_z * 1000.0), pf_n, (long long)std::llround(pf_v * 1000.0), (long long)std::llround(pf_z * 1000.0), mix_games, mix_fw, mix_fl, lu_games, lu_pw, lu_pl);
 	return 0;
 }

@@ -1515,53 +1515,32 @@ int value_best(const Net &net, const std::vector<State> &cand, int team) {
 	return best;
 }
 
-// 팀 성장 합 g 를 선수들에게: 우리 꼴(덜 큰 선수부터 · 1/4 은 아무나) 또는 상대 꼴(한 명씩 전직까지 → 고루 — core/career.gd _lineup_of)
-static void spread_steps(int g, int steps[PER_TEAM], unsigned long long &r) {
-	std::fill(steps, steps + PER_TEAM, 0);
-	if (xs(r) % 2)
-		for (int i = 0; i < PER_TEAM && g > 0; i++) {
-			const int add = std::min(2, g);
-			steps[i] = add, g -= add;
-		}
-	while (g > 0) {
-		int k = int(xs(r) % PER_TEAM);
-		if (xs(r) % 4 != 0)
-			for (int i = 0; i < PER_TEAM; i++)
-				if (steps[i] < steps[k])
-					k = i;
-		if (steps[k] < GROW_STEPS)
-			steps[k]++, g--;
-	}
-	shuffle_steps(steps, r);
-}
+// 자가학습 선수단 (12-28 main · 대표님 「선수구성」): 80 % = 진짜 커리어 판의 두 팀 단계 (감독·선수 모드 각 10판 360경기 — 우리 선발 넷 · 상대 = opp_meets.tsv 단계 보통)
+//   20 % = 선수마다 1~3단계 고르게 (신입생 5 %) — 넓게 겪기. 직업은 lineup_of 가 8종에서 겹치지 않게 고르게. 단계 합 차 0 강제(옛 hi<3 줄)는 없음
+//   표 글자 = 우리 넷 · 상대 넷 단계(정렬) · 수 = 경기 수 (scratchpad c3/w8 grow_*.log · 12-28)
+static const struct { const char *st; int n; } REAL_PAIRS[] = { {"00121112", 10}, {"01121112", 10}, {"02222233", 5}, {"02222333", 9}, {"02232233", 1}, {"11121123", 10}, {"11121223", 10}, {"11121233", 7}, {"11122223", 3}, {"11221112", 20}, {"11221123", 10}, {"11221223", 9}, {"11221233", 3}, {"11222223", 5}, {"11222233", 7}, {"11222333", 2}, {"11232233", 16}, {"11232333", 10}, {"11332233", 3}, {"11332333", 9}, {"12221223", 1}, {"12221233", 10}, {"12222223", 12}, {"12222233", 20}, {"12222333", 12}, {"12232233", 6}, {"12232333", 11}, {"12332233", 6}, {"12332333", 4}, {"13332233", 1}, {"22222223", 10}, {"22222233", 13}, {"22222333", 1}, {"22232223", 2}, {"22232233", 18}, {"22332223", 8}, {"22332233", 50}, {"22332333", 2}, {"23332233", 14} };
 
 void random_lineups(State &s, unsigned long long r) {
-	const int kind = int(xs(r) % 10);
-	if (kind >= 8) {   // 20 % 서로 다른 성장 (넓게 겪기)
+	int steps[2][PER_TEAM];
+	if (xs(r) % 10 < 8) {
+		int tot = 0;
+		for (const auto &p : REAL_PAIRS)
+			tot += p.n;
+		int k = int(xs(r) % unsigned(tot)), i = 0;
+		while (k >= REAL_PAIRS[i].n)
+			k -= REAL_PAIRS[i++].n;
+		const int us = int(xs(r) % 2);   // 커리어의 우리 팀이 어느 편인가
 		for (int t = 0; t < 2; t++)
-			random_lineup(s, t, xs(r));
-		grow_pick_teams(s, r);
-			return;
-	}
-	int g[2] = { PER_TEAM * GROW_STEPS, PER_TEAM * GROW_STEPS };   // 20 % 만랩 대 만랩 (세계대회)
-	if (kind >= 2) {   // 60 % 커리어 짝: 한 팀 합 0~만랩 바로 아래 · 상대는 1~2 아래 [임시 — 3단계 사다리 커리어로 다시 잴 것]
-		const int hi = int(xs(r) % (PER_TEAM * GROW_STEPS)), gap = hi < 3 ? 0 : 1 + int(xs(r) % 2), t = int(xs(r) % 2);
-		g[t] = hi, g[1 - t] = std::max(0, hi - gap);
-	}
-	for (int t = 0; t < 2; t++) {
-		int steps[PER_TEAM];
-		spread_steps(g[t], steps, r);
-		if (kind >= 2) {   // 커리어 짝 (12-27 신입생 = 직업 없음): 팀마다 신입생 0~4명 고르게 — 덜 큰 선수부터 0 · 나머지는 1 이상 (만랩 대 만랩은 그대로)
-			const int nf = int(xs(r) % (PER_TEAM + 1));
-			int ix[PER_TEAM];
-			for (int i = 0; i < PER_TEAM; i++)
-				ix[i] = i;
-			std::stable_sort(ix, ix + PER_TEAM, [&](int a, int b) { return steps[a] < steps[b]; });
 			for (int j = 0; j < PER_TEAM; j++)
-				steps[ix[j]] = j < nf ? 0 : std::max(1, steps[ix[j]]);
-		}
-		lineup_of(s, t, steps, r);
-		std::copy(steps, steps + PER_TEAM, g_last_steps[t]);
+				steps[t][j] = REAL_PAIRS[i].st[(t == us ? 0 : PER_TEAM) + j] - '0';
+	} else
+		for (int t = 0; t < 2; t++)
+			for (int j = 0; j < PER_TEAM; j++)
+				steps[t][j] = xs(r) % 20 == 0 ? 0 : 1 + int(xs(r) % GROW_STEPS);
+	for (int t = 0; t < 2; t++) {
+		shuffle_steps(steps[t], r);
+		lineup_of(s, t, steps[t], r);
+		std::copy(steps[t], steps[t] + PER_TEAM, g_last_steps[t]);
 	}
 	grow_pick_teams(s, r);
 }
@@ -1612,50 +1591,58 @@ Form random_form(unsigned long long &r) {
 	return f;
 }
 
-void place_forms(State &s, const Form f[2]) {
+// 대형 배치 한 수 (지금 둘 팀 · 대형 f[팀]) — place_forms 와 자가학습의 「한 팀만 대형」 판이 같이 쓴다 (12-28)
+bool form_action(const State &s, const Form f[2], Action &out) {
 	std::vector<Action> acts;
-	for (int guard = 0; guard < 4 * PLAYERS && s.phase == PLACEMENT; guard++) {
-		const int team = s.turn_team;
-		enumerate_actions(s, acts);
-		if (acts.empty())
-			return;
-		int slot = -1, fi = 0;
-		if (s.redeploy) {   // 다음에 놓을 선수 = 아직 안 놓인 선수 가운데 uid 가 가장 작은 선수 · 대형 칸 = 순번
-			for (int u = team * PER_TEAM, k = 0; u < (team + 1) * PER_TEAM; u++) {
-				const Player &q = s.players[u];
-				if (q.position < 0)
-					continue;
-				if (!q.placed()) {
-					slot = q.position == PROSPECT ? SLOT_PROSPECT : pool_slot(q.position);
-					fi = k;
-					break;
-				}
-				k++;
+	const int team = s.turn_team;
+	enumerate_actions(s, acts);
+	if (acts.empty())
+		return false;
+	int slot = -1, fi = 0;
+	if (s.redeploy) {   // 다음에 놓을 선수 = 아직 안 놓인 선수 가운데 uid 가 가장 작은 선수 · 대형 칸 = 순번
+		for (int u = team * PER_TEAM, k = 0; u < (team + 1) * PER_TEAM; u++) {
+			const Player &q = s.players[u];
+			if (q.position < 0)
+				continue;
+			if (!q.placed()) {
+				slot = q.position == PROSPECT ? SLOT_PROSPECT : pool_slot(q.position);
+				fi = k;
+				break;
 			}
-		} else {   // 드래프트 판: 놓인 선수 수가 순번
-			for (int u = team * PER_TEAM; u < (team + 1) * PER_TEAM; u++)
-				fi += s.players[u].placed();
+			k++;
 		}
-		V2 want = f[team].t[std::min(fi, PER_TEAM - 1)];
-		if (team == AWAY)
-			want.x = W - 1 - want.x;
-		int pick = -1;
-		for (size_t i = 0; i < acts.size(); i++)
-			if (acts[i].t == A_PLACE && (slot < 0 || acts[i].uid == slot) && (pick < 0 || acts[i].dest == want)) {
-				pick = int(i);
-				if (acts[i].dest == want && slot >= 0)
-					break;
-			}
-		if (slot < 0) {   // 드래프트: 그 칸에 놓는 수 가운데 무작위 대신 첫 직업 — random_prematch 가 슬롯을 섞는다
-			for (size_t i = 0; i < acts.size(); i++)
-				if (acts[i].dest == want) {
-					pick = int(i);
-					break;
-				}
-		}
-		if (pick < 0 || !apply_action(s, acts[pick]))
-			return;
+	} else {   // 드래프트 판: 놓인 선수 수가 순번
+		for (int u = team * PER_TEAM; u < (team + 1) * PER_TEAM; u++)
+			fi += s.players[u].placed();
 	}
+	V2 want = f[team].t[std::min(fi, PER_TEAM - 1)];
+	if (team == AWAY)
+		want.x = W - 1 - want.x;
+	int pick = -1;
+	for (size_t i = 0; i < acts.size(); i++)
+		if (acts[i].t == A_PLACE && (slot < 0 || acts[i].uid == slot) && (pick < 0 || acts[i].dest == want)) {
+			pick = int(i);
+			if (acts[i].dest == want && slot >= 0)
+				break;
+		}
+	if (slot < 0) {   // 드래프트: 그 칸에 놓는 수 가운데 무작위 대신 첫 직업 — random_prematch 가 슬롯을 섞는다
+		for (size_t i = 0; i < acts.size(); i++)
+			if (acts[i].dest == want) {
+				pick = int(i);
+				break;
+			}
+	}
+	if (pick < 0)
+		return false;
+	out = acts[size_t(pick)];
+	return true;
+}
+
+void place_forms(State &s, const Form f[2]) {
+	Action a;
+	for (int guard = 0; guard < 4 * PLAYERS && s.phase == PLACEMENT; guard++)
+		if (!form_action(s, f, a) || !apply_action(s, a))
+			return;
 }
 
 // 대형 한 벌의 킥오프 가치 (team 기준) — both = 동전 두 경우 평균 (게임: 배치 때 선공을 모름) · 아니면 tmpl 의 동전 그대로 (자가학습)

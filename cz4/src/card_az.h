@@ -262,6 +262,7 @@ struct Form {
 };
 extern const Form CAREER_FORMS[3];   // core/career.gd DEFAULT_FORM · FORM_PRESS · FORM_HOLD
 Form random_form(unsigned long long &r);   // 자기 진영 서로 다른 PER_TEAM 칸 (골대 = 대표 칸)
+bool form_action(const State &s, const Form f[2], Action &out);   // 대형 배치 한 수 (지금 둘 팀)
 void place_forms(State &s, const Form f[2]);   // 배치 단계를 두 팀 대형으로 끝낸다
 // 경기 전 무작위 (자가학습·아레나): 75 % 무작위 선수단(PER_TEAM 명) · 대형 = 75 % 무작위 · 25 % 커리어 셋 중 하나
 // one 을 주면 선수단을 그 함수로 (arena3 — 고정 상대 자는 옛 시작 판 그대로)
