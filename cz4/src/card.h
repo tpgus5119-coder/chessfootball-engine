@@ -46,9 +46,9 @@ struct Player {
 	int position = -1;     // 직업 (engine.h Pos) — −1 = 아직 없음·후보
 	int uid = -1;
 	int team = HOME;
-	int wear = 0;          // 버팀 닳음 (spec 5.6 · 12-27): 공을 쥐고 견딘 경합(못 뺏긴 태클·이긴 존 경합)마다 +HOLD_WEAR — 이 선수가 새로 얻는 버티는 힘에서 뺀다 · 상대가 공을 가지거나 골이면 0
+	int wear = 0;          // 홀드 닳음 (spec 5.6 · 12-27): 공을 쥐고 견딘 경합(못 뺏긴 태클·이긴 존 경합)마다 +HOLD_WEAR — 이 선수가 새로 얻는 홀드에서 뺀다 · 상대가 공을 가지거나 골이면 0
 	int bonus[5] = { 0, 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력·홀드 (StatKind)
-	int lv = 0;            // 직업 능력 단계 — 0·1 = 1단계 · 2 = 2단계 ① · 3 = 2단계 ② (사다리 ②에서 둘 중 하나 · spec_lv·branch_of) · 직업 없으면 늘 0
+	int lv = 0;            // 직업 능력 단계 — 0·1 = 1단계 · 2 = 2단계 · 3 = 3단계 (위 단계는 아래 단계 능력도 가진다 · spec_lv) · 직업 없으면 늘 0
 	int dmg = 0;           // 깎인 디펜스 — 골대에서 슛을 막아 깎인 양. 어디에 서 있든 디펜스에서 빠짐 · 그 팀이 골을 먹히면 0 (12-15 대표님 「필드에서도 깎이게 해」)
 	int acted = 0;         // 1 = 팀의 이번(끝났으면 지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음 (이동·드리블·패스·슛·제자리 태클 · 패스 받기·밀림·키퍼가 막음은 아님)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
@@ -85,12 +85,6 @@ struct State {
 	short poss_tc = -100;
 	signed char poss_team = -1;
 	unsigned char spare2 = 0;     // 채움 바이트 없음 (4 배수)
-	// 콤보 (12-23 대표님 — spec 5.11): 경합 승리·(선수 모드) 임무 달성 +1 · 경합 패배·임무 못 함·강하게 씀 = 0 · COMBO_STRONG 이상이면 강하게 열림
-	// 늘 둘 다 센다(규칙 하나) — 강하게 잠금이 보는 단위만 combo_unit (0 팀 = 감독 모드·자가학습 · 1 선수 = 선수 모드). 옛 저장(이 칸 전 크기) = 모두 0
-	unsigned char combo_unit = 0;
-	unsigned char combo_t[2] = { 0, 0 };
-	unsigned char combo_p[PLAYERS] = {};
-	unsigned char spare3 = 0;     // 4 배수
 
 
 	int ball_team() const;
@@ -101,43 +95,33 @@ struct Action {
 	int t = -1;
 	int uid = -1;      // 배치는 드래프트 슬롯
 	V2 dest{ 0, 0 };
-	int strong = 0;    // 강하게 (12-15 대표님 「2체력 소모해서 강하게」) — 이동·드리블·패스·슛만 · 힘·범위 +1 · 체력 +1 (card.cpp strong_ok)
 };
 constexpr int HOLD_WEAR = 1;     // 겨뤄서 지킬 때마다 −1 (12-27 대표님 「둘 다 −1로」): 길 위 존 = 남은 힘 −1 · 태클 = 홀드 −1 · 둘 다 그 선수 닳음 +1 · 못 넣은 슛 = 막은 선수 디펜스 −1 · 공이 태세 안 켠 적 몸을 지남 = 남은 힘 −1 (닳음은 안 셈 · 공 없는 이동은 안 깎임)
-constexpr int STRONG_STAM = 1;   // 강하게 = 그 행동 체력 +1 (보통 1 → 2)
-bool strong_kind(int t);   // 강하게를 고를 수 있는 수 종류 (이동·드리블·패스·슛 — 태클·배치 아님 [임시])
-bool strong_ok(const State &s, const Action &a);
-constexpr int COMBO_STRONG = 5;   // 콤보 이 값 이상 = 강하게 열림 (12-23)
-constexpr int COMBO_MAX = 99;     // 셈 상한 (화면 두 자리)
-int combo_of(const State &s, int uid);              // 강하게 잠금이 보는 그 선수의 콤보 (단위 = combo_unit)
-void combo_win(State &s, int win_team, int win_uid, int lose_uid);   // 경합 한 번: 이긴 팀·선수 +1 · 진 팀·선수 0 (uid −1 = 그 쪽 선수 없음 — 빈 골대)
-void combo_reset(State &s, int uid);                // 그 선수의 단위 콤보 0 (강하게 씀) — 팀 단위면 팀, 선수 단위면 선수
 
-// 존 = 곁 네 칸 · 헌터 ② 여덟 칸 (판 안·자기 골대 아님 · 스크린이 선 칸 빠짐 · 곁에 상대 스크리너 = 없음) — 공 없는 팀 · 체력 1 이상만 · 아니면 0
-constexpr int ZONE_N = 8;   // 존 칸 최대 (헌터 ② 여덟 칸 · 골대 두 칸 둘레는 여섯)
+// 존 = 곁 네 칸 · 헌터 3단계 여덟 칸 (판 안·자기 골대 아님 · 스크린이 선 칸 빠짐 · 곁에 상대 스크리너 = 없음) — 공 없는 팀 · 체력 1 이상만 · 아니면 0
+constexpr int ZONE_N = 8;   // 존 칸 최대 (헌터 3단계 여덟 칸 · 골대 두 칸 둘레는 여섯)
 int zone_tiles(const State &s, const Player &p, V2 out[ZONE_N]);
 bool zone_on(const State &s, const Player &p);
 
 enum Use { U_PASS, U_SHOT, U_MOVE, U_DRIBBLE, U_DEF };
-int act_power(const Player &p, int use, bool strong = false);   // 판정 힘 = 수치 + 보정 (거리로 안 줄어듦 · 디펜스는 깎인 만큼 뺌 · 0 이상) · strong = 강하게 (+1 · 디펜스 아님)
-int act_power(const State &s, const Player &p, int use, bool strong = false);   // 판 위에서 쓰는 힘 = 위 값 − 마커 곁 (킥·무브만)
-int act_range(const State &s, const Player &p, int want, bool strong = false);   // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE · strong = 강하게 (+1)
+int act_power(const Player &p, int use);   // 판정 힘 = 수치 + 보정 (거리로 안 줄어듦 · 디펜스는 깎인 만큼 뺌 · 0 이상)
+int act_power(const State &s, const Player &p, int use);   // 판 위에서 쓰는 힘 = 위 값 − 마커 곁 (킥·무브만)
+int act_range(const State &s, const Player &p, int want);   // 범위 — want = C_KICK(패스)·C_SHOT·C_MOVE
 int hold_stat(const Player &p);   // 홀드 스탯 (기본 + 성장 + 타워 — 닳음 안 뺌)
 int own_hold(const Player &p);    // 공을 쥐면 가지는 홀드 = hold_stat − wear (0 까지)
 int move_stat(const Player &p);   // 무브 수치
-int full_bonus(const Player &p);   // 엔진 2단계 ② 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
+int full_bonus(const Player &p);   // 엔진 3단계 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int def_now(const Player &p);   // 지금 디펜스 (화면 D · 존·태클·몸 통과가 겨루는 값)
-int scr_lv(const Player &p);      // 스크리너 능력 단계 (공 없이 곁에 서면 그 상대의 존 끔) · 아니면 0 — 2단계 ① = 그동안 몸으로도 못 막음 · ② = 픽 앤 롤
-int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수의 지금 디펜스(헌터·엔진 ② 포함 · 깎인 양 Player.dmg 뺌) · 비면 0
-int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 +1 · 2단계 ① +1 더)
+int scr_lv(const Player &p);      // 스크리너 능력 단계 (공 없이 곁에 서면 그 상대의 존 끔) · 아니면 0 — 2단계 = 그동안 몸으로도 못 막음 · 3단계 = 픽 앤 롤
+int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수의 지금 디펜스(헌터·엔진 3단계 포함 · 깎인 양 Player.dmg 뺌) · 비면 0
+int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 +1 · 2단계 +1 더)
 int spec_lv(const Player &p);    // 직업 능력 단계: 0 직업 없음 · 1 · 2 (Player.lv ≥ 2)
-int branch_of(const Player &p);  // 2단계 갈래: 0 = 아직 1단계 · 1 = ① · 2 = ②
 int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −1 = 직업 없음) — 킥 = 캐논 · 홀드 = 타워 · 무브 = 스프린터·타이탄·스크리너 · 디펜스 = 헌터·마커 · 체력 = 엔진
 int stam(const Player &p);       // 남은 체력
-int hold_now(const State &s);    // 공 임자가 지금 실제로 버티는 힘 (체력 0 = 0 · 쉬고 나면 s.hold 그대로) — 태클·존 경합·발밑 H
+int hold_now(const State &s);    // 공 임자가 지금 실제로 홀드 (체력 0 = 0 · 쉬고 나면 s.hold 그대로) — 태클·존 경합·발밑 H
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
-bool pinned(const State &s, const Player &p);   // 곁에 2단계 ② 마커가 붙어 이동·드리블을 못 함 (패스·슛은 됨)
-constexpr int REST_TURN = 1;     // 경기 안: 내 차례 시작에 우리 팀 선수 체력 +1 (최대까지 · 경기 첫 차례 × · 2단계 ② 헌터만 회복)
+bool pinned(const State &s, const Player &p);   // 곁에 3단계 마커가 붙어 이동·드리블을 못 함 (패스·슛은 됨)
+constexpr int REST_TURN = 1;     // 경기 안: 내 차례 시작에 우리 팀 선수 체력 +1 (최대까지 · 경기 첫 차례 × · 3단계 헌터만 회복)
 void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작 체력 (선수단 칸 순서 = uid 순서 · 0~최대로 자름)
 
 // 화면 연출용 기록 (nullptr이면 조용하다 — 탐색 중에는 끈다)
@@ -161,7 +145,7 @@ void outcome_paths(const State &s, const Action &a, std::vector<std::vector<V2>>
 // 왜 못 두나 (12-12 사용자 「지는 수는 지금처럼 못 둔다. 다만 왜 못 하는지를 화면에 표시한다」 — 셈은 열거·apply 와 같은 함수):
 //   ok = 그 수가 합법 수인가 (길 없음 = enumerate_actions 에 있음 · 길 있음 = 그 길로 apply 됨) · reason = 처음 걸리는 것 (ok 면 "")
 //   힘: "zone"(존 — 이동·드리블·땅볼 길·받는 칸·공중볼 떨어지는 칸) · "body"(몸 통과) — need = 이기려면 있어야 하는 처음 힘 · have = 그 길 처음 힘 · at = 처음 지는 칸 · block = 그 길에서 겨룬 존·몸 칸 · by = 처음 지는 칸에서 겨룬 상대
-//   규칙: "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "골키퍼 먼저"(공 임자가 자기 골대 칸 = 그 선수의 공 행동만) · "쓴 행동"(그 종류를 이번 차례에 이미 씀) · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · 그린 길이 더 꺾임) · "성"(그 자리에 서면 성이 됨 — 성 금지) · "기타"(시험 0)
+//   규칙: "되돌림" · "골대 칸" · "범위" · "자리" · "체력" · "골키퍼 먼저"(공 임자가 자기 골대 칸이고 둘 공 행동이 있음 = 그 선수의 공 행동만) · "쓴 행동"(그 종류를 이번 차례에 이미 씀) · "킥오프" · "차례" · "공 임자"(공 임자는 이동 대신 드리블) · "공 없음" · "받을 사람" · "공 가진 팀"(태세) · "길"(그린 길이 이어지지 않음) · 그린 길이 더 꺾임) · "성"(그 자리에 서면 성이 됨 — 성 금지) · "기타"(시험 0)
 //   path = 기준 길 (주어진 길 · 없으면 처음 힘 − need 가 가장 큰 길 = 가장 덜 지는 길)
 struct WhyNot {
 	bool ok = false;
@@ -171,32 +155,52 @@ struct WhyNot {
 	std::vector<V2> block, path;
 	std::vector<int> by;
 };
-WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *path = nullptr, int strong = 0);   // strong = 강하게 수 (12-15)
+WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *path = nullptr);
+// 겨룸 목록 (화면 · 12-28): 길 차례대로, 지는 겨룸에서 끝. mine = 그때 남은 내 힘 · his = 상대 디펜스(골대 = 골대 체력) · go = 0 못 이음 · 1 더 그을 수 있음 · 2 둘 수 있음.
+// 끝 칸까지 안 간 길이면(목적지가 아직 없으면 dest = {−1, −1}) 여기까지의 겨룸 · 이동 도착 뒤의 태클은 안 들어간다
+enum { DUEL_ZONE, DUEL_BODY, DUEL_GOAL };
+struct Duel {
+	V2 at;
+	int foe, kind, mine, his;
+	bool win;
+};
+struct Duels {
+	WhyNot why;
+	int go = 0;
+	std::vector<V2> path;
+	std::vector<Duel> list;
+};
+Duels duels(const State &s, int t, int uid, V2 dest, const std::vector<V2> *path = nullptr);
+struct Spot {
+	V2 at{ -1, -1 };
+	int t = -1, mine = 0, his = 0;
+	bool win = false;
+};
+std::vector<Spot> spots(const State &s, int uid);   // 공 임자가 고르는 순간 칸마다 값 하나
+int zone_first(const State &s, int team, V2 t);     // 칸 t 에서 먼저 겨루는 team 수비수 (없으면 −1)
 typedef float (*PathValue)(const State &s, int team, const void *ctx);
 bool value_path(const State &s, const Action &a, PathValue val, const void *ctx, std::vector<V2> &out);
 int assist_value(const State &s, int team);
 void end_turn(State &s);
 int mark_target(const State &s, const Player &m);   // 마커 m 이 지금 잡는 적 uid (−1 = 없음) — 잡던 적이 곁에 있으면 그대로 · 없으면 공 임자 · 그 밖엔 마커 골대에 가장 가까운 적
 bool marked(const State &s, const Player &p);
-int mark_lv(const State &s, const Player &p);   // 곁 상대 마커 잡기 (0 = 안 잡힘 · 1·2 = 킥·무브 힘과 범위 −1·−2 — 2단계 ① 만 −2 · 여러 마커면 가장 큰 것 하나)
+int mark_lv(const State &s, const Player &p);   // 곁 상대 마커 잡기 (0 = 안 잡힘 · 1·2 = 킥·무브 힘과 범위 −1·−2 — 2단계부터 −2 · 여러 마커면 가장 큰 것 하나)
 int pool_slot(int position);
 bool kickoff_turn(const State &s);
 
 void new_match(State &s, int first);
 constexpr int SLOT_PROSPECT = CARD_POOL_N;
 // 출전 선수 PER_TEAM 명 (uid 순서 · 시험판이면 앞 team_n 명만 판에 선다) — 키퍼 지정 없음
-// 성장 사다리 6단계 (모든 직업 같음 · core/career.gd 와 같다 · 12-27 대표님): 0 = 신입생(직업 없음 · 한 팀에 여럿 됨)
-//   ① 1차 = 직업 고르기 (능력 1단계) ② 2차 = 갈래 ①·② 중 하나 ③~⑥ 스탯업 = 메인(직업 계열 family_of) 말고 남은 넷 가운데 하나 +1 — 한 스탯은 한 번만
-//   스탯업 = 수치(힘)만 · 범위는 그대로 · 체력 = 최대 체력 +1. 다 크면 메인 아닌 넷이 모두 +1 (고르는 것은 차례)
+// 성장 사다리 3단계 (모든 직업 같음 · core/career.gd 와 같다 · 12-27 대표님): 0 = 신입생(직업 없음 · 한 팀에 여럿 됨)
+//   ① 직업 고르기 (능력 1단계) ② 2단계 ③ 3단계 (2단계 능력도 그대로 · 고르기 없음) — 스탯업 없음 (12-28 대표님). 스탯 칸은 줄 꼴로 남는다
 constexpr int GROW_K = 5, STAT_N = 5;   // 성장 스탯 칸 = 킥·무브·디펜스·체력·홀드
-constexpr int GROW_W = GROW_K + 1;      // 선수 성장 한 줄 = 스탯 5칸 + 직업 단계 (GW_LV — 0·1 = 1단계(직업 없으면 0) · 2 = 2단계 ① · 3 = 2단계 ②)
+constexpr int GROW_W = GROW_K + 1;      // 선수 성장 한 줄 = 스탯 5칸 + 직업 단계 (GW_LV — 0·1 = 1단계(직업 없으면 0) · 2 · 3)
 constexpr int GW_LV = GROW_K;
-constexpr int GROW_STEPS = 6;           // 사다리 칸 수
-constexpr int LV2_STEP = 2;             // 2차(갈래)를 받는 사다리 칸 (②)
+constexpr int GROW_STEPS = 3;           // 사다리 칸 수 = 직업 단계
 enum StatKind { ST_KICK = 0, ST_DRIBBLE = 1, ST_DEF = 2, ST_STAM = 3, ST_HOLD = 4 };
 void set_lineup(State &s, int team, const int position[PER_TEAM], const int bonus[PER_TEAM][GROW_W]);
-// 단계 수만큼 키운 성장 한 줄 — job = 직업 번호(단계 0 이면 안 봄) · order = 스탯업 차례 다섯 칸(메인·이미 올린 것·범위 밖은 건너뜀) · br = 갈래 1·2 · out[GW_LV] = 직업 단계
-void grow_steps(int job, int steps, const int order[STAT_N], int br, int out[GROW_W]);
+// 단계 수만큼 키운 성장 한 줄 — job = 직업 번호(단계 0 이면 안 봄) · 스탯 칸 = 0 · out[GW_LV] = 직업 단계
+void grow_steps(int job, int steps, int out[GROW_W]);
 void set_trial(State &s, int team_n);   // 시험판: 팀 인원
 double heuristic(const State &s, int team);   // 손평가 (망 입력 d[13] · 망 없는 탐색 가치)
 

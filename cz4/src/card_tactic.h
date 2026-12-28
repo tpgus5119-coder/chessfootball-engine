@@ -60,7 +60,7 @@ bool keeper_pick(const State &s, const void *net, Action &a, unsigned uid_mask =
 void set_guard_eps(float e);   // 측정 도구만 (기본 GUARD_EPS)
 // 의미 없이 두지 않기 (12-12 사용자 「모든 선수 모든 행동 가능, 그러나 의미 없이 하지 마라」 · AI 행동 — 규칙 아님):
 //   act_meaning = 수 a 의 분류 (정의 하나) — 두는 팀 쪽에서 둔 앞뒤 판을 엔진 판정 값(공·슛 길·패스 길·공 깊이·상대 슛 길·위기·압박 거리·
-//   상대 패스 길·상대 드리블 칸·상대 버티는 힘·골대)으로 견줌 · 아무것도 안 나아지면 의미 없음
+//   상대 패스 길·상대 드리블 칸·상대 홀드·골대)으로 견줌 · 아무것도 안 나아지면 의미 없음
 enum { MN_SHOTG, MN_GAIN, MN_LOSE, MN_REAL, MN_NULL };
 struct Meaning {
 	int cls = MN_NULL;   // MN_*
@@ -78,11 +78,9 @@ Meaning act_meaning(const State &s, const Action &a);   // 엔진 기본 길로 
 //   의미 있는 키퍼 수 · 위기 막는 수는 그대로 둠 (keeper_meaning > 0 · crisis block)
 bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 void set_meaning_rule(int mask);   // 측정 도구만 (기본 5 = A·C · 0 끔)
-// 월 곁 주의 (12-12 사용자 확정 — 꺼진 상시 존 월 곁에 멈추는 수는 둘 수 있음 · 화면은 주의 표시만): uid 의 상대 팀 월 가운데 능력 2단계 · 상시 존이 지금 꺼짐 ·
-//   다음 상대 차례 시작에 다시 서는 월(엔진 turn_start 를 판 사본에 그대로 돌려 봄 — 골대 칸·체력 0·회복 포함) 중 t 가 곁(1칸)인 월 uid
 
 // 게임 AI 되풀이 피하기 (규칙 아님 — 같은 판을 돌며 차례만 쓰지 않게):
-// 판 열쇠 = 선수 칸 · 공 임자 · 차례 팀 · 골 · 골대 공 (차례 수·체력·버티는 힘은 뺌 — 그것만 달라도 같은 판) — 차례 수가 늘 달라 state_hash 로는 되풀이가 안 잡힌다
+// 판 열쇠 = 선수 칸 · 공 임자 · 차례 팀 · 골 · 골대 공 (차례 수·체력·홀드은 뺌 — 그것만 달라도 같은 판) — 차례 수가 늘 달라 state_hash 로는 되풀이가 안 잡힌다
 uint32_t pos_key(const State &s);
 // 탐색 결과 r 에서 둘 수를 고른다 — r.action 을 먼저, 아니면 개선 정책 높은 순으로, 둔 뒤 판 열쇠가 seen(이번 경기에 나온 판)에 없는 첫 수.
 // 길은 게임과 같게 고른다 (망이 읽혀 있으면 value_path). exclude_uid 선수 수는 뺀다. 모두 되풀이면 r.action (−1 이면 수 없음)
@@ -91,7 +89,7 @@ bool fresh_action(const State &s, const Action &a, const std::vector<uint32_t> &
 
 // **게임 AI 수 고르기 뒤처리 — 순서 한 곳** (12-27): 탐색 결과 r.action 을 다듬는다. 게임 ai_pick · arena3(CF_PICK) · puzzle · gamestat 가 모두 이것만 부른다
 //   (gen3 자가학습은 뒤처리 없이 배운다 — 부르지 않음). 경기 중(PLAY)만:
-//   되풀이 피하기(fresh_pick — seen 이 있을 때만) → [전술 팀] 실점 위기 막기(crisis_pick) → 키퍼 다시 찾기(keeper_research) → 의미 있는 수(meaning_pick) → [전술 팀] 넣을 골·막을 골(must_first)
+//   되풀이 피하기(fresh_pick — seen 이 있을 때만) → [전술 팀] 실점 위기 막기(crisis_pick) → 키퍼 다시 찾기(keeper_research) → 의미 있는 수(meaning_pick) → 넣을 골·막을 골(must_first — 전술과 상관없이 늘 · 12-28)
 //   전술 팀 = p.style.tac ≥ 0 · 둘 수 있는 선수 = p.uid_mask (선수 모드 동료 몫)
 void post_pick(const State &s, const Net &net, const Params &p, Result &r, const std::vector<uint32_t> *seen);
 

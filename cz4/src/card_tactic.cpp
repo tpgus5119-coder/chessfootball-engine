@@ -397,7 +397,7 @@ bool meaning_pick(const State &s, const void *net, Action &a, unsigned uid_mask)
 		const size_t i = j * step % v.size();
 		if (uid_mask && !(uid_mask >> v[i].uid & 1u))
 			continue;
-		if (v[i].t == a.t && v[i].uid == a.uid && v[i].dest == a.dest && v[i].strong == a.strong)
+		if (v[i].t == a.t && v[i].uid == a.uid && v[i].dest == a.dest)
 			continue;
 		if (km != 0 && keeper_meaning(s, v[i]) == 0)
 			continue;   // 의미 없는 키퍼 수는 대안이 아님 (keeper_pick 과 같음) — 고른 수가 이미 의미 없는 키퍼 수(키퍼만 둘 수 있음)면 덜 나쁜 키퍼 수(C)는 됨
@@ -466,6 +466,9 @@ constexpr float GOAL_ACT = 9.0f;
 // 우리 필드 선수 = 놓였고 골대 칸·키퍼 자리가 아님
 bool field_of(const Player &q, int team) { return q.placed() && q.team == team && !is_goal(q.pos) && g_slot1[q.uid] != 1; }
 
+// t 가 from 보다 상대 골대에서 멂
+bool backward(int team, V2 from, V2 t) { return goal_dist(opponent(team), t) > goal_dist(opponent(team), from); }
+
 // 공 가진 상대가 다음에 땅볼로 안전하게 줄 수 있는 선수 수 — 킥 힘이 우리 몸·존에 안 지는 칸만 밟아 범위 안에 닿는 받을 선수
 int safe_lanes(const State &s, int team) {
 	const Player &o = s.players[s.ball_owner];
@@ -515,17 +518,17 @@ float phi(const State &s, int team, int tac) {
 		near = std::min(near, d);
 		if (tac == 0 && !ours)   // 게겐 · 뺏기면: 전원 높은 줄(상대 진영까지 모자란 칸) · 가장 가까운 한 명은 공으로(닿는 거리 · 체력 남음 = 존·태클 가능) · 나머지는 줄 길 막기
 			v -= float(std::max(0, W / 2 - depth(team, q.pos))), press = std::max(press, (zone_on(s, q) && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - 4.0f * float(d));   // 4 × 거리 = 더 먼 선수의 존은 안 침
-		else if (tac == 1 && ours)   // 티키 · 가지면: 짧은 패스(2칸 안)를 받을 수 있는 자리에 선 동료 — 위협적인 자리인지 안전한 자리인지는 망이 고른다
-			v += q.uid != s.ball_owner && d <= 2 && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
-		else if (tac == 2)   // 카테 · 뺏기면: 전원 뒤 1/3 로
-			v -= float(std::max(0, depth(team, q.pos) - (W / 3 - 1)));
+		else if (tac == 1 && ours)   // 티키 · 가지면: 공보다 뒤가 아닌 곳에서 짧은 패스(2칸 안)를 받을 수 있는 동료
+			v += q.uid != s.ball_owner && d <= 2 && !backward(team, ball, q.pos) && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
+		else if (tac == 2)   // 카테 · 뺏기면: 전원 뒤 1/3 로 · 1칸 0.25점 (1점이면 앞에 받을 동료가 없어 뺏고도 못 쏜다 — 12-28)
+			v -= 0.25f * float(std::max(0, depth(team, q.pos) - (W / 3 - 1)));
 	}
 	if (tac == 0 && !ours)
 		v += press + 3.0f * float(near) - 2.0f * float(safe_lanes(s, team));
 	return v;
 }
 
-// 수 하나의 전술 점수 = 그 수로 그 전술다워진 만큼. 전술의 목표 행동(게겐 뺏음 · 티키 짧은 패스 · 카테 슛)은 가장 높게 (0 = 상관없음)
+// 수 하나의 전술 점수 = 그 수로 그 전술다워진 만큼. 전술의 목표 행동(게겐 뺏음 · 티키 뒤로 안 가는 짧은 패스 · 카테 슛)은 가장 높게 (0 = 상관없음)
 float score(const State &s, const Action &a, const Style &st) {
 	if (s.phase != PLAY || s.ball_owner < 0 || a.uid < 0 || a.uid >= PLAYERS || a.t == A_END || st.tac < 0 || st.tac >= TAC_N)
 		return 0.0f;
@@ -548,10 +551,10 @@ float score(const State &s, const Action &a, const Style &st) {
 	if (had != has)
 		return has && tac == 0 ? GOAL_ACT : 0.0f;
 	if (tac == 1 && a.t == A_PASS)
-		return manhattan(p.pos, a.dest) <= 2 ? GOAL_ACT : 0.0f;
+		return manhattan(p.pos, a.dest) <= 2 && !backward(team, p.pos, a.dest) ? GOAL_ACT : 0.0f;   // 뒤로 돌리는 패스는 덤 없음 (망이 정한다)
 	if (tac == 1 && a.t != A_MOVE)
 		return 0.0f;
-	// 못 뺏은 태클도 버티는 힘을 깎는다 (게겐 — 다음 동료가 뺏게)
+	// 못 뺏은 태클도 홀드을 깎는다 (게겐 — 다음 동료가 뺏게)
 	return phi(u, team, tac) - phi(s, team, tac) + (tac == 0 && !had ? 2.0f * float(s.hold - u.hold) : 0.0f);
 }
 
@@ -865,7 +868,7 @@ uint32_t pos_key(const State &s) {
 	f.i(s.phase); f.i(s.turn_team); f.i(s.used); f.i(s.ball_owner); f.i(s.keeper);
 	for (int t = 0; t < 2; t++)
 		f.i(s.goals[t]);
-	for (const Player &p : s.players)   // 칸만 (체력·버티는 힘은 뺌 — 그것만 다른 판을 돌아도 같은 판으로 본다)
+	for (const Player &p : s.players)   // 칸만 (체력·홀드은 뺌 — 그것만 다른 판을 돌아도 같은 판으로 본다)
 		f.v(p.pos);
 	return f.h;
 }
@@ -888,7 +891,7 @@ int fresh_pick(const State &s, const Result &r, const std::vector<uint32_t> &see
 	auto fresh = [&](const Action &a) { return fresh_action(s, a, seen, net); };
 	int first = -1;
 	for (size_t i = 0; i < r.acts.size(); i++)
-		if (r.acts[i].t == r.action.t && r.acts[i].uid == r.action.uid && r.acts[i].dest == r.action.dest && r.acts[i].strong == r.action.strong)
+		if (r.acts[i].t == r.action.t && r.acts[i].uid == r.action.uid && r.acts[i].dest == r.action.dest)
 			first = int(i);
 	if (first >= 0 && may(r.action.uid) && fresh(r.action))
 		return first;
@@ -918,8 +921,7 @@ void post_pick(const State &s, const Net &net, const Params &p, Result &r, const
 		crisis_pick(s, pn, r.action, p.uid_mask);
 	keeper_research(s, net, p, r.action);   // 키퍼는 의미 있는 수만 (12-12) — 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
 	meaning_pick(s, pn, r.action, p.uid_mask);   // 의미 없이 두지 않기 (12-12)
-	if (p.style.tac >= 0)   // 넣을 골·막을 골이 전술과 위 뒤처리보다 먼저 (12-27)
-		must_first(s, pn, p.style, r.action, p.uid_mask);
+	must_first(s, pn, p.style, r.action, p.uid_mask);   // 넣을 골·막을 골이 전술과 위 뒤처리보다 먼저 (12-27) — 전술 없는 균형 팀도 (12-28: 빠져 있어 균형 학교가 넣을 골을 놓쳤다)
 }
 
 } // namespace az

@@ -204,8 +204,7 @@ int main(int argc, char **argv) {
 	s_pnet = fnet.loaded() ? &fnet : nullptr, s_pr = 0x9E3779B97F4A7C15ull ^ strtoull(argv[6], nullptr, 10);
 	if (s_pick[0] > 0.0)
 		az::g_grow_pick = pick_k<0>;
-	if (s_pick[1] > 0.0)
-		az::g_branch_pick = pick_k<1>;
+	// 12-28 여섯째: 2단계 갈래 고르기 없앰 (단계 3 = 1·2·3단계 능력 모두 — 고를 갈래 없음 · CF_BR_PICK 은 읽기만 남음)
 	const double draft_frac = envf("CF_DRAFT", 0.01);   // 배치 탐색 판 가운데 드래프트(선수 고르기 = 조합도 수로) 몫 (12-23 「전부 마스터」)
 	long long gform_games = 0;
 	long long gold_n = 0, gold_turns = 0, gold_max = 0, gold_cut = 0;   // 골든골 판 수·더 간 차례 합·최대·상한 비김
@@ -392,7 +391,7 @@ int main(int argc, char **argv) {
 					State u = s;
 					if (apply_action(u, r.acts[i]) && u.goals[t] > s.goals[t]) {
 						gi = gi < 0 ? int(i) : gi;
-						now |= r.acts[i].t == a.t && r.acts[i].uid == a.uid && r.acts[i].dest == a.dest && r.acts[i].strong == a.strong;
+						now |= r.acts[i].t == a.t && r.acts[i].uid == a.uid && r.acts[i].dest == a.dest;
 					}
 				}
 				if (gi >= 0) {

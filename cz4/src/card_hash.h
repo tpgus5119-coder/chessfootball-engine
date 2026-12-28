@@ -33,8 +33,6 @@ inline void hash_state(Fnv &f, const State &s) {
 	f.i(s.team_n);
 	f.i(s.mk[0] | s.mk[1] << 8 | s.mk[2] << 16);   // 마커가 잡고 있는 적
 	f.i(s.poss_tc); f.i(s.poss_team);
-	f.i(s.combo_unit); f.i(s.combo_t[0]); f.i(s.combo_t[1]);   // 콤보 (12-23 — 강하게 잠금이 달라짐)
-	for (int u = 0; u < PLAYERS; u++) f.i(s.combo_p[u]);
 	for (int u = 0; u < PLAYERS; u++) {
 		const Player &p = s.players[u];
 		f.v(p.pos); f.i(p.placed_order); f.i(p.position); f.i(p.uid); f.i(p.team);

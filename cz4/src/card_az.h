@@ -53,7 +53,7 @@ constexpr int OFF_BLOCK = OFF_HSHOT + 2 * NF;          // (rel·5 + 막힌 면 �
 // 깎인 디펜스 (12-16): 성장 칸은 +로만 보여 기본 4 밑으로 깎인 선수가 망에 안 보였다 — 기본보다 1·2·3·4 이상 낮음 (rel·5 + 0~3) · 깎인 양이 있음 = 그 팀이 먹히면 돌아옴 (rel·5 + 4)
 //   같이 넣은 것: 뺏기 덤 선수(지금 공짜 한 번 · 다음 차례에 받을 선수 — rel) · 체력 3 이상인데 가득은 아님 (rel — 강하게 두 번째까지 되는지)
 constexpr int OFF_DCUT = OFF_BLOCK + (CAGE_HINT ? 2 * 5 * NF : 0);   // 임무 판 28장은 12-27 임무 삭제로 뺌 (옛 망 = 망 수술)
-constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;               // 직업 능력 2단계 ② 선수 (12-25 — 옛 뺏기 덤 칸): rel·NF + 칸 (2단계 둘 다 = OFF_PLV)
+constexpr int OFF_STEAL = OFF_DCUT + 2 * 5 * NF;               // 직업 능력 3단계 선수 (12-25 — 옛 뺏기 덤 칸): rel·NF + 칸 (2단계 둘 다 = OFF_PLV)
 constexpr int OFF_STAM3 = OFF_STEAL + 2 * NF;
 // 12-16 둘째 (CFZF): 망에 안 보이던 상태 + 열셋째 직업 자리 — 모두 맨 뒤 (옛 번호 그대로 → 망·기보를 0 으로 늘려 잇는다)
 constexpr int MORE_N = 3;
@@ -65,15 +65,15 @@ constexpr int OFF_GLOB2 = OFF_JOB13 + 2 * NF;                   // 칸 없는 �
 constexpr int PREV_SPARSE = OFF_STANCE5;                        // 앞 형식 CFZD 의 입력 수
 constexpr int MID_SPARSE = OFF_GLOB2 + 6;                       // 앞 형식 CFZF 의 입력 수
 constexpr int OFF_ACTED = MID_SPARSE;                           // 팀의 지난 차례에 행동한 선수 (눈금 0 — 다음 우리 차례 회복 없음 · 눈금 1 = 옛 2번째 행동, 늘 0 — 12-27): (rel·2 + 눈금)·NF + 칸
-constexpr int COMBO_N = 5;                                      // 콤보 눈금 1·2·3·4·5 이상 (5 = 강하게 열림 COMBO_STRONG)
-constexpr int OFF_COMBO = OFF_ACTED + 4 * NF;                   // 팀 콤보 (칸 없는 입력): rel·COMBO_N + 눈금
+constexpr int COMBO_N = 5;                                      // 옛 콤보 눈금 (12-28 콤보 삭제 — 자리만 남고 늘 0 · 다음 형식 옮길 때 뺀다)
+constexpr int OFF_COMBO = OFF_ACTED + 4 * NF;                   // 옛 팀 콤보 자리 10칸 (늘 0)
 constexpr int G_SPARSE = OFF_COMBO + 2 * COMBO_N;                // 앞 형식 CFZG 의 입력 수
-// 12-26 (CFZH): 안 놓인 선수의 성장 — 칸 없는 입력 (rel·NPOS + 망 번호)·UPL_F + 눈금: 스탯 눈금 NET_ST×PST_N · 능력 2단계 · 2단계 ② (배치·성장·갈래 고르기 때 망에 안 보이던 것)
+// 12-26 (CFZH): 안 놓인 선수의 성장 — 칸 없는 입력 (rel·NPOS + 망 번호)·UPL_F + 눈금: 스탯 눈금 NET_ST×PST_N · 능력 2단계 · 3단계 (배치·성장 고르기 때 망에 안 보이던 것)
 constexpr int UPL_F = NET_ST * PST_N + 2;
 constexpr int OFF_UPL = G_SPARSE;
 constexpr int UPL_N = 2 * NPOS * UPL_F;                          // 364
 constexpr int H_SPARSE = OFF_UPL + UPL_N;                       // 앞 형식 CFZH 의 입력 수
-// 12-27 (CFZI · 한 차례 행동 하나 규칙): 선수마다 버팀 닳음(Player.wear) 눈금 1·2·3 이상 — 공 임자만이 아니라 모든 선수 (공을 다시 받으면 그 닳음이 버티는 힘에서 빠진다): (rel·WEAR_N + 눈금)·NF + 칸
+// 12-27 (CFZI · 한 차례 행동 하나 규칙): 선수마다 홀드 닳음(Player.wear) 눈금 1·2·3 이상 — 공 임자만이 아니라 모든 선수 (공을 다시 받으면 그 닳음이 홀드에서 빠진다): (rel·WEAR_N + 눈금)·NF + 칸
 constexpr int WEAR_N = 3;
 constexpr int OFF_WEAR = H_SPARSE;
 constexpr int I_SPARSE = OFF_WEAR + 2 * WEAR_N * NF;            // 앞 형식 CFZI 의 입력 수
@@ -140,7 +140,7 @@ constexpr int H_MAGIC = 0x485A4643;   // "CFZH" = CFZG + 안 놓인 선수 성�
 constexpr int I_MAGIC = 0x495A4643;   // "CFZI" — 읽을 때 쓴 행동 칸 넷 무게 0
 constexpr int J_MAGIC = 0x4A5A4643;   // "CFZJ" = CFZI + 쓴 행동 칸 넷 (12-27 두 행동 규칙) — 12×8 마지막 형식
 constexpr int MAGIC = 0x4B5A4643;   // "CFZK" = 10×6·4대4 · 임무 판 뺌 (12-27 대표님 작은 판 묶음) — 옛 형식(12×8)은 칸 수가 달라 읽지 않는다: tools/az/train.py --shrink 로 옮긴다
-// (옛 CFZI 주석:)   // "CFZI" = CFZH + 버팀 닳음 판 6장 (12-27 한 행동 규칙) — CFZH 망은 새 판 0 · 묶임 자리(OFF_AUT = 이제 한 번 더) 무게 0 · 막힌 면 수 판(늘 0)은 직업 판에 접어 넣어 읽음
+// (옛 CFZI 주석:)   // "CFZI" = CFZH + 홀드 닳음 판 6장 (12-27 한 행동 규칙) — CFZH 망은 새 판 0 · 묶임 자리(OFF_AUT = 이제 한 번 더) 무게 0 · 막힌 면 수 판(늘 0)은 직업 판에 접어 넣어 읽음
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 // 개성 값 (확률의 logit) — 앞으로 STYLE_TURNS 차례 안에 그 일이 일어나나: 0 앞에서 뺏음 · 1 잃고 4차례 안 되찾음 · 2 끌어들인 뒤 역습 골 | 우리 셋 · 상대 셋.
 //   학습만 한다. 탐색은 안 쓴다 (전술 색을 값으로 고를지는 옆 시험 뒤에)
@@ -253,11 +253,9 @@ void random_lineups(State &s, unsigned long long r);
 constexpr int GROW_CAND = 6;
 extern int (*g_grow_pick)(const std::vector<State> &cand, int team);
 extern int g_last_steps[2][PER_TEAM];
-// 2단계 갈래 고르기 (12-26 「완전 마스터」): 설정하면 random_lineups 가 팀마다 2단계 선수 한 명씩 차례로 [지금 갈래, 다른 갈래] 두 벌 가운데 이 함수가 고른 번호를 쓴다 (0 = 처음 뽑은 무작위 갈래 그대로)
-extern int (*g_branch_pick)(const std::vector<State> &cand, int team);
 // 고르기 도우미: 후보 판마다 team 쪽 망 가치 → 가장 높은 번호 (같으면 앞 · 결정론 — 게임 pick_lineup · 자가학습 고르기 · 익힘 표가 같이 쓴다)
 int value_best(const Net &net, const std::vector<State> &cand, int team);
-float lineup_value(const Net &net, const State &s, int team);   // 선수단 판 → 포메이션으로 놓은 킥오프 판의 가치 (스탯·단계·갈래가 보이게)
+float lineup_value(const Net &net, const State &s, int team);   // 선수단 판 → 포메이션으로 놓은 킥오프 판의 가치 (스탯·단계가 보이게)
 // 대형 = PER_TEAM 명 칸 (공격 +x 좌표 — 원정은 x 거울 · 자기 골대 칸 가능) · 선수 uid 순서. 못 놓는 칸이면 그 선수가 설 수 있는 첫 칸 (ui/card_match.gd _auto_place 와 같다)
 struct Form {
 	V2 t[PER_TEAM];

@@ -37,26 +37,24 @@ public:
 	godot::Dictionary board_info() const;
 	PackedInt32Array actions() const;             // [종류, uid, x, y, 0(스킬 칸)] × n
 	// only_uid >= 0 = 선수 모드 내 선수 (그 선수 수만 보고 · 그 수가 모두 성 ①이면 하나도 막지 않음) · −1 = 감독 모드 (차례 팀 모든 수)
-	bool apply(int t, int uid, int dx, int dy, int sk, const Array &path = Array());   // path = 유저가 그린 길 (Vector2i 배열, 비면 엔진이 고른다)
+	bool apply(int t, int uid, int dx, int dy, const Array &path = Array());   // path = 유저가 그린 길 (Vector2i 배열, 비면 엔진이 고른다)
 	Array events() const { return last_events; }
-	Array preview(int t, int uid, int dx, int dy, int sk, const Array &path = Array()) const;
-	int path_check(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 그리는 길 (이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
+	Array preview(int t, int uid, int dx, int dy, const Array &path = Array()) const;
+	int path_check(int t, int uid, int dx, int dy, const Array &path) const;   // 그리는 길 (이기는 길만): 2 = 이 길로 그 수가 됨 · 1 = 더 이어 그릴 수 있음 · 0 = 안 됨
 	Array shot_tiles(int uid) const;   // 슛이 이기는 길로 닿는 골대 칸 (Vector2i)
 	void force_end_turn();
-	void set_combo_unit(int unit);         // 콤보 단위 (0 팀 = 감독 모드 · 1 선수 = 선수 모드 · 12-23) — new_match 뒤
-	Dictionary combo_info() const;
-	void dev_combo(int team, int uid, int v);   // 시험·촬영: 콤보 놓기 (uid −1 = 팀 콤보)         // {unit · team [홈, 원정] · players [uid 0~11] · need COMBO_STRONG}
-	void dev_set(int uid, int x, int y, int stance);
+	void dev_set(int uid, int x, int y, int);
 	void dev_ball(int owner, int x, int y, int turn_team);
 	void dev_pos(int uid, int position);
 	void dev_lv(int uid, int lv);
 	void dev_ghp(int team, int hp);
 	void dev_hold(int hold, int wear);
-	int act_range(int uid, int want, int sk = 0) const;
-	int power(int uid, int use, int sk = 0) const;   // 판정 힘 (거리 없음 — 12-27 · 옛 act_power 는 거리를 받아서 이름을 바꿈)
+	int act_range(int uid, int want) const;
+	int power(int uid, int use) const;   // 판정 힘 (거리 없음 — 12-27 · 옛 act_power 는 거리를 받아서 이름을 바꿈)
 	bool ai_load(const PackedByteArray &bytes);
 	bool ai_ready() const;
 	PackedInt32Array ai_pick(int sims, int seed, int exclude_uid = -1, int only_uid = -1) const;
+	double ai_value_after(int t, int uid, int dx, int dy) const;   // 그 수를 둔 뒤 판의 망 값 (두는 팀 쪽 · 못 두면 −9) — 선수 모드 Shift 가 동료 몫 후보를 견줄 때 (12-27)
 	PackedInt32Array ai_order(int sims, int seed) const;   // 두는 팀 선수 uid — AI 탐색 개선 정책(π') 합이 큰 순 (읽기만 · 12-26 감독 모드 Tab)   // exclude_uid = 그 선수 수는 빼고 · only_uid = 그 선수 수만 (선수 모드 동료)
 	int feed = FEED;   // 선수 모드 동료: 유저에게 가는 패스가 동료 수 가운데 이 등수 안이면 그 패스를 준다 (2 = 차선이어도 · 0 = 끔 · 측정 도구가 고친다)
 	static constexpr int FEED = 2;
@@ -64,7 +62,9 @@ public:
 	bool feed_shot = false;   // 선수 모드 동료: 동료가 슛을 골랐으면 유저 패스로 안 바꿈 (12-24 · 감독 모드·자가학습은 feed_user 를 안 거침)
 	void ai_feed_shot(bool on) { feed_shot = on; }
 	void ai_tactic(int team, int tac);                     // 전술 대본 = card_tactic.cpp
-	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path, int sk) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)
+	Dictionary duels(int t, int uid, int dx, int dy, const Array &path) const;   // 겨룸 목록 {ok · reason · go 0·1·2 · path · list [{at · foe · kind 0 존·1 몸·2 골대 · mine · his · win}]}
+	Array spots(int uid) const;   // 공 임자가 고르는 순간 칸마다 값 하나 [{at · t · mine · his · win}]
+	Dictionary why_not(int t, int uid, int dx, int dy, const Array &path) const;   // 왜 못 두나 (12-12 — ok · reason · need · have · at · block · by · path)
 	// 포메이션 (12-12): 그 팀 전술(ai_tactic — 먼저 부름) 자리에 선수 배정 + 엔진에 자리 기록 → [[uid, x, y, 묶음, 자리 번호] × PER_TEAM] (판 좌표 · 원정 거울)
 	// set_lineup 뒤 배치 단계에서 · 선수 모드 정해 준 자리(fix_slot)·내 선수 선호(set_pref)를 먼저 · new_match 가 자리를 지운다
 	Array formation(int team);
