@@ -33,7 +33,7 @@ static void emit(const Event &e) {
 
 // ---------- 직업 능력 (12-25 대표님 재편 — 직업 8 · 1단계 = 처음부터 · 2단계 = 사다리 ③ 에서 ①·② 하나 · spec 2.3 표) ----------
 // 캐논(STRIKER) 킥 힘·범위 +1 → 2단계 힘 +1 · 3단계 범위 +1 | 스프린터 무브 힘·범위 +1 → 2단계 힘 +1 · 3단계 범위 +1
-// 헌터 디펜스 +1 → 2단계 디펜스 +1 · 3단계 존·태클 8방 (대각까지) | 엔진 체력 최대 +1 → 2단계 한 번 더 · 3단계 체력 가득이면 모든 행동 힘·범위 +1 (디펜스는 힘만)
+// 헌터 디펜스 +1 → 2단계 디펜스 +1 · 3단계 존·태클 8방 (대각까지) | 엔진 체력 최대 +1 → 2단계 곁 동료는 행동했어도 회복 · 3단계 곁에서 시작하는 동료 행동은 체력이 안 듦
 // 타이탄 밀기 → 2단계 지나가는 길에서도 밂 · 3단계 연쇄 밀기 + 2칸 | 마커 잡은 적 한 명 킥·무브 힘·범위 −1 → 2단계 범위 −1 더 · 3단계 힘 −1 더
 // 타워 공을 쥐면 홀드 +1 → 2단계 +2 · 3단계 타워에게 주는 패스 범위 +1 | 스크리너 곁 상대 존 끔 → 2단계 곁의 적은 몸으로도 못 막음 (공 길이 겨룸 없이 지나감) · 3단계 픽 앤 롤(곁을 지나는 우리 선수 힘 +1)
 // 밀기·잡기는 그 선수가 공을 쥐면 꺼진다
@@ -111,21 +111,6 @@ void set_stamina(State &s, int team, const int st[PER_TEAM]) {
 // 체력 쓰기 — 행동마다 1
 static bool spent_out(const Player &p) { return stam(p) < 1; }
 int hold_now(const State &s) { return s.ball_owner < 0 || spent_out(s.players[s.ball_owner]) ? 0 : s.hold; }
-
-// 엔진 3단계: 행동을 시작하는 순간(그 행동 체력을 쓰기 전) 체력이 가득이면 그 행동 힘 +1 · 범위 +1 (디펜스 = 힘만 — 존·태클).
-// pay_point 가 체력을 쓰기 전에 g_full 에 적어 두어, 체력을 쓴 뒤 같은 행동 안의 힘(이동 끝 태클)도 +1
-static thread_local int g_full = -1;
-int full_bonus(const Player &p) { return lv_if(p, ENGINE, 3) && (p.fat <= 0 || (g_full >= 0 && g_full == p.uid)) ? 1 : 0; }
-
-// 엔진 2단계 (12-27 대표님): 그 종류의 행동이 남아 있을 때 두면 체력을 1 더 쓰고 행동은 남는다 (쓴 행동을 되살리지 않는다) — 체력이 되면 저절로 · 한 차례에 한 번
-static bool eng_free(const State &s, const Player &p) {
-	return s.phase == PLAY && lv_if(p, ENGINE, 2) && stam(p) >= 2 && !(s.used & USED_ENG);
-}
-
-static void tire(State &s, int uid, int c = 1) {
-	if (uid >= 0 && uid < PLAYERS && c > 0)
-		s.players[uid].fat += c;
-}
 
 // 스크리너 (대표님 확정 12-16): 공 없이 상대 곁에 서 있으면 그 상대의 존이 네 칸 모두 꺼지고 태클도 못 한다 (떠나면 바로 돌아옴) · 2단계 = 그동안 그 상대는 몸으로도 못 막음 (ghost) · 3단계 = 픽 앤 롤 (pick_tiles).
 // 골대 칸도 보통 칸 — 골대 칸 선수 곁·골대 칸에 선 스크리너 모두 같다 (두 칸 = 한 자리)
@@ -274,7 +259,6 @@ static int power(const Player &p, int use) {
 		v = BASE_DEF + p.bonus[ST_DEF] + has_job(p, HUNTER) + lv_if(p, HUNTER, 2) - p.dmg;
 	else
 		v = move_base(p);
-	v += full_bonus(p);   // 엔진 3단계 (디펜스 포함)
 	return std::max(0, v);
 }
 int act_power(const Player &p, int use) { return power(p, use); }
@@ -285,12 +269,11 @@ static int power(const State &s, const Player &p, int use) {
 }
 int act_power(const State &s, const Player &p, int use) { return power(s, p, use); }
 
-// 범위 = 기본 + 직업 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — +1 · 3단계 +1 더) + 엔진 3단계 가득 +1 − 마커 잡기 (−1 · 2단계부터 −2 · 늘 1 이상)
+// 범위 = 기본 + 직업 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — +1 · 3단계 +1 더) − 마커 잡기 (−1 · 2단계부터 −2 · 늘 1 이상)
 // 타워 3단계에게 주는 패스 +1 은 받을 사람이 정해진 셈이라 pass_range 가 더한다
 
 int act_range(const State &s, const Player &p, int want) {
 	int r = want == C_MOVE ? BASE_MOVE + has_job(p, SPRINTER) + lv_if(p, SPRINTER, 3) : BASE_KICK + has_job(p, STRIKER) + lv_if(p, STRIKER, 3);
-	r += full_bonus(p);   // 엔진 3단계
 	r -= mark_lv(s, p);   // 마커 −1·−2 (하한 1)
 	return std::max(1, r);
 }
@@ -363,18 +346,27 @@ static bool place_tile_ok(const State &s, int team, V2 t) {
 	return is_own_half(team, t) && spot_free(s, t) && (!is_goal(t) || is_goal_of(team, t));
 }
 
-// 지금 디펜스 (화면 D · 헌터·엔진 3단계 포함) — 존·태클·몸 통과가 모두 이 값으로 겨룬다 (12-15)
+// 지금 디펜스 (화면 D · 헌터 포함) — 존·태클·몸 통과가 모두 이 값으로 겨룬다 (12-15)
 int def_now(const Player &p) { return power(p, U_DEF); }
 
 // 존이 켜졌나 (12-27 대표님 · 태세 없음): 공 없는 팀 · 체력 1 이상이면 늘
 bool zone_on(const State &s, const Player &p) { return p.placed() && p.team != s.ball_team() && !spent_out(p); }
 
-// 우리 차례 시작: 체력 +1 (spec 3.6) — 지난 우리 차례에 행동한 선수(acted)는 회복 없음 · 경기 첫 차례는 회복 없음
+// 곁(앞뒤좌우)에 lv 단계 이상 우리 엔진이 섰나 (12-29 대표님): 2단계 = 행동했어도 회복 (turn_start) · 3단계 = 그 자리에서 시작하는 행동에 체력이 안 듦 (pay)
+// 엔진 자신은 아님 · 엔진 체력이 0 이어도 켜짐 (스크리너·마커와 같음) · 골대 칸도 보통 칸 · 엔진이 공을 쥐어도 켜짐
+static bool eng_near(const State &s, const Player &p, int lv) {
+	for (const Player &q : s.players)
+		if (q.uid != p.uid && q.team == p.team && lv_if(q, ENGINE, lv) && q.placed() && p.placed() && next_to(q, p))
+			return true;
+	return false;
+}
+
+// 우리 차례 시작: 체력 +1 (spec 3.6) — 지난 우리 차례에 쉰 선수 · 2단계 엔진 곁 동료 (행동했든 쉬었든 · 겹쳐도 +1) · 경기 첫 차례는 회복 없음
 static void turn_start(State &s, int team) {
 	for (Player &p : s.players) {
 		if (p.team != team)
 			continue;
-		if (p.position >= 0 && s.tturn[team] > 0 && !p.acted)
+		if (p.position >= 0 && s.tturn[team] > 0 && (!p.acted || eng_near(s, p, 2)))
 			p.fat = std::max(0, p.fat - REST_TURN);
 		p.acted = 0;
 	}
@@ -585,7 +577,6 @@ static void after_action(State &s) {
 	zone_ball(s);
 	sync_roles(s);
 	sync_marks(s);
-	g_full = -1;   // 엔진 3단계 「가득」 +1 은 이 행동만 — 남은 수가 있나는 보통 힘으로 본다 (아니면 둘 수 없는 차례가 안 넘어간다)
 	refresh_if_stuck(s);
 }
 
@@ -1271,15 +1262,15 @@ static bool may_carry(const State &s, const Player &p) {   // 공 임자 · 킥�
 	return s.ball_owner == p.uid || (kickoff_turn(s) && p.team == s.turn_team);
 }
 
-// 행동 값 = 체력 1 · 「행동한 선수」 표시(다음 우리 차례 회복 없음). free = 공 없는 행동 (이동·태클)
+// 행동 값 = 체력 1 (3단계 엔진 곁 = 0) · 「행동한 선수」 표시(다음 우리 차례 회복 없음 — turn_start). free = 공 없는 행동 (이동·태클)
 static void pay(State &s, int uid, bool free = false) {
 	Player &p = s.players[uid];
-	g_full = lv_if(p, ENGINE, 3) && p.fat <= 0 ? uid : -1;   // 엔진 3단계 가득 판정 = 체력 쓰기 전
 	if (s.keeper == p.team && uid == s.ball_owner)
 		s.keeper = -1;   // 공을 쥔 골대 칸 선수가 행동 = 공을 손에서 뗌 (킥·드리블) · 그 선수가 못 둬 동료가 움직인 것은 아님
-	const bool eng = eng_free(s, p);
-	s.used |= eng ? USED_ENG : free ? USED_FREE : USED_BALL;
-	tire(s, uid, 1 + (eng ? 1 : 0)), p.acted = 1;
+	s.used |= free ? USED_FREE : USED_BALL;
+	p.acted = 1;
+	if (!eng_near(s, p, 3))   // 시작 자리 — 옮기기 전에 부른다
+		p.fat += 1;
 }
 
 // 골대 안 선수 = 두 출발 칸 어느 쪽에서든 — 힘이 많이 남는 길 (key_less)
@@ -1460,7 +1451,7 @@ static bool do_pass(State &s, int uid, V2 dest) {
 	return true;
 }
 
-// 슛을 막는 골대 체력 판정값 = 지금 골대 칸 선수의 디펜스(헌터·엔진 3단계 보탬 포함 · 깎인 양 dmg 뺌 — 존·몸과 같은 셈) · 비면 0
+// 슛을 막는 골대 체력 판정값 = 지금 골대 칸 선수의 디펜스(헌터 보탬 포함 · 깎인 양 dmg 뺌 — 존·몸과 같은 셈) · 비면 0
 int goal_hp(const State &s, int team) {
 	const int g = s.goalie(team);
 	return g < 0 ? 0 : def_now(s.players[g]);
@@ -1487,10 +1478,10 @@ static bool do_shot(State &s, int uid) {
 	// 슛 길의 경합을 뚫고 골대에 닿았다 — 남은 힘 ≥ 골대 체력이면 골 (골대가 비면 체력 0 = 늘 골) · 아니면 그 선수 디펜스 −1 · 막힘
 	const int keeper = opponent(team);
 	const int gu = s.goalie(keeper);
-	const int ghp = goal_hp(s, keeper);   // 엔진 3단계 골대 칸 선수 가득 = 판정 +1
+	const int ghp = goal_hp(s, keeper);
 	const bool scored = ball_wins(pow, ghp) || (gu >= 0 && (g_met >> gu & 1u));   // 이 슛이 이미 존에서 이긴 키퍼와는 다시 안 겨룸
 	if (!scored) {   // 막힘 = 골대 칸 선수가 공을 쥔다 → 손에서 뗄 때까지 그 팀은 그 선수만 (킥·드리블)
-		if (ghp > full_bonus(s.players[gu]))   // 하한 0
+		if (ghp > 0)   // 하한 0
 			s.players[gu].dmg += HOLD_WEAR;
 		take_ball(s, gu, false);
 		s.keeper = keeper;
@@ -1580,7 +1571,6 @@ bool apply_action(State &s, const Action &a) {
 
 static bool apply_core(State &s, const Action &a) {
 	g_met = 0;
-	g_full = -1;
 	const int pf = s.pass_from, ow = s.ball_owner;   // 주고받기 셈: 준 선수·받은 선수가 이 수에서 칸을 옮기면 끝 (이동·드리블·밀림 모두)
 	const V2 pa = pf >= 0 ? s.players[pf].pos : V2{}, pb = ow >= 0 ? s.players[ow].pos : V2{};
 	g_owner0 = ow, g_pos0 = pb;
@@ -1591,7 +1581,6 @@ static bool apply_core(State &s, const Action &a) {
 	if (chk)
 		std::memcpy(static_cast<void *>(&bk), &s, sizeof(State));
 	const bool ok = apply_one(s, a);
-	g_full = -1;
 	if (!ok)
 		return false;
 	if (chk && s.goals[0] + s.goals[1] == gs && any_wall(s, -1)) {   // 옮기거나 밀어서 성이 됨 = 둘 수 없는 수
@@ -1823,11 +1812,10 @@ static bool wall_move(const State &s, const Player &q, V2 t, bool carry) {
 	State u;   // 타이탄은 밀어서 두 팀 누구든 성으로 만들 수 있다 — 두어 본다
 	std::memcpy(static_cast<void *>(&u), &s, sizeof(State));
 	std::vector<Event> *ev = g_events;
-	const int fl = g_full;
 	const auto met = g_met;
 	g_events = nullptr, g_peek = true;
 	const bool ok = apply_one(u, Action{ carry ? A_DRIBBLE : A_MOVE, q.uid, t });
-	g_events = ev, g_full = fl, g_met = met, g_peek = false;
+	g_events = ev, g_met = met, g_peek = false;
 	if (ok && any_wall(u, -1))
 		return true;
 	return false;

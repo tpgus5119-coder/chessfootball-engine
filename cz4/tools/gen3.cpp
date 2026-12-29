@@ -341,7 +341,7 @@ int main(int argc, char **argv) {
 			}
 			went_gold |= s.turn_count >= TURN_CAP;   // 300차례에 같아 골든골로 이어짐 (같지 않으면 그 차례 clock 이 이미 끝냈다)
 			if (s.golden && s.turn_count >= gold_cap)
-				s.golden = 0;   // 골든골 상한 — 이 차례가 끝나면 엔진 clock 이 비김으로 끝낸다   // 300차례 × (행동 하나 + 한 번 더) 넉넉히   // 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
+				s.golden = 0;   // 골든골 상한 — 이 차례가 끝나면 엔진 clock 이 비김으로 끝낸다 · 경기는 엔진 규칙대로 끝난다 (2골 · TURN_CAP 차례)
 			if (scan_turn >= 0 && (s.turn_count != scan_turn || s.phase != cf::PLAY)) {   // 다 센 판의 차례가 끝난 뒤 (12-27 두 행동 — 깊이는 팀 차례): 상대가 그 차례에 반드시 넣으면 막기 문제 = 다 센 판
 				puz::Count c;
 				c.cap = PUZ_CAP;

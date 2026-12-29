@@ -36,7 +36,7 @@ constexpr int BASE_STAM = 3;   // 체력 기본 3 — 행동마다 1 · 0 = 행�
 // A_END = 그만 (12-27 두 행동): 이번 차례에 하나라도 둔 뒤 남은 행동 없이 차례 끝 — 행동도 체력도 안 씀 · uid = 우리 공 임자, 공이 우리 것이 아니면 놓인 우리 선수 가운데 첫 번호 · dest = 그 선수 칸
 enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_TACKLE, A_PLACE, A_END };
 // 한 차례에 쓴 행동 (State.used · spec 3.3): 공 없는 행동(이동·제자리 태클) · 공 행동(드리블·패스·슛)
-constexpr int USED_FREE = 1, USED_BALL = 2, USED_ENG = 4;   // 4 = 엔진 2차1 이 행동 수 없이 둠
+constexpr int USED_FREE = 1, USED_BALL = 2;   // 4 자리는 비워 둠 (늘 0)
 // 대표 행동 기록 칸 (State.rep) — career.gd REP_KEYS 차례와 같다
 enum Rep { REP_GET = 0, REP_FWD_DRIBBLE, REP_MOVE3, REP_OWNER_ADJ, REP_DEF_WIN, REP_DEF2, REP_SHOT_OK, REP_N };
 
@@ -50,7 +50,7 @@ struct Player {
 	int bonus[5] = { 0, 0, 0, 0, 0 };   // 성장 — 킥·무브·디펜스·체력·홀드 (StatKind)
 	int lv = 0;            // 직업 능력 단계 — 0·1 = 1단계 · 2 = 2단계 · 3 = 3단계 (위 단계는 아래 단계 능력도 가진다 · spec_lv) · 직업 없으면 늘 0
 	int dmg = 0;           // 깎인 디펜스 — 골대에서 슛을 막아 깎인 양. 어디에 서 있든 디펜스에서 빠짐 · 그 팀이 골을 먹히면 0 (12-15 대표님 「필드에서도 깎이게 해」)
-	int acted = 0;         // 1 = 팀의 이번(끝났으면 지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음 (이동·드리블·패스·슛·제자리 태클 · 패스 받기·밀림·키퍼가 막음은 아님)
+	int acted = 0;         // 1 = 팀의 이번(끝났으면 지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음 · 2단계 엔진 곁이면 회복 (이동·드리블·패스·슛·제자리 태클 · 패스 받기·밀림·키퍼가 막음은 아님)
 	int fat = 0;           // 쓴 체력 (남은 체력 = stam_max − fat · 0 = 가득) — 경기 시작 체력은 set_stamina
 	bool placed() const { return placed_order >= 0; }
 };
@@ -110,11 +110,10 @@ int act_range(const State &s, const Player &p, int want);   // 범위 — want =
 int hold_stat(const Player &p);   // 홀드 스탯 (기본 + 성장 + 타워 — 닳음 안 뺌)
 int own_hold(const Player &p);    // 공을 쥐면 가지는 홀드 = hold_stat − wear (0 까지)
 int move_stat(const Player &p);   // 무브 수치
-int full_bonus(const Player &p);   // 엔진 3단계 보탬 = 체력 가득(이 행동 체력을 쓰기 전 기준)일 때 힘·범위 +1
 int def_now(const Player &p);   // 지금 디펜스 (화면 D · 존·태클·몸 통과가 겨루는 값)
 int scr_lv(const Player &p);      // 스크리너 능력 단계 (공 없이 곁에 서면 그 상대의 존 끔) · 아니면 0 — 2단계 = 그동안 몸으로도 못 막음 · 3단계 = 픽 앤 롤
-int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수의 지금 디펜스(헌터·엔진 3단계 포함 · 깎인 양 Player.dmg 뺌) · 비면 0
-int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 +1 · 2단계 +1 더)
+int goal_hp(const State &s, int team);   // 슛 판정 골대 체력 = 지금 골대 칸 선수의 지금 디펜스(헌터 포함 · 깎인 양 Player.dmg 뺌) · 비면 0
+int stam_max(const Player &p);   // 체력 최대 = 3 + 성장 (엔진 +1)
 int spec_lv(const Player &p);    // 직업 능력 단계: 0 직업 없음 · 1 · 2 (Player.lv ≥ 2)
 int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −1 = 직업 없음) — 킥 = 캐논 · 홀드 = 타워 · 무브 = 스프린터·타이탄·스크리너 · 디펜스 = 헌터·마커 · 체력 = 엔진
 int stam(const Player &p);       // 남은 체력

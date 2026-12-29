@@ -138,7 +138,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_BALL + rel * NF, q, team);
 		if (marked(s, q))
 			addp(in, OFF_MARKED + rel * NF, q, team);
-		if (q.acted)   // 팀의 지난 차례에 행동함 = 다음 회복 없음 (행동 수 2번 자리는 늘 0)
+		if (q.acted)   // 팀의 지난 차례에 행동함 = 다음 회복 없음 (2단계 엔진 곁이면 있음) (행동 수 2번 자리는 늘 0)
 			addp(in, OFF_ACTED + (rel * 2) * NF, q, team);
 		if (s.used == USED_FREE && s.ball_owner == q.uid && q.team == s.turn_team)   // 공 없는 행동을 쓰고 공 행동이 남은 공 임자 (이 선수만 둘 수 있음)
 			addp(in, OFF_AUT + rel * NF, q, team);
@@ -1430,8 +1430,8 @@ static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned lo
 	}
 	set_lineup(s, team, pos, bonus);
 	// 경기 시작 체력 = 커리어에서 실제로 경기를 시작한 체력의 모자람 분포 (12-29 새 규칙 · 4대4 · 대회 첫 경기 가득 · 경기 뒤 +1 · 상대도 같음 · 벤치 가득):
-	//   tools/career_mc.gd raw=1 · 규칙 1b08a892 · 감독·선수 모드 12시즌씩 · 480경기 · 출전 3,840명 · 최대 3 이하 · 최대 4 이상 · 스프린터. 1/4 팀은 선수마다 1 ~ 최대 고르게 (사람이 AI 보다 더 쓰고 오는 판도 겪게)
-	static const int SHORT[3][7] = { { 61, 19, 20 }, { 51, 14, 15, 20 }, { 55, 19, 26 } };   // 옛 표(6대6 · 골대 한 명 가득) = { 85, 11, 4 } · { 84, 9, 5, 2 } · { 56, 12, 12, 14, 4, 2 }
+	//   tools/career_mc.gd raw=1 · 엔진 2·3단계 새 규칙 48be6dd4 (END_SHORT 도 새로 잰 값으로 한 번 더 둠) · 감독·선수 모드 12시즌씩 · 501경기 · 출전 4,008명 · 최대 3 이하 · 최대 4 이상 · 스프린터. 1/4 팀은 선수마다 1 ~ 최대 고르게 (사람이 AI 보다 더 쓰고 오는 판도 겪게)
+	static const int SHORT[3][7] = { { 70, 15, 15 }, { 77, 10, 7, 6 }, { 59, 22, 19 } };   // 1b08a892 표 = { 61, 19, 20 } · { 51, 14, 15, 20 } · { 55, 19, 26 } · 옛 표(6대6 · 골대 한 명 가득) = { 85, 11, 4 } · { 84, 9, 5, 2 } · { 56, 12, 12, 14, 4, 2 }
 	int sta[PER_TEAM];
 	const bool wide = next() % 4 == 0;
 	for (int i = 0; i < PER_TEAM; i++) {
