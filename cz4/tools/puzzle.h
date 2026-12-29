@@ -66,9 +66,6 @@ inline bool forced_goal_until(const State &s, int T, int end, Count &c) {
 // k = 팀 차례 수 (지금 차례 = 1 — 반쯤 둔 차례도 1): 1 = 이번 차례에 · 3 = 다음 우리 차례까지
 inline bool forced_goal(const State &s, int T, int k, Count &c) { return forced_goal_until(s, T, s.turn_count + k, c); }
 
-// 팀 T 가 상대의 이번 차례에 실점하나 (상대가 지금 둘 차례인 판)
-inline bool concede_now(const State &s, int T, Count &c) { return s.phase == cf::PLAY && s.turn_team == 1 - T && forced_goal(s, 1 - T, 1, c); }
-
 // 실점 위협 깊이 k 차례: 상대가 k 차례 안에 반드시 넣음 (지금 상대 차례인 판)
 inline bool threat(const State &s, int T, int k, Count &c) { return s.phase == cf::PLAY && s.turn_team != T && forced_goal(s, 1 - T, k, c); }
 

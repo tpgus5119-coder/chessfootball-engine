@@ -1429,19 +1429,18 @@ static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned lo
 		grow_steps(pos[i], steps[i], bonus[i]);
 	}
 	set_lineup(s, team, pos, bonus);
-	// 경기 시작 체력 = 지난 경기 끝 + 1 (두 팀 같은 규칙 — core/career.gd next_stam). 모자란 칸 = END_SHORT 표(엔진 AI 589경기)에서 1 을 뺀 것:
-	//   골대였던 한 명 가득 · 필드 최대 3 · 최대 4 이상 · 스프린터. 1/4 팀은 선수마다 1 ~ 최대 고르게 (사람이 AI 보다 더 쓰고 오는 판도 겪게)
-	static const int SHORT[3][7] = { { 85, 11, 4 }, { 84, 9, 5, 2 }, { 56, 12, 12, 14, 4, 2 } };   // career.gd END_SHORT 의 0·1칸 모자람 = 다음 경기 가득
+	// 경기 시작 체력 = 커리어에서 실제로 경기를 시작한 체력의 모자람 분포 (12-29 새 규칙 · 4대4 · 대회 첫 경기 가득 · 경기 뒤 +1 · 상대도 같음 · 벤치 가득):
+	//   tools/career_mc.gd raw=1 · 규칙 1b08a892 · 감독·선수 모드 12시즌씩 · 480경기 · 출전 3,840명 · 최대 3 이하 · 최대 4 이상 · 스프린터. 1/4 팀은 선수마다 1 ~ 최대 고르게 (사람이 AI 보다 더 쓰고 오는 판도 겪게)
+	static const int SHORT[3][7] = { { 61, 19, 20 }, { 51, 14, 15, 20 }, { 55, 19, 26 } };   // 옛 표(6대6 · 골대 한 명 가득) = { 85, 11, 4 } · { 84, 9, 5, 2 } · { 56, 12, 12, 14, 4, 2 }
 	int sta[PER_TEAM];
 	const bool wide = next() % 4 == 0;
-	const int rested = int(next() % PER_TEAM);
 	for (int i = 0; i < PER_TEAM; i++) {
 		const Player &p = s.players[team * PER_TEAM + i];
 		const int mx = stam_max(p);
 		int lack = 0;
 		if (wide) {
 			lack = int(next() % mx);
-		} else if (i != rested) {
+		} else {
 			const int *w = SHORT[p.position == SPRINTER ? 2 : mx <= 3 ? 0 : 1];
 			for (int x = int(next() % 100); lack < 6 && x >= w[lack]; lack++)
 				x -= w[lack];
@@ -1516,7 +1515,7 @@ int value_best(const Net &net, const std::vector<State> &cand, int team) {
 }
 
 // 자가학습 선수단 (12-28 main · 대표님 「선수구성」): 80 % = 진짜 커리어 판의 두 팀 단계 (감독·선수 모드 각 10판 360경기 — 우리 선발 넷 · 상대 = opp_meets.tsv 단계 보통)
-//   20 % = 선수마다 1~3단계 고르게 (신입생 5 %) — 넓게 겪기. 직업은 lineup_of 가 8종에서 겹치지 않게 고르게. 단계 합 차 0 강제(옛 hi<3 줄)는 없음
+//   20 % = 선수마다 0(신입생)·1·2·3단계 똑같이 — 넓게 겪기 · 전체 신입생 약 7 %. 직업은 lineup_of 가 8종에서 겹치지 않게 고르게. 단계 합 차 0 강제(옛 hi<3 줄)는 없음
 //   표 글자 = 우리 넷 · 상대 넷 단계(정렬) · 수 = 경기 수 (scratchpad c3/w8 grow_*.log · 12-28)
 static const struct { const char *st; int n; } REAL_PAIRS[] = { {"00121112", 10}, {"01121112", 10}, {"02222233", 5}, {"02222333", 9}, {"02232233", 1}, {"11121123", 10}, {"11121223", 10}, {"11121233", 7}, {"11122223", 3}, {"11221112", 20}, {"11221123", 10}, {"11221223", 9}, {"11221233", 3}, {"11222223", 5}, {"11222233", 7}, {"11222333", 2}, {"11232233", 16}, {"11232333", 10}, {"11332233", 3}, {"11332333", 9}, {"12221223", 1}, {"12221233", 10}, {"12222223", 12}, {"12222233", 20}, {"12222333", 12}, {"12232233", 6}, {"12232333", 11}, {"12332233", 6}, {"12332333", 4}, {"13332233", 1}, {"22222223", 10}, {"22222233", 13}, {"22222333", 1}, {"22232223", 2}, {"22232233", 18}, {"22332223", 8}, {"22332233", 50}, {"22332333", 2}, {"23332233", 14} };
 
@@ -1536,7 +1535,7 @@ void random_lineups(State &s, unsigned long long r) {
 	} else
 		for (int t = 0; t < 2; t++)
 			for (int j = 0; j < PER_TEAM; j++)
-				steps[t][j] = xs(r) % 20 == 0 ? 0 : 1 + int(xs(r) % GROW_STEPS);
+				steps[t][j] = int(xs(r) % (GROW_STEPS + 1));   // 0(신입생)·1·2·3 똑같이
 	for (int t = 0; t < 2; t++) {
 		shuffle_steps(steps[t], r);
 		lineup_of(s, t, steps[t], r);

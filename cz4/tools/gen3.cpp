@@ -182,7 +182,6 @@ int main(int argc, char **argv) {
 		}
 		league_frac = atof(argv[9]);
 	}
-	const bool pick = envf("CF_PICK", 0.0) > 0.0;   // 탐색 뒤 손 규칙 덮어쓰기(위기·키퍼·의미) — 자가학습은 끔: 뿌리에서 모든 수를 평가하면 없이도 강하고, 기보 시간의 54 %를 먹었다 (12-15)
 	const double branch_frac = envf("CF_BRANCH", 0.15);
 	// 전술 자가학습: 팀마다 CF_TAC 확률로 전술 하나(게겐·티키·카테)를 받아 대본(card_tactic 막대 11개)대로 둔다 — 게임과 같은 허용 폭(TAC_EPS).
 	//   망 입력 전술 칸(g_team_tac) 켬 · 리그 상대(지난 망)는 전술 없음. 대본이 링크 안 됐으면 꺼짐
@@ -222,7 +221,7 @@ int main(int argc, char **argv) {
 	const double puz_scan = envf("CF_PUZ_SCAN", 0.0);
 	// 중요한 국면에 탐색을 더 (KataGo 「playout cap randomization」을 국면 따라 — 12-26): 두는 팀이 지금 슛할 수 있거나(골 직전) 문제 국면에서 시작한 판의 처음 두 차례 = CF_CRIT_SIMS 풀탐색
 	const int crit_sims = int(envf("CF_CRIT_SIMS", 0.0));
-	long long puz_scans = 0, puz_hit[2] = {}, crit_moves = 0, puz_nodes = 0;
+	long long puz_scans = 0, puz_hit[2] = {}, crit_moves = 0;
 	Rng rb(seed ^ 0x5A5A5A5AA5A5A5A5ull);
 	for (int g = 0; g < games; g++) {
 		Rng rng(seed * 1000003ull + g);
@@ -351,7 +350,6 @@ int main(int argc, char **argv) {
 					if (rb.next() % (unsigned long long)(++snap_n[4]) == 0)
 						pool[4] = scan_s;
 				}
-				puz_nodes += c.nodes;
 				scan_turn = -1;
 			}
 			if (scan_turn < 0 && puz_scan > 0.0 && s.phase == cf::PLAY && rb.unit() < puz_scan) {   // 판 하나 다 세기: 다음 우리 차례까지(SCAN_GOAL 차례) 강제 골
@@ -364,7 +362,6 @@ int main(int argc, char **argv) {
 					if (rb.next() % (unsigned long long)(++snap_n[3]) == 0)
 						pool[3] = s;
 				}
-				puz_nodes += c.nodes;
 			}
 			bool crit = crit_sims > 0 && s.phase == cf::PLAY && s.turn_count < crit_until;
 			if (crit_sims > 0 && s.phase == cf::PLAY && !crit) {
@@ -399,12 +396,6 @@ int main(int argc, char **argv) {
 						break;
 					}
 			}
-			if (pick && mt >= 0 && s.phase == cf::PLAY)   // 실점 위기 막기 (게임 ai_pick 과 같음)
-				az::crisis_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
-			if (pick && s.phase == cf::PLAY)   // 키퍼는 의미 있는 수만 (게임 ai_pick 과 같음 · 자리 있는 판만): 의미 없는 키퍼 수면 키퍼 빼고 다시 탐색
-				az::keeper_research(s, mine ? fnet : fonet, p, a);
-			if (pick && s.phase == cf::PLAY)   // 의미 없이 두지 않기 (게임 ai_pick 과 같음 · 12-12)
-				az::meaning_pick(s, mine ? static_cast<const void *>(&fnet) : static_cast<const void *>(&fonet), a);
 			bool forced_now = false;
 			if (mine && s.phase == cf::PLAY && goal_force > 0.0) {
 				const int t = s.turn_team;
@@ -431,7 +422,7 @@ int main(int argc, char **argv) {
 				fill_rec(frec, s, r.acts, r.policy, true);   // 뿌리에서 모든 합법 수를 평가하므로 빠른 탐색 줄도 정책 목표로 쓴다 (12-15)
 				frec.q = r.root_v;
 				frec.z = frec.aux = frec.sd = 0.0f, frec.style = az::STYLE_NONE, frec.game = (gid & 0x7FFFFFFFu) | (exact ? 0u : 0x80000000u);
-				frec.w = r.surprise;
+				frec.w = full ? r.surprise : -r.surprise;   // 빠른 탐색 줄 = 부호 비트 켬 (−0 포함 · 무게는 그대로, train.py --slow-only 로 정책에서 뺄 수 있게 · 12-29)
 				fout.push_back(frec);
 				flipped += !exact;
 				mover.push_back(s.turn_team);

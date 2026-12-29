@@ -120,7 +120,6 @@ int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −
 int stam(const Player &p);       // 남은 체력
 int hold_now(const State &s);    // 공 임자가 지금 실제로 홀드 (체력 0 = 0 · 쉬고 나면 s.hold 그대로) — 태클·존 경합·발밑 H
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
-bool pinned(const State &s, const Player &p);   // 곁에 3단계 마커가 붙어 이동·드리블을 못 함 (패스·슛은 됨)
 constexpr int REST_TURN = 1;     // 경기 안: 내 차례 시작에 우리 팀 선수 체력 +1 (최대까지 · 경기 첫 차례 × · 3단계 헌터만 회복)
 void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작 체력 (선수단 칸 순서 = uid 순서 · 0~최대로 자름)
 
@@ -184,7 +183,8 @@ int assist_value(const State &s, int team);
 void end_turn(State &s);
 int mark_target(const State &s, const Player &m);   // 마커 m 이 지금 잡는 적 uid (−1 = 없음) — 잡던 적이 곁에 있으면 그대로 · 없으면 공 임자 · 그 밖엔 마커 골대에 가장 가까운 적
 bool marked(const State &s, const Player &p);
-int mark_lv(const State &s, const Player &p);   // 곁 상대 마커 잡기 (0 = 안 잡힘 · 1·2 = 킥·무브 힘과 범위 −1·−2 — 2단계부터 −2 · 여러 마커면 가장 큰 것 하나)
+int mark_lv(const State &s, const Player &p);   // 마커에게 잡혀 깎인 킥·무브 범위 (0 = 안 잡힘 · 1 · 2단계 마커부터 2 · 여러 마커면 가장 큰 것 하나)
+int mark_pow(const State &s, const Player &p);  // 마커에게 잡혀 깎인 킥·무브 힘 (0 · 1 · 3단계 마커 2)
 int pool_slot(int position);
 bool kickoff_turn(const State &s);
 
