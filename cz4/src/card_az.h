@@ -77,7 +77,7 @@ constexpr int H_SPARSE = OFF_UPL + UPL_N;                       // 앞 형식 CF
 constexpr int WEAR_N = 3;
 constexpr int OFF_WEAR = H_SPARSE;
 constexpr int I_SPARSE = OFF_WEAR + 2 * WEAR_N * NF;            // 앞 형식 CFZI 의 입력 수
-// 12-27 (CFZJ · 두 행동 규칙 — 공 없는 행동 하나 + 공 행동 하나): 두는 팀의 이번 차례에 쓴 행동 (State.used) — 칸 없는 입력 넷: 공 없는 행동 씀 · 공 행동 씀 · (비워 둠 둘 — 늘 0)
+// 12-27 (CFZJ · 두 행동 규칙 — 공 없는 행동 하나 + 공 행동 하나): 두는 팀의 이번 차례에 쓴 행동 (State.used) — 칸 없는 입력 넷: 공 없는 행동 씀 · 공 행동 씀 · 엔진 한 번 더 씀 (12-30 — 비워 두었던 자리) · (비워 둠 — 늘 0)
 constexpr int USED_N = 4;
 constexpr int OFF_USED = I_SPARSE;
 constexpr int SPARSE = OFF_USED + USED_N;

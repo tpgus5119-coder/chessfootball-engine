@@ -140,7 +140,7 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			addp(in, OFF_MARKED + rel * NF, q, team);
 		if (q.acted)   // 팀의 지난 차례에 행동함 = 다음 회복 없음 (2단계 엔진 곁이면 있음) (행동 수 2번 자리는 늘 0)
 			addp(in, OFF_ACTED + (rel * 2) * NF, q, team);
-		if (s.used == USED_FREE && s.ball_owner == q.uid && q.team == s.turn_team)   // 공 없는 행동을 쓰고 공 행동이 남은 공 임자 (이 선수만 둘 수 있음)
+		if ((s.used & (USED_FREE | USED_BALL)) == USED_FREE && s.ball_owner == q.uid && q.team == s.turn_team)   // 공 없는 행동을 쓰고 공 행동이 남은 공 임자 (이 선수만 둘 수 있음)
 			addp(in, OFF_AUT + rel * NF, q, team);
 		for (int t = 0; t < std::min(WEAR_N, q.wear / std::max(1, HOLD_WEAR)); t++)   // 홀드 닳음 눈금 (CFZI)
 			addp(in, OFF_WEAR + (rel * WEAR_N + t) * NF, q, team);
@@ -194,6 +194,8 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			add(in, OFF_USED, 0);
 		if (s.used & 2)
 			add(in, OFF_USED + 1, 0);
+		if (s.used & USED_MORE)
+			add(in, OFF_USED + 2, 0);
 	}
 	add_hints(s, team, in, team == s.turn_team ? acts : nullptr);
 	float *d = in.dense;
@@ -1430,8 +1432,8 @@ static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned lo
 	}
 	set_lineup(s, team, pos, bonus);
 	// 경기 시작 체력 = 커리어에서 실제로 경기를 시작한 체력의 모자람 분포 (12-29 새 규칙 · 4대4 · 대회 첫 경기 가득 · 경기 뒤 +1 · 상대도 같음 · 벤치 가득):
-	//   tools/career_mc.gd raw=1 · 엔진 2·3단계 새 규칙 48be6dd4 (END_SHORT 도 새로 잰 값으로 한 번 더 둠) · 감독·선수 모드 12시즌씩 · 501경기 · 출전 4,008명 · 최대 3 이하 · 최대 4 이상 · 스프린터. 1/4 팀은 선수마다 1 ~ 최대 고르게 (사람이 AI 보다 더 쓰고 오는 판도 겪게)
-	static const int SHORT[3][7] = { { 70, 15, 15 }, { 77, 10, 7, 6 }, { 59, 22, 19 } };   // 1b08a892 표 = { 61, 19, 20 } · { 51, 14, 15, 20 } · { 55, 19, 26 } · 옛 표(6대6 · 골대 한 명 가득) = { 85, 11, 4 } · { 84, 9, 5, 2 } · { 56, 12, 12, 14, 4, 2 }
+	//   tools/career_mc.gd raw=1 · 엔진 2·3단계 새 규칙 48be6dd4 (END_SHORT 도 새로 잰 값으로 한 번 더 둠) · 감독·선수 모드 12시즌씩 · 501경기 · 출전 4,008명 · 기본 최대 · 기본보다 큰 최대 · 스프린터 (기본 최대가 3 일 때 잰 몫 — 기본 4 로는 아직 안 잼). 1/4 팀은 선수마다 1 ~ 최대 고르게 (사람이 AI 보다 더 쓰고 오는 판도 겪게)
+	static const int SHORT[3][7] = { { 65, 18, 13, 4 }, { 63, 10, 13, 11, 3 }, { 59, 16, 23, 2 } };   // 12-30 기본 체력 4 · 41a85852 규칙 · career_mc raw=1 두 번(감독·선수 12시즌씩) 둘째 값 · 앞 값 { 70, 15, 15 } · { 77, 10, 7, 6 } · { 59, 22, 19 }   // 1b08a892 표 = { 61, 19, 20 } · { 51, 14, 15, 20 } · { 55, 19, 26 } · 옛 표(6대6 · 골대 한 명 가득) = { 85, 11, 4 } · { 84, 9, 5, 2 } · { 56, 12, 12, 14, 4, 2 }
 	int sta[PER_TEAM];
 	const bool wide = next() % 4 == 0;
 	for (int i = 0; i < PER_TEAM; i++) {
@@ -1441,7 +1443,7 @@ static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned lo
 		if (wide) {
 			lack = int(next() % mx);
 		} else {
-			const int *w = SHORT[p.position == SPRINTER ? 2 : mx <= 3 ? 0 : 1];
+			const int *w = SHORT[p.position == SPRINTER ? 2 : mx <= BASE_STAM ? 0 : 1];
 			for (int x = int(next() % 100); lack < 6 && x >= w[lack]; lack++)
 				x -= w[lack];
 		}
