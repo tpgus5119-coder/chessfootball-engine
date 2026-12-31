@@ -179,7 +179,7 @@ typedef float (*PathValue)(const State &s, int team, const void *ctx);
 bool value_path(const State &s, const Action &a, PathValue val, const void *ctx, std::vector<V2> &out);
 int assist_value(const State &s, int team);
 void end_turn(State &s);
-int mark_target(const State &s, const Player &m);   // 마커 m 이 지금 잡는 적 uid (−1 = 없음) — 잡던 적이 곁에 있으면 그대로 · 없으면 공 임자 · 그 밖엔 마커 골대에 가장 가까운 적
+int mark_target(const State &s, const Player &m);   // 마커 m 이 지금 잡는 적 uid (−1 = 없음) — 곁의 공 임자 · 없으면 잡던 적 그대로 · 그 밖엔 마커 골대에 가장 가까운 적
 bool marked(const State &s, const Player &p);
 int mark_lv(const State &s, const Player &p);   // 마커에게 잡혀 깎인 킥·무브 범위 (0 = 안 잡힘 · 1 · 2단계 마커부터 2 · 여러 마커면 가장 큰 것 하나)
 int mark_pow(const State &s, const Player &p);  // 마커에게 잡혀 깎인 킥·무브 힘 (0 · 1 · 3단계 마커 2)

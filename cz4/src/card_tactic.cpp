@@ -520,8 +520,8 @@ float phi(const State &s, int team, int tac) {
 			v -= float(std::max(0, W / 2 - depth(team, q.pos))), press = std::max(press, (zone_on(s, q) && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - 4.0f * float(d));   // 4 × 거리 = 더 먼 선수의 존은 안 침
 		else if (tac == 1 && ours)   // 티키 · 가지면: 공보다 뒤가 아닌 곳에서 짧은 패스(2칸 안)를 받을 수 있는 동료
 			v += q.uid != s.ball_owner && d <= 2 && !backward(team, ball, q.pos) && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
-		else if (tac == 2)   // 카테 · 뺏기면: 전원 뒤 1/3 로 · 1칸 0.25점 (1점이면 앞에 받을 동료가 없어 뺏고도 못 쏜다 — 12-28)
-			v -= 0.25f * float(std::max(0, depth(team, q.pos) - (W / 3 - 1)));
+		else if (tac == 2)   // 카테 · 뺏기면: 전원 골대 앞 뒤 1/3 로 — 구석 줄(맨 위·아래)은 골대 앞이 아니라 1칸 모자람 (12-31 대표님 「구석지로 간다」) · 1칸 0.25점 (1점이면 앞에 받을 동료가 없어 뺏고도 못 쏜다 — 12-28)
+			v -= 0.25f * float(std::max(0, depth(team, q.pos) - (W / 3 - 1)) + (q.pos.y == 0 || q.pos.y == H - 1));
 	}
 	if (tac == 0 && !ours)
 		v += press + 3.0f * float(near) - 2.0f * float(safe_lanes(s, team));

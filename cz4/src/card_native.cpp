@@ -187,7 +187,7 @@ Dictionary CardNative::get_state() const {
 	d["turn_team"] = s.turn_team;
 	d["ball_owner"] = s.ball_owner;
 	d["turn_count"] = s.turn_count;
-	d["used"] = s.used;   // 이번 차례에 쓴 행동 (1 공 없는 행동 | 2 공 행동)
+	d["used"] = s.used;   // 이번 차례에 쓴 행동 (1 공 없는 행동 | 2 공 행동 | 4 엔진 한 번 더)
 	d["half_turn"] = s.turn_count;   // 경기 차례 수 (turn_count 와 같은 값)
 	d["winner"] = s.winner;
 	d["half"] = 1;   // 늘 1
@@ -219,10 +219,9 @@ Dictionary CardNative::get_state() const {
 		q["bonus"] = Array::make(p.bonus[0], p.bonus[1], p.bonus[2], p.bonus[3], p.bonus[4]);   // 성장 킥·무브·디펜스·체력·홀드
 		q["lv"] = ck::spec_lv(p);   // 직업 능력 단계 0 직업 없음 · 1 · 2 · 3
 		q["wear"] = p.wear;   // 홀드 닳음 (spec 5.6)
-		q["pinned"] = ck::pinned(s, p);   // 3단계 마커 곁 (이동·드리블 못 함)
 		q["stam"] = ck::stam(p);   // 남은 체력
 		q["stam_max"] = ck::stam_max(p);
-		q["acted"] = p.acted;   // 1 = 팀의 이번(지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음
+		q["acted"] = p.acted;   // 1 = 팀의 이번(지난) 차례에 행동함 — 다음 우리 차례 시작에 회복 없음 (2단계 엔진 곁이면 있음)
 		q["pos"] = Vector2i(p.pos.x, p.pos.y);
 		q["placed_order"] = p.placed_order;
 		q["dmg"] = p.dmg;   // 깎인 디펜스 (골대에서 슛을 막아 — def 는 이미 뺀 값)
@@ -241,7 +240,8 @@ Dictionary CardNative::get_state() const {
 		q["move_stat"] = ck::move_stat(p);   // 무브 수치
 		q["marked"] = ck::marked(s, p);
 		q["mark_to"] = ck::mark_target(s, p);   // 이 마커가 지금 잡는 적 uid (−1 = 없음 · 마커 아님)
-		q["mark_lv"] = ck::mark_lv(s, p);   // 잡기 단계 (범위 −1·−2)
+		q["mark_lv"] = ck::mark_lv(s, p);   // 잡혀서 깎인 범위 (0·1·2)
+		q["mark_pow"] = ck::mark_pow(s, p);   // 잡혀서 깎인 힘 (0·1·2)
 		ps.push_back(q);
 	}
 	d["players"] = ps;
@@ -575,6 +575,14 @@ static constexpr int STALL_TURNS = 120;
 // 선수 모드 동료가 유저(user)에게 주는 패스:
 // ① 유저가 방금 준 공을 받은 선수는 곧바로 되돌려주지 않는다 (같은 자리 왔다 갔다) — 다른 수가 있으면 그 가운데 개선 정책이 가장 높은 수
 // ② 그 밖에는 유저에게 가는 패스가 동료 수 가운데 개선 정책 feed 등 안이면 그 패스 (최선이 아니어도 차선이면 준다 — 늘 주지는 않는다)
+static bool pass_to(ck::State u, int user) {   // 이 판에서 공 임자가 user 에게 이기는 패스를 줄 수 있나 (행동이 새로 찬 것으로 봄)
+	u.turn_team = u.players[user].team, u.used = 0;
+	for (ck::Player &q : u.players)
+		q.acted = 0;
+	std::vector<ck::Action> v;
+	ck::enumerate_actions(u, v);
+	return std::any_of(v.begin(), v.end(), [&](const ck::Action &b) { return b.t == ck::A_PASS && b.uid == u.ball_owner && b.dest == u.players[user].pos; });
+}
 void CardNative::feed_user(ck::az::Result &r, int user) const {
 	if (feed_shot && r.action.t == ck::A_SHOT)
 		return;
@@ -591,8 +599,28 @@ void CardNative::feed_user(ck::az::Result &r, int user) const {
 		if (a.t == r.action.t && a.uid == r.action.uid && a.dest == r.action.dest)
 			picked = int(i);
 	}
-	if (to_user < 0 || picked < 0)
+	if (picked < 0)
 		return;
+	if (to_user < 0) {   // ③ 유저에게 줄 길이 막힘 = feed 등 안의 수 가운데 두면 그 길이 열리는 첫 수 (12-31 대표님 「추천대로」 — 공 임자가 비켜서거나 동료가 스크린·이동으로 엶)
+		if (feed <= 0 || r.action.t == ck::A_SHOT || ck::az::goal_path(state, r.action))
+			return;
+		std::vector<int> ord;
+		for (size_t i = 0; i < r.acts.size() && i < r.policy.size(); i++)
+			if (r.acts[i].uid != user && r.acts[i].t != ck::A_END)
+				ord.push_back(int(i));
+		std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return r.policy[size_t(a)] > r.policy[size_t(b)]; });
+		for (int k = 0; k < int(ord.size()) && k < feed; k++) {
+			const ck::Action &a = r.acts[size_t(ord[size_t(k)])];
+			ck::State u = state;
+			if (!ck::apply_action(u, a) || u.phase != cf::PLAY || u.ball_owner < 0 || u.ball_owner == user || u.players[u.ball_owner].team != state.players[user].team)
+				continue;
+			if (pass_to(u, user) && ck::az::fresh_action(state, a, seen, &g_card_net)) {
+				r.action = a;
+				return;
+			}
+		}
+		return;
+	}
 	if (fed_from == user && fed_to == own && state.players[user].pos == fed_at) {
 		if (picked == to_user && other >= 0)
 			r.action = r.acts[size_t(other)];
@@ -769,10 +797,12 @@ void CardNative::dev_ghp(int team, int hp) {   // 개발·시험용 — 골대 �
 		return;
 	ck::Player &k = state.players[g];
 	k.dmg = 0;
+	const int fat = std::exchange(k.fat, 0);   // 체력 0 이면 스탯이 0 으로 보이니 잠깐 채워 놓고 센다
 	const int def = ck::act_power(k, ck::U_DEF);
 	if (hp > def)
 		k.bonus[ck::ST_DEF] += hp - def;
 	k.dmg = std::max(0, ck::act_power(k, ck::U_DEF) - hp);
+	k.fat = fat;
 }
 
 void CardNative::dev_pos(int uid, int position) {

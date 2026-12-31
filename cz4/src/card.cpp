@@ -198,7 +198,7 @@ static bool next_to(const Player &a, const Player &b) {
 static bool can_grab(const State &s, const Player &m, const Player &p) {   // 마커 m 이 잡을 수 있는 곁 적 — 겨루기 없이 무조건 · 공을 쥔 마커는 안 잡음 · 골대 칸 선수는 안 잡힘 (12-29 대표님)
 	return m.team != p.team && has_job(m, MARKER) && m.placed() && p.placed() && s.ball_owner != m.uid && !is_goal(p.pos) && next_to(m, p);
 }
-// 마커 하나 = 한 명만 (모든 단계): 잡던 적이 곁에 있으면 계속 → 공 임자 → 마커의 골대에 가장 가까운 적
+// 마커 하나 = 한 명만 (모든 단계): 공 임자 → 잡던 적이 곁에 있으면 계속 → 마커의 골대에 가장 가까운 적 (12-31 대표님 「공 가진 적 먼저」)
 //   같은 거리 = 마커 골대 줄에 가까운 쪽 → 공에 가까운 쪽 (모든 칸 경우에서 늘 한 명 · 판을 좌우·위아래로 뒤집어도 같은 선수)
 static bool grab_before(const State &s, const Player &m, const Player &a, const Player &b) {
 	if ((a.uid == s.ball_owner) != (b.uid == s.ball_owner))
@@ -216,6 +216,8 @@ int mark_target(const State &s, const Player &m) {
 		return -1;
 	const int bits = (s.mk[0] | s.mk[1] << 8 | s.mk[2] << 16) >> (3 * m.uid) & 7;
 	const int foe = opponent(m.team) * PER_TEAM;
+	if (s.ball_owner >= 0 && can_grab(s, m, s.players[s.ball_owner]))
+		return s.ball_owner;
 	if (bits && can_grab(s, m, s.players[foe + bits - 1]))
 		return foe + bits - 1;
 	const Player *best = nullptr;
@@ -226,7 +228,7 @@ int mark_target(const State &s, const Player &m) {
 	}
 	return best ? best->uid : -1;
 }
-static void sync_marks(State &s) {   // 행동 하나가 끝난 판의 잡은 적을 적어 둔다 — 다음 수에서 다른 적이 붙어도 잡던 적 그대로
+static void sync_marks(State &s) {   // 행동 하나가 끝난 판의 잡은 적을 적어 둔다 — 다음 수에서 공 없는 다른 적이 붙어도 잡던 적 그대로
 	int v = 0;
 	for (const Player &m : s.players) {
 		const int u = mark_target(s, m);
