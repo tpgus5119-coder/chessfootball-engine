@@ -208,7 +208,7 @@ Dictionary CardNative::get_state() const {
 	d["ghp"] = ghp;
 	d["ghp_max"] = gmax;
 	d["pass_from"] = s.pass_from;   // 공 임자가 되돌려 줄 수 없는 선수 uid (바로 주고받기 금지 칸 표시 · −1 = 없음)
-	d["keeper"] = s.keeper;   // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음) — 그 팀은 그 선수만 (킥·드리블)
+	d["keeper"] = s.keeper;   // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음)
 	Array ps;
 	for (const ck::Player &p : s.players) {
 		Dictionary q;

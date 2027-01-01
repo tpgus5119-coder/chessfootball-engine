@@ -48,7 +48,7 @@ static inline void addp(NetInput &in, int base, const Player &q, int team) {
 }
 
 // 힌트 평면: 팀마다 그 팀 차례의 열거 결과 — 두는 팀 = 지금 수(acts) · 다른 팀 = 차례만 넘겨 본 수.
-// 골대 칸 목적지(골대로 들어감 · 골대 칸 동료 패스 · 슛)는 골대 두 칸 모두에 (위아래 거울 그대로)
+// 골대 칸 목적지(골대로 들어감 · 슛)는 골대 두 칸 모두에 (위아래 거울 그대로)
 static void add_hints(const State &s, int team, NetInput &in, const std::vector<Action> *acts) {
 	if (s.phase != PLAY || s.turn_team < 0)
 		return;
@@ -333,7 +333,7 @@ static int action_index_old(const State &s, const Action &a) {
 				return -1;
 			// 골대 안 선수: dy = 골대 가운데(GOAL_Y0 + 0.5) 기준 — 아래 칸들 1·2·… · 위 칸들 −1·−2·… (0 없음 · 위아래 거울에서 dy → −dy · 칸마다 다름)
 			const int dy = is_goal(ref) ? (a.dest.y > GOAL_Y0 ? a.dest.y - GOAL_Y0 : a.dest.y - GOAL_Y0 - 1)
-					: is_goal(a.dest) ? (ref.y <= GOAL_Y0 ? GOAL_Y0 : GOAL_Y0 + GOAL_N - 1) - ref.y   // 골대 칸 동료에게 패스 = 차는 선수 쪽 골대 칸까지 (위아래 거울에서 dy → −dy)
+					: is_goal(a.dest) ? (ref.y <= GOAL_Y0 ? GOAL_Y0 : GOAL_Y0 + GOAL_N - 1) - ref.y   // 골대 = 차는 선수 쪽 골대 칸까지 (위아래 거울)
 					: a.dest.y - ref.y;
 			const int r = g_rel.of((a.dest.x - ref.x) * forward_dir(team), dy);
 			if (r < 0)
@@ -1141,16 +1141,22 @@ bool goal_path(const State &s, const Action &a) {
 	return r;
 }
 
-// 이번 차례에 골이 나는 첫 수
-int goal_this_turn(const State &s, const std::vector<Action> &acts) {
-	int two = -1;
+// 지금 바로 골이 되는 슛 (acts 가운데 · 없으면 −1)
+static int shot_goal(const State &s, const std::vector<Action> &acts) {
 	for (size_t i = 0; i < acts.size(); i++)
-		if (goal_path(s, acts[i])) {
-			if (acts[i].t == A_SHOT)
-				return int(i);   // 바로 골이 먼저
-			two = two < 0 ? int(i) : two;
-		}
-	return two;
+		if (acts[i].t == A_SHOT && goal_path(s, acts[i]))
+			return int(i);
+	return -1;
+}
+// 이번 차례에 골이 나는 첫 수 — 바로 넣는 슛이 먼저, 없으면 한 수 뒤 슛
+int goal_this_turn(const State &s, const std::vector<Action> &acts) {
+	const int now = shot_goal(s, acts);
+	if (now >= 0)
+		return now;
+	for (size_t i = 0; i < acts.size(); i++)
+		if (goal_path(s, acts[i]))
+			return int(i);
+	return -1;
 }
 bool can_goal(const State &s) {
 	std::vector<Action> v;
@@ -1178,13 +1184,21 @@ bool lets_goal(const State &s, const Action &a) {
 	return w.phase == PLAY && can_goal(w);
 }
 bool must_first(const State &s, const Net *net, const Style &st, Action &a, uint32_t uid_mask) {
-	if (s.phase != PLAY || goal_path(s, a))
+	if (s.phase != PLAY)
 		return false;
 	std::vector<Action> all, v;
 	enumerate_actions(s, all);
 	for (const Action &x : all)
 		if (!uid_mask || (uid_mask >> x.uid & 1u))
 			v.push_back(x);
+	const int now = shot_goal(s, v);   // 바로 넣는 슛이 있으면 그 슛 — 공 없는 행동을 먼저 하지 않는다 (01-01 대표님)
+	if (now >= 0) {
+		const bool same = a.t == A_SHOT && a.uid == v[size_t(now)].uid;
+		a = v[size_t(now)];
+		return !same;
+	}
+	if (goal_path(s, a))
+		return false;
 	const int g = goal_this_turn(s, v);
 	if (g >= 0) {
 		a = v[size_t(g)];
@@ -1365,7 +1379,16 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	Node &r = tree.nodes[root];
 	res.found = true;
 	res.action = r.acts[cand[0]];
-	if (tac) {   // 전술: ① 이번 차례 골 ② 상대 다음 차례 골을 막는 수 가운데 ③ 값 + 세기 × 전술 점수가 가장 높은 수
+	const auto may_now = [&] {   // 바로 넣는 슛 (전술과 상관없이 · 자가학습도 여기 · 01-01 대표님 「바로 슛 골하면 되잖아」)
+		for (size_t i = 0; i < k; i++)
+			if (r.acts[i].t == A_SHOT && p.may(r.acts[i].uid) && goal_path(s0, r.acts[i]))
+				return int(i);
+		return -1;
+	};
+	const int now = s0.phase == PLAY ? may_now() : -1;
+	if (now >= 0) {
+		cand[0] = now, res.action = r.acts[now];
+	} else if (tac) {   // 전술: ① 이번 차례 골 ② 상대 다음 차례 골을 막는 수 가운데 ③ 값 + 세기 × 전술 점수가 가장 높은 수
 		std::vector<Action> may;
 		std::vector<int> ix;
 		for (size_t i = 0; i < k; i++)

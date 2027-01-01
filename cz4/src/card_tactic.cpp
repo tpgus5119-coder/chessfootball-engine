@@ -171,12 +171,10 @@ int keeper_meaning(const State &s, const Action &a) {
 		return -1;   // 키퍼 수 아님
 	const Player &p = s.players[a.uid];
 	const int team = p.team;
-	if (s.ball_owner == a.uid) {   // 골키퍼 먼저 (12-27) — 골대 칸에서는 킥이든 드리블이든 공을 골대 밖으로 내보내는 수면 뜻 있음
+	if (s.ball_owner == a.uid) {   // 골대 칸에서는 킥이든 드리블이든 공을 골대 밖으로 내보내는 수면 뜻 있음
 		const bool boxed = is_goal_of(team, p.pos);
 		return a.t == A_PASS || (boxed && (a.t == A_SHOT || (a.t == A_DRIBBLE && !is_goal_of(team, a.dest)))) ? 3 : 0;
 	}
-	if (a.t == A_TACKLE && is_goal_of(team, p.pos))
-		return 4;   // 골대에서 태클 = 뜻 있는 수
 	if (a.t == A_MOVE) {
 		if (is_goal_of(team, a.dest))
 			return is_goal_of(team, p.pos) ? 0 : 4;
@@ -520,8 +518,13 @@ float phi(const State &s, int team, int tac) {
 			v -= float(std::max(0, W / 2 - depth(team, q.pos))), press = std::max(press, (zone_on(s, q) && d <= act_range(s, q, C_MOVE) + 1 ? 3.0f : 0.0f) - 4.0f * float(d));   // 4 × 거리 = 더 먼 선수의 존은 안 침
 		else if (tac == 1 && ours)   // 티키 · 가지면: 공보다 뒤가 아닌 곳에서 짧은 패스(2칸 안)를 받을 수 있는 동료
 			v += q.uid != s.ball_owner && d <= 2 && !backward(team, ball, q.pos) && ball_can_reach(s, q.uid, q.pos) ? 2.0f : 0.0f;
-		else if (tac == 2)   // 카테 · 뺏기면: 전원 골대 앞 뒤 1/3 로 — 구석 줄(맨 위·아래)은 골대 앞이 아니라 1칸 모자람 (12-31 대표님 「구석지로 간다」) · 1칸 0.25점 (1점이면 앞에 받을 동료가 없어 뺏고도 못 쏜다 — 12-28)
-			v -= 0.25f * float(std::max(0, depth(team, q.pos) - (W / 3 - 1)) + (q.pos.y == 0 || q.pos.y == H - 1));
+		else if (tac == 2) {   // 카테 · 뺏기면: 전원 골대 앞 뒤 1/3 로 — 구석 줄(맨 위·아래)은 골대 앞이 아니라 1칸 모자람 (12-31 대표님 「구석지로 간다」) · 1칸 0.25점 (1점이면 앞에 받을 동료가 없어 뺏고도 못 쏜다 — 12-28)
+			// 공이 상대 진영이면 (01-01 대표님 「멍청해서」): 이번에 공에 닿는 선수는 물러나도 덤 없음 · 그 줄보다 더 뒤도 모자람 (압박하다 물러남 37 → 8 % · 깊은 선수가 더 뒤로 11 → 3 %)
+			const bool far = depth(team, ball) >= W / 2;
+			const int off = depth(team, q.pos) - (W / 3 - 1);
+			if (!far || !zone_on(s, q) || d > act_range(s, q, C_MOVE) + 1)
+				v -= 0.25f * float((far ? std::abs(off) : std::max(0, off)) + (q.pos.y == 0 || q.pos.y == H - 1));
+		}
 	}
 	if (tac == 0 && !ours)
 		v += press + 3.0f * float(near) - 2.0f * float(safe_lanes(s, team));

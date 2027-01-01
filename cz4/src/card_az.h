@@ -45,7 +45,7 @@ constexpr int OFF_STAM = OFF_ZONE + 2 * NF;              // 남은 체력: (rel�
 constexpr int OFF_AUT = OFF_STAM + 2 * 4 * NF;         // 공 없는 행동을 쓰고 공 행동이 남은 공 임자 (State.used — 이 선수만 둘 수 있음 · 12-27, 옛 묶임 자리): rel·NF + 칸
 // 힌트 (자가학습 쉽게): 엔진이 열거로 이미 아는 「이기는 길로 닿는 칸」 — 팀마다 (두는 팀 = 지금 수 · 다른 팀 = 그 팀 차례였다면)
 constexpr int OFF_HREACH = OFF_AUT + 2 * NF;     // 이동·드리블로 닿는 칸: rel·NF + 칸 (팀 안 아무 선수나 — 골대로 들어감 = 골대 두 칸)
-constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸 (골대 칸 동료 = 두 칸)
+constexpr int OFF_HPASS = OFF_HREACH + 2 * NF;         // 이기는 패스를 받을 동료 칸: rel·NF + 칸
 constexpr int OFF_HSHOT = OFF_HPASS + 2 * NF;          // 슛이 닿는 상대 골대: rel·NF + 골대 두 칸
 // 옛 막힌 면 수 자리 (12-27 포위·성 규칙을 다 지워 늘 0 — 망 형식 그대로 두려고 자리만 남김)
 constexpr bool CAGE_HINT = true;
