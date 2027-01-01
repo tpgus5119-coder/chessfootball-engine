@@ -36,7 +36,7 @@ constexpr int BASE_STAM = 4;   // 체력 기본 4 (12-30 대표님) — 행동�
 // A_END = 그만 (12-27 두 행동): 이번 차례에 하나라도 둔 뒤 남은 행동 없이 차례 끝 — 행동도 체력도 안 씀 · uid = 우리 공 임자, 공이 우리 것이 아니면 놓인 우리 선수 가운데 첫 번호 · dest = 그 선수 칸
 enum Act { A_MOVE = 0, A_DRIBBLE, A_PASS, A_SHOT, A_TACKLE, A_PLACE, A_END };
 // 한 차례에 쓴 행동 (State.used · spec 3.3): 공 없는 행동(이동·제자리 태클) · 공 행동(드리블·패스·슛)
-constexpr int USED_FREE = 1, USED_BALL = 2, USED_MORE = 4;   // 4 = 3단계 엔진이 「한 번 더」를 씀 (행동 수는 안 줄었다)
+constexpr int USED_FREE = 1, USED_BALL = 2;
 // 대표 행동 기록 칸 (State.rep) — career.gd REP_KEYS 차례와 같다
 enum Rep { REP_GET = 0, REP_FWD_DRIBBLE, REP_MOVE3, REP_OWNER_ADJ, REP_DEF_WIN, REP_DEF2, REP_SHOT_OK, REP_N };
 
@@ -63,7 +63,7 @@ struct State {
 	int turn_team = -1;
 	int ball_owner = -1;
 	int turn_count = 0;
-	int used = 0;          // 이번 차례에 쓴 행동 (USED_FREE | USED_BALL | USED_MORE · spec 3.3 · 12-27): 공 가진 팀 = 공 없는 행동 1 + 공 행동 1 (순서 자유) · 차례가 바뀌면 0
+	int used = 0;          // 이번 차례에 쓴 행동 (USED_FREE | USED_BALL · spec 3.3 · 12-27): 공 가진 팀 = 공 없는 행동 1 + 공 행동 1 (순서 자유) · 차례가 바뀌면 0
 	int winner = -1;   // GAME_OVER에서 −1 = 무승부
 	int redeploy = 0;  // 1 = 선수단이 정해져 놓기만 (set_lineup) · 0 = 드래프트
 	V2 half_pos[PLAYERS];   // 경기 시작 대형 — 골 뒤 돌아간다

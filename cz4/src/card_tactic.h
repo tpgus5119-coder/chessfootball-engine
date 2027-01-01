@@ -48,6 +48,11 @@ int crisis_guards(const State &s, int team, int uid_out[2], V2 at_out[2]);
 // 위기 막기 고르기 (전술 팀 AI 가 탐색 뒤 부름 — 게임·자가학습·측정 같음): 위기인데 고른 수 a 가 막는 수가 아니면, 막는 선수의 막는 수 가운데
 //   한 수 뒤 망 값이 a 보다 GUARD_EPS 넘게 낮지 않고 · 그 수로 상대 슛 골이 새로 열리지 않는 것 중 값이 가장 높은 수로 바꾼다 (uid_mask = 둘 수 있는 선수 · 0 모두)
 constexpr float GUARD_EPS = 0.15f;
+// **동료 지시** (선수 모드 · 2027-01-01 대표님): 유저(user)가 시킨 일(kind)을 하는 수들 — 합법 수 가운데 그 뜻에 맞는 것만. 규칙·난수 없음.
+//   뜻에 잘 맞는 순(tier) → 같으면 둔 뒤 망 값 → 다음 상대 차례에 바로 골을 내주는 수는 다른 수가 있으면 뺀다
+enum Order { ORD_PASS, ORD_RUN, ORD_NEAR, ORD_WIDE, ORD_PRESS, ORD_BACK, ORD_N };
+int order_tier(const State &s, int user, int kind, const Action &a);   // 0 = 그 지시가 아님
+bool order_pick(const State &s, const Net *net, int user, int kind, Action &out);
 bool crisis_pick(const State &s, const void *net, Action &a, unsigned uid_mask = 0);
 // 키퍼는 의미 있는 수만 (12-12 사용자 「키퍼가 의미 없이 나가는 게 이상한 거임. 의미 있이 나가는 건 완전 좋지」 · AI 행동 — 규칙 아님 · 잠그지 않음):
 //   keeper_meaning = 키퍼 자리 선수의 수 a 가 −1 키퍼 수 아님 · 0 의미 없음 · 1 공 얻음 · 2 위기 막기(수비 뒤 공간 — 스위퍼) · 3 공 쥐고 패스 · 자기 박스 안에서 슛·박스 밖으로 드리블 · 4 골대로 돌아옴

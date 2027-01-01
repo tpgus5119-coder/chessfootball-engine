@@ -50,6 +50,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("ai_load", "bytes"), &CardNative::ai_load);
 	ClassDB::bind_method(D_METHOD("ai_ready"), &CardNative::ai_ready);
 	ClassDB::bind_method(D_METHOD("ai_pick", "sims", "seed", "exclude_uid", "only_uid"), &CardNative::ai_pick, DEFVAL(-1), DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("order_pick", "user", "kind"), &CardNative::order_pick);
 	ClassDB::bind_method(D_METHOD("ai_order", "sims", "seed"), &CardNative::ai_order);
 	ClassDB::bind_method(D_METHOD("ai_value_after", "t", "uid", "dx", "dy"), &CardNative::ai_value_after);
 	ClassDB::bind_method(D_METHOD("ai_feed", "rank"), &CardNative::ai_feed);
@@ -187,7 +188,7 @@ Dictionary CardNative::get_state() const {
 	d["turn_team"] = s.turn_team;
 	d["ball_owner"] = s.ball_owner;
 	d["turn_count"] = s.turn_count;
-	d["used"] = s.used;   // 이번 차례에 쓴 행동 (1 공 없는 행동 | 2 공 행동 | 4 엔진 한 번 더)
+	d["used"] = s.used;   // 이번 차례에 쓴 행동 (1 공 없는 행동 | 2 공 행동)
 	d["half_turn"] = s.turn_count;   // 경기 차례 수 (turn_count 와 같은 값)
 	d["winner"] = s.winner;
 	d["half"] = 1;   // 늘 1
@@ -673,6 +674,15 @@ PackedInt32Array CardNative::ai_pick(int sims, int seed, int exclude_uid, int on
 	return out;
 }
 
+PackedInt32Array CardNative::order_pick(int user, int kind) const {
+	PackedInt32Array out;
+	ck::Action a;
+	ck::az::g_team_tac[0] = tac_of[0], ck::az::g_team_tac[1] = tac_of[1];
+	if (ck::az::order_pick(state, g_card_net.loaded() ? &g_card_net : nullptr, user, kind, a))
+		put_action(out, a);
+	return out;
+}
+
 double CardNative::ai_value_after(int t, int uid, int dx, int dy) const {
 	ck::State a = state;
 	const int team = state.turn_team;
@@ -745,6 +755,7 @@ bool CardNative::load_state(const PackedByteArray &b) {
 		return false;
 	state = ck::State();
 	memcpy(&state, b.ptr() + 8, head[1]);
+	state.used &= ck::USED_FREE | ck::USED_BALL;   // 옛 저장의 「한 번 더」 표시는 버린다
 	last_events.clear();
 	seen.clear();   // 불러온 판부터 다시 센다
 	goal_mark = state.turn_count, goal_sum = state.goals[0] + state.goals[1];

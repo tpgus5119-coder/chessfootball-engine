@@ -55,6 +55,7 @@ public:
 	bool ai_ready() const;
 	PackedInt32Array ai_pick(int sims, int seed, int exclude_uid = -1, int only_uid = -1) const;
 	double ai_value_after(int t, int uid, int dx, int dy) const;   // 그 수를 둔 뒤 판의 망 값 (두는 팀 쪽 · 못 두면 −9) — 선수 모드 Shift 가 동료 몫 후보를 견줄 때 (12-27)
+	PackedInt32Array order_pick(int user, int kind) const;   // 그 지시대로 둘 수 [t, uid, x, y] · 없으면 빈 것
 	PackedInt32Array ai_order(int sims, int seed) const;   // 두는 팀 선수 uid — AI 탐색 개선 정책(π') 합이 큰 순 (읽기만 · 12-26 감독 모드 Tab)   // exclude_uid = 그 선수 수는 빼고 · only_uid = 그 선수 수만 (선수 모드 동료)
 	int feed = FEED;   // 선수 모드 동료: 유저에게 가는 패스가 동료 수 가운데 이 등수 안이면 그 패스를 준다 (2 = 차선이어도 · 0 = 끔 · 측정 도구가 고친다)
 	static constexpr int FEED = 2;

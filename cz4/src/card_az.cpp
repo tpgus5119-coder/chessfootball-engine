@@ -194,8 +194,6 @@ void net_input(const State &s, int team, NetInput &in, const std::vector<Action>
 			add(in, OFF_USED, 0);
 		if (s.used & 2)
 			add(in, OFF_USED + 1, 0);
-		if (s.used & USED_MORE)
-			add(in, OFF_USED + 2, 0);
 	}
 	add_hints(s, team, in, team == s.turn_team ? acts : nullptr);
 	float *d = in.dense;

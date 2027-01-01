@@ -612,6 +612,78 @@ bool ball_can_reach(const State &s, int uid, V2 d) {
 	return ok[d.y * W + d.x];
 }
 
+// ---------- 동료 지시 (선수 모드) ----------
+int order_tier(const State &s, int user, int kind, const Action &a) {
+	if (a.uid < 0 || a.uid == user || a.t > A_TACKLE || s.players[a.uid].team != s.players[user].team)
+		return 0;
+	const int team = s.players[user].team, own = s.ball_owner, mid2 = H - 1;
+	const bool ours = own >= 0 && s.players[own].team == team, theirs = own >= 0 && !ours;
+	const Player &p = s.players[a.uid];
+	if (kind == ORD_PASS)
+		return ours && a.t == A_PASS && a.uid == own && a.dest == s.players[user].pos ? 1 : 0;
+	if (kind == ORD_PRESS ? !theirs : kind == ORD_BACK ? !theirs : !ours)
+		return 0;
+	if (kind == ORD_PRESS) {
+		if (a.t == A_TACKLE)
+			return 2;
+		const V2 b = s.players[own].pos;
+		const int was = manhattan(p.pos, b), now = manhattan(a.dest, b);
+		if (a.t != A_MOVE || is_goal(a.dest) || now >= was && now > 1)
+			return 0;
+		return now > 1 ? 1 : goal_dist(team, a.dest) < goal_dist(team, b) ? 3 : 2;   // 붙기 · 우리 골대 쪽에서 붙으면 길까지 막는다
+	}
+	if (a.t != A_MOVE && (a.t != A_DRIBBLE || kind == ORD_NEAR))
+		return 0;
+	const bool goal = is_goal(a.dest);
+	if (kind == ORD_BACK) {   // 공과 우리 골대 사이 · 골대 가까이 (빈 골대에 서는 것도)
+		const V2 b = s.players[own].pos;
+		if (goal_dist(team, a.dest) >= goal_dist(team, p.pos) || (a.dest.x - p.pos.x) * (team == HOME ? 1 : -1) > 0)   // 앞으로 나가는 것은 「내려와」가 아니다
+			return 0;
+		return goal || goal_dist(team, a.dest) < goal_dist(team, b) ? 2 : 1;
+	}
+	if (goal)
+		return 0;
+	const int fwd = (a.dest.x - p.pos.x) * (team == HOME ? 1 : -1);
+	State u = s;
+	u.players[a.uid].pos = a.dest;
+	const int get = a.t == A_DRIBBLE || ball_can_reach(u, a.uid, a.dest) ? 2 : 0;   // 옮긴 자리에서 패스를 받을 수 있나
+	if (kind == ORD_RUN)
+		return fwd <= 0 ? 0 : 1 + get + (fwd >= 2);
+	if (kind == ORD_NEAR) {
+		const V2 b = s.players[own].pos;
+		const int now = manhattan(a.dest, b);
+		return now >= manhattan(p.pos, b) ? 0 : 1 + get + (now <= 2);
+	}
+	const int was = std::abs(2 * p.pos.y - mid2), now = std::abs(2 * a.dest.y - mid2);   // 벌려 = 가까운 옆줄로 · 이미 옆줄이면 앞으로
+	if (was == mid2)
+		return now == mid2 && fwd > 0 && (2 * a.dest.y - mid2) * (2 * p.pos.y - mid2) > 0 ? 1 + get : 0;
+	return now > was && (2 * a.dest.y - mid2) * (2 * p.pos.y - mid2) > 0 ? 1 + get + (now == mid2) : 0;
+}
+
+bool order_pick(const State &s, const Net *net, int user, int kind, Action &out) {
+	std::vector<Action> v;
+	if (s.phase != PLAY || user < 0 || s.turn_team != s.players[user].team)
+		return false;
+	enumerate_actions(s, v);
+	std::vector<std::pair<float, Action>> c;
+	for (const Action &a : v) {
+		const int t = order_tier(s, user, kind, a);
+		State u = s;
+		if (t && apply_action(u, a))
+			c.push_back({ float(t) + 0.4f * (net ? state_value(u, s.turn_team, net) : float(std::tanh(heuristic(u, s.turn_team)))), a });
+	}
+	if (c.empty())
+		return false;
+	std::stable_sort(c.begin(), c.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+	out = c[0].second;
+	for (const auto &x : c)
+		if (!lets_goal(s, x.second)) {
+			out = x.second;
+			break;
+		}
+	return true;
+}
+
 // ---------- 포메이션 · 자리 ----------
 // 자리 표 (한 곳): [전술 + 1][자리] = 기본 묶음 · 홈 좌표 칸 (원정은 x 거울) · 자리 0 = 골대 칸 (키퍼 전용 규칙 없음) [4대4 임시 · 12-27 — 6대6 식이 내던 칸 그대로]
 constexpr Slot SLOTS[TAC_N + 1][PER_TEAM] = {
