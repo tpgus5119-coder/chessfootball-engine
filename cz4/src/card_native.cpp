@@ -69,6 +69,7 @@ void CardNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("fix_slot", "uid", "slot"), &CardNative::fix_slot);
 	ClassDB::bind_method(D_METHOD("get_pref", "uid"), &CardNative::get_pref);
 	ClassDB::bind_method(D_METHOD("state_hash"), &CardNative::state_hash);
+	ClassDB::bind_method(D_METHOD("set_combo", "uid", "n"), &CardNative::set_combo);
 	ClassDB::bind_method(D_METHOD("save_state"), &CardNative::save_state);
 	ClassDB::bind_method(D_METHOD("load_state", "bytes"), &CardNative::load_state);
 }
@@ -150,6 +151,7 @@ static Array to_events(const std::vector<ck::Event> &ev) {
 		d["va"] = e.va;
 		d["vb"] = e.vb;
 		d["win"] = e.win;
+		d["combo"] = e.combo;
 		Array p;
 		for (const cf::V2 &t : e.path)
 			p.push_back(Vector2i(t.x, t.y));
@@ -208,6 +210,7 @@ Dictionary CardNative::get_state() const {
 	d["gk"] = gk;
 	d["ghp"] = ghp;
 	d["ghp_max"] = gmax;
+	d["combo_uid"] = s.combo_uid(), d["combo"] = s.combo_n(), d["combo_full"] = ck::COMBO_FULL;   // 콤보 (선수 모드 내 선수 · −1 = 없음)
 	d["pass_from"] = s.pass_from;   // 공 임자가 되돌려 줄 수 없는 선수 uid (바로 주고받기 금지 칸 표시 · −1 = 없음)
 	d["keeper"] = s.keeper;   // 슛을 막은 골대 칸 선수가 공을 쥔 팀 (−1 = 없음)
 	Array ps;
@@ -232,7 +235,7 @@ Dictionary CardNative::get_state() const {
 		Array za;
 		for (int k = 0; k < nz; k++)
 			za.push_back(Vector2i(z[k].x, z[k].y));
-		q["zone"] = za;   // 존 칸 (곁 네 칸 · 헌터 3단계 여덟 칸 · 스크린 칸 빠짐)
+		q["zone"] = za;   // 존 칸 (곁 네 칸 · 스크린 칸 빠짐)
 		Array r;
 		for (int k = 0; k < ck::REP_N; k++)
 			r.push_back(s.rep[p.uid][k]);

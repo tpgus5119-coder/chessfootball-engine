@@ -31,6 +31,7 @@ public:
 	void set_lineup(int team, PackedInt32Array positions, PackedInt32Array bonus);   // 출전 4 · 성장 4×4 (킥·무브·디펜스·체력) — 키퍼 지정 없음
 	void set_stamina(int team, PackedInt32Array stam);   // 경기 시작 체력 (출전 4칸 순서 · set_lineup 뒤 · 0~최대로 자름 — 안 부르면 가득)
 	static PackedInt32Array stat_info(int position, PackedInt32Array bonus);   // [체력 최대, 경기 사이 회복]
+	void set_combo(int uid, int n) { cf::card::set_combo(state, uid, n); }   // 선수 모드 내 선수 콤보 (spec 5.9 · set_lineup 뒤 · −1 = 없음 · 처음 값)
 	void dev_stam(int uid, int stam);   // 개발·시험용 — 남은 체력 놓기
 	void set_trial(int team_n);   // 시험판 (혼자하기 — 팀 필드 인원)
 	Dictionary get_state() const;

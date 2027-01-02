@@ -6,11 +6,11 @@
 
 namespace cf {
 
-constexpr int W = 10, H = 6, NT = W * H;          // 판 10×6 (12-27 대표님) — 진영 x 0~4 / 5~9
-constexpr int PER_TEAM = 4, PLAYERS = 2 * PER_TEAM;   // 4대4 (12-27 대표님) · 키퍼 지정 없음 — uid 홈 0~3 · 원정 4~7 · game_state.gd PLAYERS_PER_TEAM
-constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 2·3) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
+constexpr int W = 12, H = 8, NT = W * H;          // 판 12×8 (2027-01-02 대표님) — 진영 x 0~5 / 6~11
+constexpr int PER_TEAM = 5, PLAYERS = 2 * PER_TEAM;   // 5대5 (2027-01-02 대표님) · 키퍼 지정 없음 — uid 홈 0~4 · 원정 5~9 · core/board.gd PER_TEAM
+constexpr int GOAL_Y0 = H / 2 - 1, GOAL_N = 2;    // 골대 = 끝줄 가운데 두 칸 (y 3·4) — 자기 골대 칸에 선 선수 = 그 순간의 골키퍼 (두 칸 = 한 자리 한 명)
 constexpr int POOL_N = 8;                   // 드래프트 풀 직업 수 = 직업 8 (12-25 대표님 재편 · card_az.h 슬롯 — 망 번호 칸은 12 그대로)
-constexpr int BASE_KICK = 3;                       // 기본 킥 — 힘과 범위 모두 (12-27 대표님 「킥도 3으로 … 333으로」)
+constexpr int BASE_KICK = 4;                       // 기본 킥 — 힘과 범위 모두 (2027-01-02 대표님 「킥 기본 4로 올려. 힘범위.」)
 constexpr int LONG_PASS_MIN = BASE_KICK + 1;       // 이 거리부터 공중볼 = 기본 킥으로 못 차는 거리 (패스·슛 모두 · 어디로나)
 
 struct V2 {

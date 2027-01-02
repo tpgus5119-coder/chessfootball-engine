@@ -472,7 +472,7 @@ bool Net::load_mem(const unsigned char *p, size_t n) {
 	// 옛 형식 CFZB (12-16 전 망 — 고정 상대·사다리 단·게임 card.bin)도 받는다: 빈 판 6장은 버리고 새 판 14장 무게 = 0 · 정책은 옛 수 번호 그대로 (legacy)
 	if (!take(head, sizeof(head)))
 		return false;
-	constexpr bool OLD_FORMATS = false;   // 12-27 CFZK (10×6): 옛 형식은 모두 12×8 칸 수 — 읽으면 틀린 칸에 무게가 앉는다 → 거절 (옮기기는 train.py --shrink)
+	constexpr bool OLD_FORMATS = false;   // CFZL (12×8·5대5): 옛 형식은 모두 칸 수·인원이 다르다 — 읽으면 틀린 칸에 무게가 앉는다 → 거절 (옮기기는 train.py --shrink)
 	legacy = OLD_FORMATS && head[0] == old::MAGIC;
 	const bool prev = OLD_FORMATS && head[0] == PREV_MAGIC;   // 앞 형식 CFZD: 새 입력·새 줄 = 무게 0 (두는 수 그대로)
 	const bool mid = OLD_FORMATS && head[0] == MID_MAGIC;   // CFZF: 행동 수 판만 없음 = 무게 0
@@ -1433,14 +1433,15 @@ Result search(const State &s0, const Net &net, const Params &p) {
 	return res;
 }
 
-// 성장 단계(steps 0~GROW_STEPS)가 정해진 선수단: 0 = 신입생(직업 없음 · 12-27) · 1 부터 서로 다른 직업 (커리어와 같음)
+// 사다리 칸 수(steps 0~GROW_STEPS)가 정해진 선수단: 직업 칸(LV_STEP[1]) 앞 = 신입생(직업 없음 — 킥·무브 +1 만) · 그 뒤 = 서로 다른 직업 (커리어와 같음)
 static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned long long &r) {
 	auto next = [&]() { return xs(r); };
 	int pos[PER_TEAM], bonus[PER_TEAM][GROW_W] = {};
 	int used = 0;
 	for (int i = 0; i < PER_TEAM; i++) {
-		if (steps[i] == 0) {   // 12-27 대표님: 신입생 = 직업 없음 (성장 1차로 직업을 고른다) — 같은 직업 둘 금지는 안 걸림 · 스탯 덤 없음
+		if (steps[i] < LV_STEP[1]) {   // 신입생 = 직업 없음 — 같은 직업 둘 금지는 안 걸림
 			pos[i] = PROSPECT;
+			grow_steps(PROSPECT, steps[i], bonus[i]);
 			continue;
 		}
 		int k;
@@ -1473,17 +1474,23 @@ static void lineup_of(State &s, int team, const int steps[PER_TEAM], unsigned lo
 	set_stamina(s, team, sta);
 }
 
+// 직업 단계(0 신입생 ~ 3) → 사다리 칸 수: 그 단계에 머무는 칸들 가운데 고르게 (0 = 0~2칸 · 1 = 3·4 · 2 = 5·6 · 3 = 7) [해석 — 커리어 표는 직업 단계만 잰 것]
+static int steps_of(int lv, unsigned long long &r) {
+	const int a = LV_STEP[lv], b = lv < 3 ? LV_STEP[lv + 1] - 1 : GROW_STEPS;
+	return a + int(xs(r) % unsigned(b - a + 1));
+}
+
 static void shuffle_steps(int steps[PER_TEAM], unsigned long long &r) {
 	for (int i = PER_TEAM - 1; i > 0; i--)
 		std::swap(steps[i], steps[xs(r) % (i + 1)]);
 }
 
 void random_lineup(State &s, int team, unsigned long long r) {
-	const int prospects = int(xs(r) % (PER_TEAM + 1)), level = int(xs(r) % GROW_STEPS);   // 신입생 0~전원 · 팀 성장 정도 0~2 (나머지 선수 = 1 ~ 1 + 정도 단계)
+	const int prospects = int(xs(r) % (PER_TEAM + 1)), level = int(xs(r) % 3);   // 신입생 0~전원 · 팀 성장 정도 0~2 (나머지 선수 = 1 ~ 1 + 정도 단계)
 	const int ace = xs(r) % 10 < 3 && prospects < PER_TEAM ? prospects : -1;      // 몰아 키운 에이스: 30 % 팀은 한 명이 만랩
 	int steps[PER_TEAM];
 	for (int i = 0; i < PER_TEAM; i++)
-		steps[i] = i < prospects ? (level > 0 ? int(xs(r) % 2) : 0) : i == ace ? GROW_STEPS : 1 + int(xs(r) % (level + 1));
+		steps[i] = steps_of(i < prospects ? (level > 0 ? int(xs(r) % 2) : 0) : i == ace ? 3 : 1 + int(xs(r) % (level + 1)), r);
 	shuffle_steps(steps, r);
 	lineup_of(s, team, steps, r);
 	std::copy(steps, steps + PER_TEAM, g_last_steps[team]);
@@ -1538,7 +1545,7 @@ int value_best(const Net &net, const std::vector<State> &cand, int team) {
 }
 
 // 자가학습 선수단 (12-28 main · 대표님 「선수구성」): 80 % = 진짜 커리어 판의 두 팀 단계 (감독·선수 모드 각 10판 360경기 — 우리 선발 넷 · 상대 = opp_meets.tsv 단계 보통)
-//   20 % = 선수마다 0(신입생)·1·2·3단계 똑같이 — 넓게 겪기 · 전체 신입생 약 7 %. 직업은 lineup_of 가 8종에서 겹치지 않게 고르게. 단계 합 차 0 강제(옛 hi<3 줄)는 없음
+//   20 % = 선수마다 사다리 0~7칸 똑같이 — 넓게 겪기. 직업은 lineup_of 가 8종에서 겹치지 않게 고르게. 단계 합 차 0 강제(옛 hi<3 줄)는 없음
 //   표 글자 = 우리 넷 · 상대 넷 단계(정렬) · 수 = 경기 수 (scratchpad c3/w8 grow_*.log · 12-28)
 static const struct { const char *st; int n; } REAL_PAIRS[] = { {"00121112", 10}, {"01121112", 10}, {"02222233", 5}, {"02222333", 9}, {"02232233", 1}, {"11121123", 10}, {"11121223", 10}, {"11121233", 7}, {"11122223", 3}, {"11221112", 20}, {"11221123", 10}, {"11221223", 9}, {"11221233", 3}, {"11222223", 5}, {"11222233", 7}, {"11222333", 2}, {"11232233", 16}, {"11232333", 10}, {"11332233", 3}, {"11332333", 9}, {"12221223", 1}, {"12221233", 10}, {"12222223", 12}, {"12222233", 20}, {"12222333", 12}, {"12232233", 6}, {"12232333", 11}, {"12332233", 6}, {"12332333", 4}, {"13332233", 1}, {"22222223", 10}, {"22222233", 13}, {"22222333", 1}, {"22232223", 2}, {"22232233", 18}, {"22332223", 8}, {"22332233", 50}, {"22332333", 2}, {"23332233", 14} };
 
@@ -1554,11 +1561,11 @@ void random_lineups(State &s, unsigned long long r) {
 		const int us = int(xs(r) % 2);   // 커리어의 우리 팀이 어느 편인가
 		for (int t = 0; t < 2; t++)
 			for (int j = 0; j < PER_TEAM; j++)
-				steps[t][j] = REAL_PAIRS[i].st[(t == us ? 0 : PER_TEAM) + j] - '0';
+				steps[t][j] = steps_of(REAL_PAIRS[i].st[(t == us ? 0 : 4) + (j < 4 ? j : int(xs(r) % 4))] - '0', r);   // 표 = 4대4 때 잰 넷씩 — 다섯째 = 그 팀 넷 중 하나와 같은 단계 [임시 · 5대5 커리어로 다시 잰다]
 	} else
 		for (int t = 0; t < 2; t++)
 			for (int j = 0; j < PER_TEAM; j++)
-				steps[t][j] = int(xs(r) % (GROW_STEPS + 1));   // 0(신입생)·1·2·3 똑같이
+				steps[t][j] = int(xs(r) % (GROW_STEPS + 1));   // 사다리 0~7칸 똑같이
 	for (int t = 0; t < 2; t++) {
 		shuffle_steps(steps[t], r);
 		lineup_of(s, t, steps[t], r);

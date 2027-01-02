@@ -31,8 +31,10 @@ inline void hash_state(Fnv &f, const State &s) {
 		f.i(s.tturn[t]);
 	}
 	f.i(s.team_n);
-	f.i(s.mk[0] | s.mk[1] << 8 | s.mk[2] << 16);   // 마커가 잡고 있는 적
+	f.i(s.mk);   // 마커가 잡고 있는 적
 	f.i(s.poss_tc); f.i(s.poss_team);
+	if (s.combo)   // 콤보 없는 판(감독 모드·온라인)은 지문이 그대로
+		f.i(s.combo);
 	for (int u = 0; u < PLAYERS; u++) {
 		const Player &p = s.players[u];
 		f.v(p.pos); f.i(p.placed_order); f.i(p.position); f.i(p.uid); f.i(p.team);

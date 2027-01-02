@@ -1,6 +1,7 @@
 #pragma once
 // 알파제로 (감독·선수 모드 AI) — Gumbel 탐색 · 망 입력 · 수 번호 (card.h 규칙 위).
 // 학습기 = tools/az/train.py — 아래 칸 수가 train.py와 같아야 한다.
+#include <type_traits>
 #include <cstdint>
 #include <vector>
 
@@ -18,7 +19,7 @@ inline unsigned long long xs(unsigned long long &r) {
 	return r * 0x2545F4914F6CDD1Dull;
 }
 
-// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 10×6 · 4명 · 직업 12 · 성장 5단계 · 입력 11834 · 수 22186 (12-27) ----------
+// ---------- 입력 (평가하는 팀이 늘 +x로 공격하게 뒤집는다) — 판 12×8 · 5명 · 직업 12 · 성장 5단계 · 입력 15986 · 수 56242 (2027-01-02) ----------
 // 칸 번호: 판 전체 NF = NT = 96칸 (골대 칸 포함 — 골대 안 선수는 골대 두 칸 모두에 입력 = 위아래 거울 그대로) · 배치는 자기 진영 NPL = 47자리 (골대 두 칸 = 한 자리)
 constexpr int NET_JOBS = 12, NPOS = NET_JOBS + 1;      // 직업 12 + 신입생 칸 (망 번호 — 엔진 POOL_N 이 늘어도 그대로)
 constexpr int NET_SLOTS = NPOS + 1;                    // + 열셋째 직업 (비워 둔 자리 — 번호 13 · 직업이 생기면 POOL_N 만 13 으로)
@@ -139,7 +140,8 @@ constexpr int G_MAGIC = 0x475A4643;   // "CFZG" = CFZF + 이번 차례 행동 �
 constexpr int H_MAGIC = 0x485A4643;   // "CFZH" = CFZG + 안 놓인 선수 성장 칸 364 (12-26)
 constexpr int I_MAGIC = 0x495A4643;   // "CFZI" — 읽을 때 쓴 행동 칸 넷 무게 0
 constexpr int J_MAGIC = 0x4A5A4643;   // "CFZJ" = CFZI + 쓴 행동 칸 넷 (12-27 두 행동 규칙) — 12×8 마지막 형식
-constexpr int MAGIC = 0x4B5A4643;   // "CFZK" = 10×6·4대4 · 임무 판 뺌 (12-27 대표님 작은 판 묶음) — 옛 형식(12×8)은 칸 수가 달라 읽지 않는다: tools/az/train.py --shrink 로 옮긴다
+constexpr int K_MAGIC = 0x4B5A4643;   // "CFZK" = 10×6·4대4 · 임무 판 뺌 (12-27)
+constexpr int MAGIC = 0x4C5A4643;   // "CFZL" = 12×8·5대5 (2027-01-02 대표님) — 앞 형식은 칸 수가 달라 읽지 않는다: tools/az/train.py --shrink (판 크기 수술) 로 옮긴다
 // (옛 CFZI 주석:)   // "CFZI" = CFZH + 홀드 닳음 판 6장 (12-27 한 행동 규칙) — CFZH 망은 새 판 0 · 묶임 자리(OFF_AUT = 이제 한 번 더) 무게 0 · 막힌 면 수 판(늘 0)은 직업 판에 접어 넣어 읽음
 constexpr int RES_HEAD = 4;        // 칸 머리 채널
 // 개성 값 (확률의 logit) — 앞으로 STYLE_TURNS 차례 안에 그 일이 일어나나: 0 앞에서 뺏음 · 1 잃고 4차례 안 되찾음 · 2 끌어들인 뒤 역습 골 | 우리 셋 · 상대 셋.
@@ -242,7 +244,7 @@ struct Rec {
 	float sd;        // 점수 목표: 그 판 최종 골 차(두는 팀 기준) / 2 · −1~1 로 자름
 	uint32_t style;  // 개성 값 라벨 비트 STYLE_N · STYLE_NONE = 라벨 없음
 };
-static_assert(sizeof(State) % 4 == 0, "State 채움 바이트 없음");
+static_assert(std::has_unique_object_representations_v<State>, "State 채움 바이트 없음");
 static_assert(sizeof(Rec) == 2 * MAX_ACTIVE + 4 * DENSE + 6 * PI_K + 2 * LEG_K + 28 && sizeof(Rec) == 2116, "(12-15 6대6 MAX_ACTIVE 384 · 옛 960) 기록 크기는 train.py(gen3 --tables 끝에 적힘)와 같아야 한다");
 
 // 커리어 경기처럼: 선수단 PER_TEAM 명(신입생 0~전원 · 나머지 서로 다른 직업 · 성장 사다리 0~5단계) · 시작 체력 = 지난 경기 끝 + 1 분포
