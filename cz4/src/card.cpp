@@ -33,7 +33,7 @@ static void emit(const Event &e) {
 
 // ---------- 직업 능력 (12-25 대표님 재편 — 직업 8 · 1단계 = 처음부터 · 2단계 = 사다리 ③ 에서 ①·② 하나 · spec 2.3 표) ----------
 // 캐논(STRIKER) 킥 힘·범위 +1 → 2단계 힘 +1 · 3단계 범위 +1 | 스프린터 무브 힘·범위 +1 → 2단계 힘 +1 · 3단계 범위 +1
-// 헌터 우리 진영에서 디펜스 +1 → 2단계 우리 진영에서 +2 · 3단계 어디서나 +2 (2027-01-02 대표님 — 8방 없앰) | 엔진 곁 동료는 행동했어도 회복 +1 → 2단계 곁에서 시작하는 동료 행동은 체력이 안 듦 · 3단계 제 체력이 가득이면 킥·무브 힘·범위 +1
+// 헌터 디펜스 +1 → 2단계 우리 골대 칸에 선 동안 킥·무브 범위 +HUNTER_GOAL · 3단계 디펜스 +1 더 (2027-01-02 대표님) | 엔진 곁 동료는 행동했어도 회복 +1 → 2단계 곁에서 시작하는 동료 행동은 체력이 안 듦 · 3단계 제 체력이 가득이면 킥·무브 힘·범위 +1
 // 타이탄 밀기 → 2단계 지나가는 길에서도 밂 · 3단계 연쇄 밀기 + 2칸 | 마커 잡은 적 한 명 킥·무브 힘·범위 −1 → 2단계 범위 −1 더 · 3단계 힘 −1 더
 // 타워 공을 쥐면 홀드 +1 → 2단계 +2 · 3단계 타워에게 주는 패스 범위 +1 | 스크리너 곁 상대 존·태클 끔 · 그 몸도 못 막음 (공 길이 겨룸 없이 지나감) → 픽 앤 롤(선 칸을 지나는 우리 공 길) 2단계 힘 +1 · 3단계 범위 +1
 // 밀기·잡기는 그 선수가 공을 쥐면 꺼진다
@@ -258,8 +258,8 @@ bool marked(const State &s, const Player &p) { return mark_lv(s, p) > 0; }
 // 엔진 3단계 (2027-01-01 대표님): 체력이 가득일 때 엔진 자신의 킥·무브 힘과 범위 +1
 static int eng_full(const Player &p) { return lv_if(p, ENGINE, 3) && p.fat <= 0 ? 1 : 0; }
 
-// 헌터: 1·2단계 = 우리 진영에 선 동안 +1·+2 (골대 칸도 우리 진영) · 3단계 = 어디서나 +2
-static int hunter_def(const Player &p) { return lv_if(p, HUNTER, 3) ? 2 : is_own_half(p.team, p.pos) ? has_job(p, HUNTER) + lv_if(p, HUNTER, 2) : 0; }
+// 헌터 (2027-01-02 대표님): 디펜스 +1 (어디서나) → 2단계 = 우리 골대 칸에 선 동안 킥·무브 범위 +HUNTER_GOAL (act_range) → 3단계 디펜스 +1 더
+static int hunter_def(const Player &p) { return has_job(p, HUNTER) + lv_if(p, HUNTER, 3); }
 
 static int power(const Player &p, int use) {
 	const bool kick = use == U_PASS || use == U_SHOT;
@@ -293,12 +293,12 @@ static int power(const State &s, const Player &p, int use) {
 }
 int act_power(const State &s, const Player &p, int use) { return power(s, p, use); }
 
-// 범위 = 기본 + 직업 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — +1 · 3단계 +1 더) − 마커 잡기 (−1 · 2단계부터 −2 · 늘 1 이상)
+// 범위 = 기본 + 직업 범위(캐논 킥 — 패스·슛 · 스프린터 무브 — +1 · 3단계 +1 더 · 우리 골대 안 2단계 헌터 둘 다 +HUNTER_GOAL) − 마커 잡기 (−1 · 2단계부터 −2 · 늘 1 이상)
 // 타워 3단계에게 주는 패스 +1 은 받을 사람이 정해진 셈이라 pass_range 가 더한다
 
 int act_range(const State &s, const Player &p, int want) {
 	int r = want == C_MOVE ? BASE_MOVE + has_job(p, SPRINTER) + lv_if(p, SPRINTER, 3) : BASE_KICK + has_job(p, STRIKER) + lv_if(p, STRIKER, 3);
-	r += eng_full(p) + combo_up(s, p);
+	r += eng_full(p) + combo_up(s, p) + (in_goal(p) ? HUNTER_GOAL * lv_if(p, HUNTER, 2) : 0);
 	r -= mark_lv(s, p);   // 마커 −1·−2 (하한 1)
 	return std::max(1, r);
 }
@@ -2079,6 +2079,22 @@ WhyNot why_not(const State &s, int t, int uid, V2 dest, const std::vector<V2> *g
 		return true;
 	};
 	const bool counted = pick();
+	if (w.ok && !drawn && (t == A_MOVE || t == A_DRIBBLE) && !w.path.empty()) {   // 고른 길로는 둘 수 없으면(지나가며 밀어 성이 됨) 행동이 실제로 쓰는 기본 길
+		State u = s;
+		std::vector<Event> *ev = g_events, got;
+		const std::vector<V2> *gp = g_path;
+		g_events = nullptr, g_path = &w.path;
+		if (!apply_action(u, a)) {
+			u = s, g_events = &got, g_path = nullptr;
+			if (apply_action(u, a))
+				for (const Event &e : got)
+					if (e.kind == 4 && e.a == uid && !e.path.empty()) {
+						w.path = e.path;
+						break;
+					}
+		}
+		g_events = ev, g_path = gp;
+	}
 	if (w.ok)
 		return w;
 	auto why = [&](const char *r) { w.reason = r; return w; };

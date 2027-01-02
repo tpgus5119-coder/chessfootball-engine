@@ -125,6 +125,7 @@ int family_of(int pos);          // 그 직업의 계열 스탯 (StatKind · −
 int stam(const Player &p);       // 남은 체력
 int hold_now(const State &s);    // 공 임자가 지금 실제로 홀드 (체력 0 = 0 · 쉬고 나면 s.hold 그대로) — 태클·존 경합·발밑 H
 int rest_gain(int position);     // 경기 사이 회복 = 1 (누구나) · 경기 안 회복은 REST_TURN
+constexpr int HUNTER_GOAL = 2;   // 2단계 헌터가 우리 골대 칸에 선 동안 킥·무브 범위 덤 (2027-01-02 대표님)
 constexpr int REST_TURN = 1;     // 경기 안: 내 차례 시작에 우리 팀 선수 체력 +1 (최대까지 · 경기 첫 차례 × · 3단계 헌터만 회복)
 void set_stamina(State &s, int team, const int st[PER_TEAM]);   // 경기 시작 체력 (선수단 칸 순서 = uid 순서 · 0~최대로 자름)
 
